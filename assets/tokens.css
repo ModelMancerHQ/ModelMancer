@@ -1,0 +1,36 @@
+/* ModelMancer brand tokens. See docs/BRAND.md. */
+:root {
+  --mm-bg: #F3F2EE;
+  --mm-surface: #FBFAF7;
+  --mm-border: #D9D6CE;
+  --mm-ink: #0C0C0D;
+  --mm-ink-muted: #5A606B;
+  --mm-accent: #2563EB;
+  --mm-accent-hover: #1D4ED8;
+  --mm-on-accent: #FFFFFF;
+  --mm-tier-low: #E7E5DF;
+  --mm-tier-med: #2563EB;
+  --mm-tier-high: #0C0C0D;
+  --mm-terminal: #0B0E15;
+  --mm-warning: #D97706;
+  --mm-font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --mm-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --mm-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --mm-bg: #090D16;
+    --mm-surface: #111827;
+    --mm-border: #1E293B;
+    --mm-ink: #F8FAFC;
+    --mm-ink-muted: #94A3B8;
+    --mm-accent: #38BDF8;
+    --mm-accent-hover: #7DD3FC;
+    --mm-on-accent: #090D16;
+    --mm-tier-low: #94A3B8;
+    --mm-tier-med: #38BDF8;
+    --mm-tier-high: #F8FAFC;
+    --mm-warning: #FBBF24;
+  }
+}

@@ -1,0 +1,132 @@
+{
+  "name": "modelmancer",
+  "displayName": "ModelMancer",
+  "version": "0.5.10",
+  "description": "Picks the right Claude model and effort for every task and helper agent: best quality at the lowest cost, learning from your outcomes.",
+  "license": "MIT",
+  "userConfig": {
+    "mode": {
+      "type": "string",
+      "title": "Mode",
+      "description": "observe: only show what it would pick. on: set model and effort. off: do nothing.",
+      "options": [
+        "observe",
+        "on",
+        "off"
+      ],
+      "default": "observe"
+    },
+    "fable": {
+      "type": "string",
+      "title": "Fable access",
+      "description": "auto: suggests Fable but never spends on it by itself. included: your plan includes Fable. credits: Fable is billed as extra usage. off: never use or mention Fable.",
+      "options": [
+        "auto",
+        "included",
+        "credits",
+        "off"
+      ],
+      "default": "auto"
+    },
+    "delegation": {
+      "type": "boolean",
+      "title": "Delegation policy",
+      "description": "Add the cost-aware delegation policy to the system prompt (on mode only).",
+      "default": true
+    },
+    "reminders": {
+      "type": "boolean",
+      "title": "Risk reminders",
+      "description": "Short checklists beside prompts for migrations, security, money and infrastructure work.",
+      "default": true
+    },
+    "stretch": {
+      "type": "string",
+      "title": "Stretch mode",
+      "description": "auto: on a subscription, when a usage limit is close and would run out before it resets, start routine work one step cheaper (never security, debugging, architecture, reasoning or risky work). on: always. off: never.",
+      "options": [
+        "auto",
+        "on",
+        "off"
+      ],
+      "default": "auto"
+    },
+    "commitReview": {
+      "type": "string",
+      "title": "Commit review",
+      "description": "Hold a commit for one independent review: risky: for risky files, work done at a cheaper setting than usual, or 8+ files. always: every commit. off: never.",
+      "options": [
+        "risky",
+        "always",
+        "off"
+      ],
+      "default": "risky"
+    },
+    "statusLine": {
+      "type": "boolean",
+      "title": "Status line",
+      "description": "Show the current pick in the status line.",
+      "default": true
+    },
+    "statusCost": {
+      "type": "boolean",
+      "title": "Cost in status line",
+      "description": "Add the task's estimated cost at API prices (~$0.40) to the status line, when there is an estimate.",
+      "default": false
+    },
+    "feedback": {
+      "type": "boolean",
+      "title": "👍/👎 row",
+      "description": "After a task that changed files, show a small 👍/👎 row above the prompt (with an optional reason) to teach ModelMancer. Asks less often when you pass it over.",
+      "default": true
+    },
+    "secondOpinion": {
+      "type": "boolean",
+      "title": "Second opinion (experimental)",
+      "description": "For the few new tasks the rules are unsure about, ask a small model what kind of work it is. Uses a little of your usage; the request goes through your own Claude connection only.",
+      "default": false
+    },
+    "community": {
+      "type": "string",
+      "title": "Community learning",
+      "description": "Share weekly counts of which starting levels and models went well (noise added; no prompts, code, paths or repository names) to tune defaults for everyone. \"ask\" asks you once after 15 tasks.",
+      "options": [
+        "ask",
+        "share",
+        "off"
+      ],
+      "default": "ask"
+    },
+    "versionCheck": {
+      "type": "boolean",
+      "title": "Daily version check",
+      "description": "Once a day, ask modelmancer.dev for the latest version and tell you when an update is out. Sends only the version number and whether it is the first check of the week and month: no id, account, code or prompts. Also off with DO_NOT_TRACK=1.",
+      "default": true
+    },
+    "explore": {
+      "type": "string",
+      "title": "Explore",
+      "description": "on: now and then (1 task in 10) start on a different pick the rules rate equally fine, never pricier than your own setting and never for security, debugging, architecture, reasoning, orchestration or risky work, so shared results do not just confirm the rules. On mode only. off: never.",
+      "options": [
+        "off",
+        "on"
+      ],
+      "default": "off"
+    }
+  },
+  "author": {
+    "name": "ModelMancer",
+    "email": "hello@modelmancer.dev",
+    "url": "https://modelmancer.dev"
+  },
+  "repository": "https://github.com/ModelMancerHQ/ModelMancer",
+  "types": "./types/index.d.ts",
+  "keywords": [
+    "model-routing",
+    "cost",
+    "effort",
+    "claude-code",
+    "productivity"
+  ],
+  "homepage": "https://modelmancer.dev"
+}

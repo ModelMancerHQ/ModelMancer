@@ -1,0 +1,10 @@
+# The default rules, plus the fake keys the proxy tests use to prove keys are never logged.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake keys in tests"
+regexes = [
+  '''^sk-test-DO-NOT-LOG-1234567890$''',
+  '''^sk-selftest-not-a-real-key$''',
+]

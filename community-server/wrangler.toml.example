@@ -1,0 +1,30 @@
+name = "modelmancer-community"
+main = "worker.ts"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "modelmancer-community"
+database_id = "<from: npx wrangler d1 create modelmancer-community>"
+
+# Cloudflare Email Sending, for the owner's weekly proposal email (sender hello@modelmancer.dev).
+# Optional: without it, the weekly check logs and sends nothing.
+[[send_email]]
+name = "EMAIL"
+
+# Optional: contributions per IP (the IP is the limiter's key and is never stored). Without it the
+# service accepts contributions unlimited. namespace_id: any integer unique in your account.
+[[ratelimits]]
+name = "RL_CONTRIBUTE"
+namespace_id = "1201"
+simple = { limit = 10, period = 60 }
+
+# Weekly, Mondays 08:00 UTC: compare the pooled defaults with the shipped ones.
+[triggers]
+crons = ["0 8 * * 1"]
+
+# Secrets, not here: npx wrangler secret put ADMIN_SECRET / READ_SECRET / OWNER_EMAIL
+
+# Logs off: the service keeps no request logs.
+[observability]
+enabled = false

@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like ModelMancer to do?
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence (for model or effort data changes)
+      description: Benchmarks, documentation or measurements.

@@ -1,0 +1,88 @@
+// /mancer as people use it: no word, a typo, a capital, help, wrong arguments, and the first-run
+// welcome. Through the adapter; the test's own hooks stand for the engine.
+
+import { expect, test } from 'claude-code/testing'
+import { changeNote } from '../core/session'
+
+function engine(on: any) {
+  const w = { toasts: [] as string[] }
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  on('session.end', () => ({ sessionId: 's1' }))
+  on('ui.toast', (_: any, e: any) => {
+    w.toasts.push(typeof e === 'string' ? e : String(e?.text ?? e?.message ?? JSON.stringify(e)))
+    return { value: undefined }
+  })
+  return w
+}
+
+const start = ($: any) => $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
+const mancer = async ($: any, args: string): Promise<string> => ((await $.command.run({ command: 'mancer', args } as any)) as any).text
+
+test('/mancer with no word is status; a capital is read as the word', async ($, on) => {
+  engine(on)
+  await start($)
+  expect(await mancer($, '')).toContain('mode: watching')
+  expect(await mancer($, '   ')).toContain('mode: watching')
+  expect(await mancer($, 'Status')).toContain('mode: watching')
+})
+
+test('a typo gets the likely command; a wild word gets the way to the list', async ($, on) => {
+  engine(on)
+  await start($)
+  expect(await mancer($, 'staus')).toBe('"staus" is not a /mancer command. Did you mean status? /mancer help lists them all.')
+  expect(await mancer($, 'wek')).toContain('Did you mean week?')
+  expect(await mancer($, 'banana')).toBe('"banana" is not a /mancer command. /mancer help lists them all.')
+})
+
+test('/mancer help: one line per command, grouped, plan and the m: words included', async ($, on) => {
+  engine(on)
+  await start($)
+  const help = await mancer($, 'help')
+  for (const line of ['What it does now', 'Your usage', 'Learning', 'Sharing (off until you say yes)', '  plan [name|unset]', '  forget                     clear what it learned (asks first)', 'm:auto hands it back']) expect(help).toContain(line)
+  expect(await mancer($, '--help')).toBe(help)
+})
+
+test('wrong arguments are named, never silently ignored', async ($, on) => {
+  engine(on)
+  await start($)
+  expect(await mancer($, 'receipt abc')).toBe('"abc" is not a number of tasks. /mancer receipt 5 shows the last five (at most 20).')
+  expect(await mancer($, 'receipt 0')).toContain('is not a number of tasks')
+  expect(await mancer($, 'stretch maybe')).toBe('"maybe" is not a stretch setting. Use /mancer stretch on, off or auto.')
+  expect(await mancer($, 'share onn')).toContain('"onn" is not a /mancer share option. Did you mean on?')
+  expect(await mancer($, 'receipt')).toBe('No finished tasks yet. A task finishes when you start the next one or the session ends.')
+  // Neither limit read yet: one line, not two.
+  expect((await mancer($, 'forecast')).split('\n')).toHaveLength(1)
+})
+
+test('/mancer wrong says where a report goes; on, off and observe say what changes', async ($, on) => {
+  engine(on)
+  await start($)
+  expect(await mancer($, 'wrong')).toContain('m:wrong opus was needed')
+  expect(await mancer($, 'off')).toContain('/mancer on or /mancer observe brings it back')
+  expect(await mancer($, 'observe')).toContain('/mancer on lets it pick')
+  expect(await mancer($, 'on')).toContain('m:auto hands it back')
+})
+
+test('the first session on a computer gets the welcome once; later sessions do not', async ($, on) => {
+  const w = engine(on)
+  let stored: any
+  on('store.get', (_: any, e: any) => (e.isVersioned ? { value: e.key === 'persisted' ? stored : undefined, version: 1 } : { value: e.key === 'persisted' ? stored : undefined }))
+  on('store.set', (_: any, e: any): any => {
+    if (e.key === 'persisted') stored = JSON.parse(JSON.stringify(e.value))
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: 1 } }
+  })
+  await start($)
+  const welcome = w.toasts.filter((t) => t.startsWith('ModelMancer is watching:'))
+  expect(welcome).toHaveLength(1)
+  expect(welcome[0]).toContain('changes nothing yet. /mancer on lets it pick.')
+  await $.session.end({ reason: 'prompt_input_exit' } as any)
+  expect(stored.welcomed).toBe(true)
+  await start($)
+  expect(w.toasts.filter((t) => t.startsWith('ModelMancer is watching:'))).toHaveLength(1)
+})
+
+test('observe-mode notes say what ModelMancer would do; on-mode notes what it did', () => {
+  expect(changeNote({ mode: 'observe' }, 'npm test failed again', 'more effort (Opus high)', 'add effort (Opus high)')).toBe('ModelMancer (watching): npm test failed again; it would add effort (Opus high). /mancer on lets it.')
+  expect(changeNote({ mode: 'on' }, 'npm test failed again', 'more effort (Opus high)', 'add effort (Opus high)')).toBe('ModelMancer: npm test failed again → more effort (Opus high)')
+})

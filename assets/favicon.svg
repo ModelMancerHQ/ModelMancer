@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" role="img" aria-label="ModelMancer">
+  <title>ModelMancer</title>
+  <rect width="32" height="32" rx="7" fill="#090D16"/>
+  <rect x="5" y="25" width="9" height="2" fill="#F8FAFC"/>
+  <rect x="14" y="24" width="7" height="3" fill="#38BDF8"/>
+  <rect x="21" y="23" width="6" height="4" fill="#F8FAFC"/>
+  <polygon points="6,9 11,6 15,7 26,19 22,19 26,22 21,22 15,20 12,15 11,11" fill="#F8FAFC"/>
+  <polygon points="14,10 11,15 15,20 22,19 16,16" fill="#38BDF8"/>
+  <circle cx="11.5" cy="8.5" r="1" fill="#090D16"/>
+</svg>

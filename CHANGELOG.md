@@ -1,0 +1,473 @@
+# Changelog
+
+All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.5.10] - 2026-12-14
+
+### Changed
+- **Ready for Anthropic's directory.** A copy added on claude.ai (Claude Code loads it as
+  `modelmancer@synced`) updates by itself, so its update notice, `/mancer version` and the note about
+  old model data now say so instead of naming `/plugin update modelmancer@modelmancer`, which that
+  copy does not have. ModelMancer reads where it came from in Claude Code's list of loaded plugins;
+  a copy installed from the modelmancer marketplace keeps the update command, and wins over a synced
+  copy when both are there (Claude Code loads only one copy of a name).
+
+## [0.5.9] - 2026-12-14
+
+### Changed
+- **Clearer words.** Before the first task the status line says `watching · no task yet` (or `on · no
+  task yet`) instead of a pick for no task; a pick that matches your setting names it ("would keep Opus
+  medium (your setting)"). The welcome note while watching is shorter; the overrides are explained once
+  it is on.
+- **`/mancer status` keeps to what matters.** Who serves the models shows only when it is not Anthropic,
+  how Fable is paid for only when this task's pick is Fable, and the add-on line only when an add-on such
+  as ModelMancer Pro handed something over. The model data's date moved to `/mancer version` (and
+  `modelmancer version`). A migration or money logic handled as security work reads "risky work".
+- **Reports in plain words.** Receipts say "1 request" and "22k tokens read, 800 written"; weeks compare
+  in words ("25% less than what ran", "11% more than your own setting", "about the same"); the fit check
+  and `/mancer plan` drop the "limit rate" jargon; new models are "new models it now knows" in every tool.
+- `/mancer week` points to `/pro week` (all your machines) when ModelMancer Pro is active.
+- For add-ons: `$.mancer.status()` also gives the plan set with `/mancer plan`, so ModelMancer Pro's seat
+  advice can use it.
+
+## [0.5.8] - 2026-12-14
+
+### Changed
+- **Switching on lasts.** `/mancer on`, `/mancer observe` and `/mancer off` now keep the choice for new
+  sessions: they set the plugin's `mode` setting (the one in `/config`), unless a company's managed
+  settings fix it, and the reply says which. Before, they lasted for the session only.
+- **The watching note became a question.** In observe mode, after enough tasks where its pick would
+  have differed, a row above the prompt says what it would have picked and asks once: **Turn on** or
+  **Keep watching** (never asked again). Within the same limits as the note: at most once a day,
+  three times in all, only while Claude is not working.
+- **One command for the other tools.** `modelmancer on`, `modelmancer observe` and `modelmancer off`
+  (or `modelmancer mode`) keep the mode for OpenCode and Gemini CLI in `~/.modelmancer/mode.json`,
+  from their next session; a set `MODELMANCER_MODE` or OpenCode's own `"mode"` option still wins.
+  Their notes name it instead of the variable.
+
+## [0.5.7] - 2026-12-14
+
+### Fixed
+- **A task ModelMancer only watched taught it as if its own pick had run.** In observe mode (the
+  default) the task runs on your own setting, yet its outcome moved the pick's starting level, the
+  cost and request estimates, the step counts and the word learning, left a lesson for a learner,
+  counted toward later rework, and went into the shared counts and `/mancer verdict` under the
+  pick's model. A watched task now teaches nothing and is never shared as evidence for a pick; its
+  receipt names the model that ran and the raises ModelMancer would have made. OpenCode, Gemini CLI
+  and the proxy already worked this way. What earlier watched tasks taught fades as new tasks come
+  in; `/mancer forget` clears it at once.
+- The README said the command-line tools send nothing anywhere: they send the daily version check
+  (the version number only), as the privacy statement says. The privacy statement called contribution
+  format 3 unreleased; it has been sent since 0.4.0.
+
+### Added
+- `/mancer status` says whether an add-on such as ModelMancer Pro is connected, by what it handed
+  over this session (team rules, learning from your other computers, a learner's advice, fresher
+  community defaults, your team's request to share).
+
+## [0.5.6] - 2026-12-14
+
+### Fixed
+- **The weekly cost of a task ModelMancer only watched was wrong.** In observe mode the task ran on
+  your own setting, but the receipt scaled the "own setting" cost the wrong way, so the weekly report
+  and note showed savings or extra costs that never happened. A watched task now costs what your
+  setting cost, and the report says what ModelMancer's picks would have cost instead ("ModelMancer
+  only watched these: they ran on your own setting; its picks would have cost ≈ $3.00"). Receipts
+  written before 0.5.6 carry no mark of having been watched, so a week that still holds some of them
+  can show the old figures. OpenCode, Gemini CLI and the proxy record the same.
+- **Notes in observe mode said things had changed.** An escalation, a risky file or a flaky check
+  now says what ModelMancer would do and how to let it ("ModelMancer (watching): npm test failed
+  again; it would add effort (Opus high). /mancer on lets it."). The Fable hint comes once a
+  session, and says how to use Fable in observe mode.
+- `/mancer` with no word showed the usage text instead of the status.
+
+### Changed
+- **The sharing question is a row above the prompt** with **Share counts**, **No thanks** and
+  **See what's sent** buttons, instead of a toast. It is asked after a week of use and 15 real tasks,
+  at a good moment (after a 👍 or the weekly note), at most twice a week apart, and never after a no.
+  A yes offers to share your past weeks once (`/mancer replay share`). The wording you agree to is
+  unchanged (consent version 2).
+- **`/mancer` is easier to use:** `/mancer help` lists every command grouped, a mistyped command or
+  option gets the likely one ("Did you mean status?"), wrong arguments are named instead of ignored,
+  `forget` says what it clears and needs `forget yes`, `receipt` reads every saved task on this
+  computer (at most 20), and `share` says in plain words whether it is on, shows the full wording
+  while you have not answered, and gives the address for deletion requests (hello@modelmancer.dev).
+- **Fewer, clearer notices:** a welcome note on the first session; the context-size advice once,
+  then only when the conversation has grown by another 100k tokens; a fit warning once per verdict
+  and limit window; the old-data warning once a week; important notices (a held commit, a mode change)
+  still shown when the cap is reached; a held commit is said on screen.
+- **One way of saying things everywhere:** picks as "Opus high", "1 task", outcomes as "went well /
+  went badly / no clear outcome", costs "at API prices", one minus sign, local times. The 👍/👎 row
+  reads "how did this task go?" with "good" and "bad" labels, shorter reasons on a narrow screen, and
+  is asked once per task. The status line says "would keep your setting" when watching changes nothing.
+
+### Added
+- For ModelMancer Pro: `setTeamAsks` (a team may ask its members to share; it never turns sharing
+  on) and `shareAnswer`.
+
+### Changed in OpenCode, Gemini CLI, the proxy and the `modelmancer` command
+- **Notes reach the screen in OpenCode.** An OpenCode server plugin cannot show anything, so its
+  notes (the weekly line, new models, the sharing question) wait in `opencode-notes.json` until
+  ModelMancer's new TUI part shows them as toasts; without it, `modelmancer week` or `receipt` shows
+  them once. Gemini CLI and the proxy show a welcome note once.
+- **The sharing question follows Claude Code's timing** in every tool: after a week and 15 real
+  tasks, at most twice a week apart, never after a no, counted only once it was shown; a team that
+  asks (through an add-on) is named.
+- **The command is easier to use:** `-h` / `--help` after any command explains it, `-v` gives the
+  version, unknown options are refused, mistyped values get "Did you mean …", and `record` takes
+  Bedrock, Vertex, Foundry and the other Claude providers `route` names.
+- **Plainer output:** another provider's quality in words with a `--floor` suggestion for a stronger
+  pick; migrations and money logic named as risky work; planning names the build effort; `week`
+  shows `route`'s picks this week and last; receipts in local time; `plan` and `forecast` say what
+  an estimate needs; the share status in plain words and the preview without a random id; a watched
+  task's receipt says what the pick would have cost.
+- **The proxy** reports the release version (`--version`), says whether it applies its picks or
+  only watches, writes plain log lines, and a failed upstream (502) names the address and the flag
+  that changes it.
+- `--format config` for Claude prints the `model` line for Claude Code's settings file; the effort
+  stays a start flag.
+
+## [0.5.5] - 2026-12-14
+
+### Fixed
+- The check whether the system prompt carries the delegation policy always said no: Claude Code composes a plugin's own test copy of the system prompt without that plugin's hooks, so the policy was never in it. The policy was sent beside every conversation's first prompt and the log blamed "another plugin". Now the compose hook itself notes when the system prompt carries the policy; until then the policy goes beside the prompt (as in the desktop app, which sends its own system prompt), again after compaction or `/clear`, and the log says so plainly.
+- Receipts from OpenCode, Gemini CLI and the proxy counted no changed files: they now count the
+  files a task changed, as Claude Code's do.
+
+### Added
+- **The proxy reads the tool calls in each request.** The calls since your last message and their
+  results (Anthropic, OpenAI Chat, OpenAI Responses and Gemini shapes): a failing check raises the
+  model and effort of the next requests, a risky file raises the pick, a to-do list sizes the task, a
+  fix to a file an earlier task changed counts as that task's rework, and long read streaks and huge
+  outputs give the nudge in the log. Each call is handled once; commands and outputs are read in
+  memory and never kept. A shell failure is read from the tool's error flag or the exit code it
+  printed (Codex, Gemini CLI).
+- **Second opinion for xAI, Mistral, DeepSeek and Qwen, and in `modelmancer route`.** With
+  `XAI_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY` or `DASHSCOPE_API_KEY` (Qwen's host by region
+  from `DASHSCOPE_BASE_URL`), the provider's small model, else its only one, is asked at its least
+  thinking. `modelmancer route --second-opinion` (or `MODELMANCER_SECOND_OPINION=on`) asks it for the
+  one pick, and its output says whether it was asked.
+- **One weekly share per machine.** With the command line's yes, the Claude Code plugin's weekly
+  share carries the tools' evidence, estimate cells and route picks; when the plugin sent last week,
+  the command line leaves the week to it until Wednesday. `modelmancer route` picks count toward the
+  15 tasks before the sharing question, which it asks on standard error.
+- **`modelmancer fit`, `export` and `forget`,** as `/mancer fit`, `/mancer export` and
+  `/mancer forget`: how the tools' estimates compared with what tasks used, their learning as JSON,
+  and deleting that learning (receipts stay). `modelmancer route --stretch auto|on|off`.
+- **OpenCode's own cost cross-checks ours.** Every 10 steps, once a session reaches $1, our cost is
+  compared with the cost OpenCode reports, and scaled per provider where the two drift past 5%
+  (`cost-checks.json`), as the plugin keeps in line with Claude Code's `/cost`.
+- **Pricing as the plugin prices.** OpenCode, Gemini CLI and the proxy price by the day and prompt
+  size, and Claude's cache writes at 1.25x input, or 2x for one-hour writes (read from the response).
+- **Your stated plan and limit estimates outside Claude Code.** `modelmancer plan` keeps your Claude
+  plan (`plan.json`). With it and a pooled rate for the plan, the weekly limit is estimated from the
+  last 7 days of Claude tasks in the tools' receipts: OpenCode's log line and `modelmancer route` give
+  a pick's share of it and say when it may not fit, and stretch `auto` acts on it as on Claude Code's
+  forecast. `modelmancer forecast` and `modelmancer learned` give `/mancer forecast` and `/mancer learned`.
+- **The request range in OpenCode and the proxy.** Claude picks show the planner's request range
+  beside the cost; receipts keep it and the range calibration learns it, as in Claude Code.
+- **Gemini CLI's costs, estimated.** Its hooks see no token counts, so a request's usage is estimated
+  from its text and the answer before it (about four characters a token). Such receipts are marked
+  estimated; reports label their costs so, and they teach no range.
+- **Lessons for a learner from OpenCode and the proxy.** A finished Claude task leaves a lesson in
+  the plugin's shape in `lessons.jsonl` (hashed word features, never the words; the last 500), for
+  ModelMancer Pro's learner. Helper picks take a learner's helper advice, and an OpenCode helper that
+  writes code is raised by its parent task's risky files, as in Claude Code.
+- **Corrections teach in OpenCode and the proxy.** A stronger or weaker model pinned mid-task, or
+  `m:wrong` with a direction, teaches the vocabulary for Claude picks at once, and a reason after
+  `m:bad` (too weak, too costly) when the task ends. A held commit's review is read back: its last
+  REVIEW line is the verdict, kept in the receipt.
+- **Rework is noticed outside Claude Code.** In on mode, a fix to a finished task's files soon after,
+  or a check failing on a file a task changed in the last 3 days (in any of these tools,
+  `recent.json`) that the current task did not change, counts once against that earlier task: as a
+  failure for its model, effort and kind of work, and a bad outcome for its Claude start.
+- **To-do lists size the task.** OpenCode's and Gemini CLI's to-do lists re-plan the pick as
+  TodoWrite does in Claude Code; receipts keep the steps.
+- **The fresh-session advice remembers across sessions** (`nudges.json`): its quiet hour and quiet
+  week now hold from one session of a tool to the next.
+- **`modelmancer route` keeps receipts.** Each pick goes to `route-receipts.jsonl` (the newest 500;
+  never the task's words); `modelmancer receipt --tool route` shows them and `modelmancer week`
+  counts them. A pick also names the models new in the tables.
+- **The sharing question in the tools.** OpenCode, Gemini CLI and the proxy ask about community
+  sharing once, after 15 finished tasks across them, and again only when the wording changed after a
+  yes, as Claude Code asks. Your answer is still `modelmancer share on` or `off`.
+- **Second opinion in OpenCode, Gemini CLI and the proxy.** Off by default, as in Claude Code: with
+  `MODELMANCER_SECOND_OPINION=on` (OpenCode: `"secondOpinion": true`; the proxy: `--second-opinion`),
+  a new task the rules are unsure of is classified by the provider's small model before the pick.
+  Care only goes up; 15 a conversation, 2.5 seconds, any failure keeps the rules' answer. OpenCode and
+  Gemini CLI use the provider's key from the environment (no key, no call); the proxy asks where the
+  tool's request goes, with its headers.
+- **Helper picks in the proxy.** A request marked `x-modelmancer-parent: <parent session id>` gets a
+  helper's pick, counted to the parent's task; the header is not passed on. Unmarked helpers are not
+  guessed.
+- **An add-on's verdict in `modelmancer verdict`.** `modelmancer verdict <model> [vs <model>]` shows
+  ModelMancer's verdict, then an add-on's (`setVerdict`): ModelMancer Pro's, from your benchmark,
+  pooled benchmarks and your tasks.
+- **The same logic in every tool.** docs/PARITY.md says, for each Claude Code feature, what OpenCode,
+  Gemini CLI, the proxy and `modelmancer route` do; CI fails when Claude Code gains logic no row claims.
+- **Claude picks learn in OpenCode, the proxy and `modelmancer route`.** A task that went badly (or
+  well, repeatedly) moves the start for that kind of work in that repository, with Claude Code's own
+  rules (core/learn.ts), kept in `~/.modelmancer/learned.json`. Other providers keep learning per model
+  and effort.
+- **`modelmancer route` gives Claude Code's risk reminders and takes an add-on's team rules.** The
+  text and JSON output carry the reminders for a migration, security-sensitive code, money logic or
+  infrastructure; team rules from `MODELMANCER_ADDON` reach its planner as in Claude Code.
+- **Stretch mode in OpenCode, Gemini CLI and the proxy.** Turned on (`"stretch": "on"`,
+  `MODELMANCER_STRETCH=on`, `--stretch on`), routine work starts one step cheaper, exactly as in
+  Claude Code: never debugging, security, architecture, reasoning or risky work. Said once per
+  conversation, and marked in the task's receipt.
+- **The proxy notices when another model answered, as Claude Code does.** That model is not picked
+  again in the conversation, and after two the proxy only observes it, rather than fight a gateway
+  or setting that chooses the model. Usage is priced at the model that answered.
+- **Gemini CLI shows ModelMancer on your screen.** The pick at each new task (as Claude Code's status
+  line) and its notes (as its toasts, within the same limits) go to Gemini CLI's `systemMessage`,
+  not only the log. `MODELMANCER_STATUS_COST`, `MODELMANCER_STATUS_LINE`, `MODELMANCER_NOTES`.
+- **Learning from an add-on, in every tool.** Besides team rules, an add-on (`MODELMANCER_ADDON`) can
+  now hand OpenCode, Gemini CLI, the proxy and `modelmancer route` what ModelMancer Pro gives Claude
+  Code: your other machines' learning (`setPeers`), a learner's advice (`setAdvice`) and fresher
+  community defaults (`setDefaults`). Checked as Claude Code checks them, kept in memory only, and
+  applied as there.
+- **Reports for OpenCode, Gemini CLI and the proxy.** `modelmancer week` gives Claude Code's weekly
+  report from their receipts (`--tool` for one), `modelmancer receipt [<n>]` their last tasks, and
+  each tool gives the weekly note once a week at its first session. Receipts now price "your own
+  setting" on the model the tool itself asked for, as Claude Code prices the person's setting.
+- **Gemini CLI: advice on a long conversation.** Its hooks see no token counts, so the conversation
+  is sized from each request's text (about four characters a token); the plugin's fresh-session and
+  context advice then apply as in Claude Code.
+- **The observe-mode note in OpenCode and Gemini CLI, as in Claude Code.** Observing by default, they
+  count each task against the model the tool asked for; after ten where the pick would have differed,
+  one note says so and how to switch on (at most once a day, three times in all; never when you set the
+  mode yourself). Counts only, in `~/.modelmancer/observe.json`.
+- **New models and `modelmancer verdict`.** When ModelMancer's tables gain a model, OpenCode (its log),
+  Gemini CLI (your screen) and the proxy (its log) say so once, in Claude Code's words.
+  `modelmancer verdict [<model id>]` judges it from the results recorded on this computer, as
+  `/mancer verdict` does in Claude Code. The list of models seen is `~/.modelmancer/models.json`.
+- **Review before a risky commit in OpenCode and Gemini CLI, as in Claude Code.** A `git commit` or
+  `git push` whose staged files need a review is held once per diff, on the plugin's own rules. In
+  OpenCode the next subagent is the reviewer, on ModelMancer's reviewer model; in Gemini CLI, whose
+  helpers cannot get a model, the main model reviews it on that model until the next commit goes
+  through. `commitReview` option / `MODELMANCER_COMMIT_REVIEW`.
+- **Fixed:** in OpenCode, the notes of a message on a model you picked yourself were logged twice.
+- **Cost estimates in OpenCode and the proxy learn as in Claude Code.** After each finished task (on
+  mode), the plugin's range calibration compares what it used with the range shown when it began, per
+  kind of work and size, so the typical figure becomes the middle and the high one the 80% mark. Kept
+  per tool and provider in `~/.modelmancer/ranges.json`. A receipt's predicted cost is now the range
+  shown at the start, as in the plugin's receipts.
+- **Advice on a long conversation in OpenCode and the proxy, as in Claude Code.** At a new task in a
+  conversation of 150k tokens or more, a task that looks unrelated to the last one gets the plugin's
+  suggestion to start it fresh, with what that saves per request; from 180k tokens, how to keep the
+  conversation smaller. It is in the log, with OpenCode's own commands. Gemini CLI's hooks get no
+  token counts, so there it comes only through the proxy route. A message's notes are now logged
+  when the message arrives, not at the next tool.
+- **Gemini CLI picks are made at the level it runs.** Gemini CLI keeps its own thinking level
+  (HIGH), so each model is now weighed at HIGH: where a task needs more than a model reaches at HIGH,
+  a stronger model is picked instead of a level the CLI would not use. The need itself is the task's
+  own again: before, HIGH was passed as your minimum effort and raised it.
+- **OpenCode helpers are briefed as in Claude Code.** A helper's brief is checked (what a build or
+  review brief lacks is noted in the log) and, in on mode, ends with the plugin's request for a short
+  report, so less of the helper's output lands in the main conversation.
+- **Effort follows each message in OpenCode and the proxy, as in Claude Code.** The plugin reads
+  every message of a task on its own task: a plan runs one effort level higher until you approve it,
+  a progress question ("any update?") runs low, and the pace moves effort one step for that message
+  (quick short replies lower, a long message after a pause higher). Risky work keeps its floor.
+  Gemini CLI keeps its own thinking level, so only its model can change.
+- **The estimate is shown.** The log line of a pick in OpenCode and Gemini CLI, and the proxy's
+  `x-modelmancer` header, end with the task's estimate at the provider's list prices, as the plugin
+  works it out (for example `about $0.15-$0.50 at list prices`).
+- **The plugin's notes for the model now reach OpenCode and Gemini CLI.** Risk reminders (a
+  migration, security-sensitive code, money logic, infrastructure, the repository's own checklist)
+  go beside the message that starts a task and beside a tool's result when a risky file is first
+  changed. OpenCode also gets the split suggestion and the read-streak and huge-output nudges (Gemini
+  CLI does not: its helpers cannot get a model of their own). In OpenCode the starting text is added
+  to the same message on every request of the task, so the provider's prompt cache keeps working, and
+  the stored conversation is not changed. Off with `reminders: false` / `MODELMANCER_REMINDERS=off`;
+  split suggestions and nudges follow the delegation setting.
+- **Changed files and failing checks are handled as in Claude Code, in OpenCode and Gemini CLI.** The
+  adapters keep the plugin's own task (without the person's words: its text and split suggestion
+  are dropped, the vocabulary's reading kept as a number) and run the plugin's own handlers on it,
+  then re-plan with its planner (cli/route.ts `replan`):
+  - a file in a migration, money logic, auth code, a secrets file or infrastructure (the built-in
+    paths), a path `.modelmancer.json` or an add-on marks, or twelve changed files raise the model and
+    effort for the rest of the task;
+  - a failing check is retried, then gets more effort, then a model one role stronger than the one
+    running (which also ends the team's model for the task); a check that passes and fails with
+    nothing changed is treated as debugging; past two automatic steps the task is handed back to the
+    person and counts as gone badly. The command's output is read to tell failures apart (a missing
+    tool is no reason to step up) and never kept.
+  The plugin's notes go to the log in the provider's terms. Gemini CLI can change the model only.
+- OpenCode: the delegation policy, the same rules as in Claude Code in OpenCode's words, in the main session's system prompt on every request (`context` hook, on mode; subagents do not get it; `"delegation": false` or `MODELMANCER_DELEGATION=off` turns it off). Gemini CLI, the proxy and `modelmancer route` do not get it; docs/ARCHITECTURE.md says why for each.
+
+## [0.5.4] - 2026-12-14
+
+### Fixed
+- Cache writes kept for an hour are priced at 2x input (they were priced as five-minute writes, 1.25x). Claude Code reports the split per response; on one person's last 14 days this made totals 3% low.
+- The share of the weekly limit a task used was measured from how far the limit moved while it ran. That counts every other session running at the same time (in one person's data, two or more sessions were spending in 65% of active 10-minute windows), and since the limit moves in whole points, tasks that moved it 0 points were dropped while those that crossed a point were kept. The learned rate came out about 4 times too high, so the fit check warned too often. The rate is now measured over all sessions (below); the old per-task rate data is dropped on load (requests and dollars are kept).
+
+### Added
+- A spend log on this computer (`core/ledger.ts`, in the plugin store, never uploaded): every Claude Code session and helper agent adds its spend at API prices beside the limit readings. The limit rate is the points that moved divided by the dollars spent over the same stretches, pooled; stretches where the limit moved with nothing spent here (claude.ai, another computer) are counted as other use and left out. Fable and other models get their own rate once enough stretches were spent almost all on them. A task's share of the weekly limit is its cost (helpers included) times the rate; receipts carry it as `percentUsed`.
+- Pace forecast: readings of every session are pooled, and the weekly pace is measured per active hour and spread over the share of hours you are usually active, so a busy afternoon is not assumed to go on overnight.
+- Range calibration: after every real task the typical and the high estimate are nudged, per kind of work and size, until about half of tasks cost more than the typical figure and one in five more than the high one. A learner's own correction (ModelMancer Pro) is used instead where it has one.
+- Cross-check with Claude Code's own cost estimate (`/cost`): when they differ by more than 5% over three sessions or more, ModelMancer's dollar figures are scaled to match (within 0.67x to 1.5x), and the log says so.
+- `/mancer fit` shows how the last 30 estimates did against their targets, the measured limit rate (per model where known), and how much limit use came from elsewhere.
+- `/mancer plan`: state your subscription plan (Pro, Max 5x, Max 20x, Team standard or premium seat, Enterprise, API). Claude Code does not tell plugins the plan or seat. Your own limit rate is measured whatever the plan; until it is, a release's rate pooled across installs on your plan is the starting point, and `/mancer fit` says so.
+- Community sharing (format 3, with the same consent): `est`, per model tier or other provider, kind of work and size, how many real tasks came in below, inside or above the estimate shown (cost and requests) and how many requests they took (7 bands); and `lim`, the measured limit rate as a 25%-wide band (weekly per model and for all models, five-hour), moved by noise, with the stated plan or `unknown`. Never a pooled starting rate. History replays carry request bands only, from every task that was not a short turn. The command line sends `est` for the other tools' own tasks.
+- The community service accepts `est` and `lim` with strict checks, pools them into the weekly research totals (kept from 10 installs, `pub` from 30), and into the defaults as starting request guesses per model, kind of work and size, and limit rates per plan and model, each from 30 installs; how estimates did is summed for the owner's mail. Request guesses are used until a person has 3 tasks of a size. No migration.
+
+## [0.5.3] - 2026-12-13
+
+### Added
+- Deletion on request: the community service's owner-only `POST /v1/admin/forget {"install": "<id>"}` (the admin secret, compared in constant time) deletes every raw contribution of one install, live and history, and answers `{"deleted": n}`. Only a lowercase UUID is accepted; only the count is logged. The pooled weekly totals stay (anonymous sums that cannot be split). No migration.
+- `/mancer share` and `modelmancer share` show the install id, read-only, for deletion requests (not in the preview's explanation; `share reset` still replaces it). `docs/PRIVACY.md` says how to ask.
+
+## [0.5.2] - 2026-12-13
+
+### Added
+- Community sharing from `modelmancer route`, which is how Antigravity CLI and Kiro CLI use ModelMancer. After `modelmancer share on`, its background process also sends the weekly counts, with the same consent, format, caps, noise and week claim as the other command-line senders, so a week is sent once per install. The process starts only when the version check or the week's share is due; the command never waits.
+- Route picks: while command-line sharing is on, `modelmancer route` counts each pick (the `--tool` label, the model and effort, the kind of work) per UTC day in `~/.modelmancer/route-picks.json` (owner only, kept 8 days). No file without `share on`; never task text, paths or repository names. The weekly contribution carries the last 7 days as the optional format 3 field `picks`, each count capped at 30 and noised, zeros left out, at most 100 cells, dropped first when a body is too large. `modelmancer share preview` shows them. Picks never feed the community defaults or calibration.
+- The community service accepts `picks` with strict checks (fixed tools, known model keys and categories, counts above 0 up to 30, at most 100 cells, live format 3 only) and pools them into the weekly research totals from 10 installs, `pub` from 30. No migration.
+
+### Changed
+- The route's background script is now `cli/background.mjs` (it runs the version check and the weekly share).
+
+## [0.5.1] - 2026-12-13
+
+### Added
+- `modelmancer route`, which is how Antigravity CLI and Kiro CLI use ModelMancer, now runs the daily version check too, so their free installs are counted. It starts the check in a separate process (`cli/versioncheck.mjs`), so the command and your prompt never wait; it shares the other command-line tools' memory and off switch (`MODELMANCER_VERSION_CHECK=off`). A newer version is noted once in `~/.modelmancer/cli.log`.
+- A type check for `core/`, `adapters/`, `cli/` and `proxy/` (`scripts/typecheck.mjs`, `tsconfig.check.json`), run in CI with pinned TypeScript and Node types.
+
+### Fixed
+- The type warning `claude plugin validate` showed for `tests/gemini-cli.test.ts`.
+
+## [0.5.0] - 2026-12-13
+
+### Added
+- The daily version check now also runs from OpenCode, Gemini CLI and the proxy, so free installs that never open Claude Code are counted. It sends the same thing as the plugin's check: the version number and whether this is the first check of the week and month, nothing else. Once a day between these tools (memory in `~/.modelmancer/version-check.json`); a newer version is noted once in the tool's log. Off with `MODELMANCER_VERSION_CHECK=off`, `DO_NOT_TRACK=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` or `MODELMANCER_MODE=off`; never in CI.
+- `modelmancer version` shows the version and the check's state; `modelmancer --version` prints only the number.
+- The team's model per kind of work (`modelFor` in team rules) now applies in OpenCode, Gemini CLI and the proxy, with the same rules as in Claude Code. It uses the entry for the maker of the provider the tool runs. Never for security, debugging, architecture, analysis or coordinating agents. Only a model in the provider's table that the tool offers; Fable only where your plan includes it. Your `m:` choice, your floor setting and a model you pick yourself come first. Path rules, effort floors and risky work still raise it. A test run that fails twice in a row ends it for the task and steps up to a stronger model. Receipts and outcome records name it. Helpers keep their own pick.
+- `modelmancer route --format json` says `"risky": true` for risky tasks.
+- Community sharing from the command line, for people who use OpenCode, Gemini CLI or the proxy. Off unless you turn it on: `modelmancer share` shows the consent text (version 2) and the exact data, `modelmancer share on` agrees to the current wording, `modelmancer share off` stops it, `modelmancer share preview` prints the exact data. A yes to an older wording does not count. It sends the same format 3, caps and noise as the plugin, from `~/.modelmancer/outcomes.json` and the adapters' receipts, per provider cell and per tool; labels and numbers only. At most once per ISO week: when OpenCode starts, when a Gemini CLI session ends, or from the proxy. Network failures are silent and tried again the next week.
+- One install per machine: `~/.modelmancer/community.json` holds the install id and who sent each week. The Claude Code plugin and the command line share the id (whichever runs first creates it, the other adopts it; the plugin's existing id is kept) and skip a week the other has sent.
+
+### Changed
+- `modelmancer version` and the counts the command line shares now carry the plugin's release number (the command said 0.1.0 before); one constant, `core/release.ts`, checked against `plugin.json` by the adapters self-test.
+- The adapters record the tool with each outcome in `~/.modelmancer/outcomes.json` (`modelmancer record --tool` too), so per-tool cells count it.
+- The proxy's default receipts file follows `MODELMANCER_HOME` like the other files.
+- Antigravity CLI: `--format config` writes the model by its documented label, as agy's settings.json saves it ("Gemini 4 Carbon"; Neon with its level, "Gemini 4 Neon (Extra)" for xhigh). A model without a documented label keeps its id. Claude models stay out: agy documents only their labels, no ids for the command line.
+
+## [0.4.0] - 2026-12-13
+
+### Added
+- Community contribution format 3 (opt-in, as before): each cell may also carry how many tasks fell in each size band (`tok`: under 10k, 10k to 50k, 50k to 200k, 200k to 1M, over 1M tokens, helper agents included; `min`: under 2, 2 to 10, 10 to 30, 30 to 90, over 90 minutes), how many ended with checks passing or failing (`chk`), in a commit (`com`), with that commit undone within 7 days (`undo`), or on a pick the explore setting swapped (`exp`). Capped and noised like the other counts; `/mancer share preview` shows them and says what each means. The service accepts only these keys and refuses anything else; formats 1 and 2 still work.
+- The 7-day undo check is local: a task's commit hash stays in its local receipt only; 7 to 14 days later, when a session starts, ModelMancer asks your local git history whether the commit is still on a branch or was reverted, and sends only a count. If git cannot answer, nothing is counted; hashes are dropped after 14 days.
+- Consent versions: the sharing question has a version (now 2, with research, published reports and datasets, and paid insights from pooled totals of 30 or more installs named). The version you agreed to is stored and sent with each contribution. A yes to the older wording is asked again once, and nothing is uploaded until you say yes again (`/mancer share on`).
+- Community service: weekly totals of every cell that 10 or more installs contributed to are kept for research (`weekly_totals`, migration `0003`; published only from 30 installs); raw contributions are still deleted after 26 weeks. Contributions marked `source: "history"` (one past week, within the last 12 full weeks) are kept apart and never move the live defaults (migration `0004`). New owner-only routes `GET /v1/weekly` and `GET /v1/stats`.
+- Pooled provider cells carry the typical task size (25th, 50th, 75th percentile band) where 30 or more installs sent bands.
+- `/mancer replay [all] [days]`: reads your past Claude Code conversations on this machine (this project by default, or all; the last 30 days, at most 90), runs each request you typed through the same picker with your settings and team rules, and shows per kind of work what ran, what it would have picked, the estimated cost of both from the logged tokens at API prices, and on how many tasks it would have given more care. Local only: only when you run it, nothing sent or stored, no prompt text kept. At most 200 conversations and 50 MB per run, newest first; unreadable lines are skipped and counted; effort is unknown where the logs do not record it. Its parser (`core/replay.ts` `replayTasks`) gives one record per task with its week and kind of work, for a later history summary.
+- Explore (`explore` setting, off by default): in on mode, about one task in ten starts on a neighbouring pick the rules rate equally fine (it reaches the quality target and costs within 10% of the cheapest option that does; the same model one effort step away, or the next model at the same effort), so shared results do not only confirm the rules. Never for security, debugging, architecture, reasoning or orchestration work, risky requests or files, unsure readings, pinned picks or the team's model; never above the cost of your own setting, below your model or explicitly higher effort, or below an effort floor or team rule. A failing check escalates as usual and ends the swap. The status line shows `· explore`; receipts and lessons carry `explored`. Explored good outcomes count half towards a cheaper start; a bad one counts like any other.
+- `/mancer replay share preview` and `send` (DATA-7): share a one-time summary of your past weeks, only when you type it, never automatic. It needs your yes to community sharing at the current wording (otherwise it says so and stops). `preview` shows the exact bodies (one per week, at most the last 12 full weeks, format 3, `source: "history"`) and a plain summary of weeks, tasks and the tasks skipped and why (short, effort not recorded, model not in the tables, no outcome); `send` posts exactly those and records the week labels sent, so they are not sent twice without `--again`. Same fixed labels, caps and noise as the weekly counts; the codebase bucket only for the current project; no text, paths, names or hashes. After a plain `/mancer replay` one line says the summary can be shared.
+- Format 3 cells carry `wk` (`{ n, good, bad }`): the true weekly counts, for tasks that ended in the same 7 days as the other evidence, capped and noised like it. The cell's own `n`, `good` and `bad` stay the running counts for the live defaults. The community service's weekly totals take `n`, `good` and `bad` from `wk` only and leave out contributions of older formats and cells without `wk`.
+- `MancerReceipt` in the types lists `helperTokens`, `checksAtEnd`, `committed`, `shift`, `undone` and `settledAt` (never commit hashes).
+
+### Changed
+- The community question is asked only in interactive sessions (a question nobody saw no longer counts as asked).
+- `$.mancer.receipts` leaves out commit hashes.
+
+## [0.3.1] - 2026-12-13
+
+### Added
+- The team's model per kind of work (`modelFor` in team rules, optional): a team admin can adopt a model from the team's verdict on a new model, such as coding on a cheaper Sonnet. Where it applies it replaces ModelMancer's own model for that kind of work, with the exact model id on the Anthropic API. Never for security, debugging, architecture, analysis or coordinating agents (a policy that names one is refused whole); path rules, effort floors and risky files still raise it; a check that keeps failing steps up to a stronger model; the person's own `m:` choice comes first; the receipt names the model. 0.3.0 and older refuse a policy with it, so ModelMancer Pro hands them the other rules alone. The other tools' adapters accept it and do not apply it yet.
+
+## [0.3.0] - 2026-12-13
+
+### Added
+- Each provider has its own picking logic, written out in plain words (`rule`): its own models, effort scale, prices (including the ones that change by date, like Gemini 3.8 Flash on 1 Jan 2027, or by prompt size), measured token use per effort, and strengths per kind of work from one independent benchmark each (FrontierCode-AA, Terminal-Bench 4.1, AA-LCR, GDPval-AA, HLE-Diamond, AutomationBench-AA; read, research and architecture: unknown). A model is never credited above the strongest Claude model it matches on that kind of work's benchmark. Facts checked 2026-12-13, with sources in docs/PROVIDERS.md.
+- Each provider learns from its own results only, per model, effort and kind of work, and per coding tool and codebase type (main language, size bucket, tests yes/no). Thin cells fall back (this tool and codebase type → this tool → the provider → published scores → not picked until it proves itself), and every pick says how sure it is (high, medium, low, none, with a 90% range).
+- Receipts and lessons record the exact model and the codebase type; lessons also the effort and the tool.
+- New-model notice: one note when a new model appears in the tables; `/mancer verdict [model]` says per kind of work whether your own results on this machine favour switching, keeping, or give no verdict yet.
+- Community contribution format 2 (opt-in, as before): outcome counts also split by tool and by tool and codebase type (`slices`, at most 100 cells, the whole kept under 30 KB). Published only per cell with 30 installs, under a published parent, and only when the installs left out of the finer cells number none or 30 or more. An older service ignores them. The free plugin ships the per-provider and per-tool cells; cells cut by codebase type go only into the approved defaults ModelMancer Pro reads (`shippedDefaults`).
+- docs/API-DESIGN.md: a design (not built) for a "which model fits" service that returns pooled, thresholded counts only.
+- Daily version check (`versionCheck` setting, on by default; `/mancer version`): at most once a UTC day, when an interactive session starts, ModelMancer asks api.modelmancer.dev for the latest version and tells you once when a newer one is out. It sends only `{"version","week","month"}`: its version and whether this is the first check of the ISO week and of the month, so active installs can be counted without any id. Never in headless runs or with ModelMancer off; off with `DO_NOT_TRACK=1` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. The session never waits on it (5-second limit); failures are silent and retried at the next session.
+
+### Changed
+- New published scores (Artificial Analysis, 2026-12-13) change some picks for other providers: GPT-6.2 Sol gets no writing credit, Gemini 4 Carbon is credited like Haiku for coding work, and Gemini 3.8 Flash now has an index but no coding credit.
+
+## [0.2.0] - 2026-12-12
+
+### Added
+- Stretch mode (`stretch` setting, `/mancer stretch [on|off|auto]`): on a subscription, when the five-hour or weekly limit is 85% used or more and would run out before it resets (or usage credits are in use), routine work starts one step cheaper. Never for security, debugging, architecture, reasoning, orchestration or risky work, never below the lowest level, and not where a learner or the community found it goes wrong too often. Announced once per session. Evidence goes to the level the task ran at; a stretched task never seeds its start.
+- Fresh-session nudge: in a conversation of 150k tokens or more, a new task that looks unrelated to the last one (no shared folder or file name) gets a note with what a fresh session would save, and `/mancer handoff`. At most once an hour; it replaces the general context tip; three passed over in a row make it quiet for a week.
+- Review before commit, wider: besides risky files, commits of work done at a cheaper setting than usual, or of 8 files or more, are held once for review (in `risky` mode). The reviewer ends with `REVIEW: CLEAN` or `REVIEW: ISSUES`: issues count as an objection to the task, a clean review backs a commit fully. A learner can say a folder always needs a review, or never does (risky files are always reviewed).
+- 👍/👎: a small row above the prompt after a task that changed files or took 8+ requests (`feedback` setting), then an optional fixed reason. Never while Claude works; gone at the next message; after three passed over in a row, only every fifth task. `m:good` and `m:bad` with an optional reason (`too weak`, `cost too much`, `misunderstood`, `broke something`, `quality`, `value`) do the same from the prompt. The person's verdict decides the outcome; "cost more than needed" counts as a good result and teaches the vocabulary to go cheaper, "quality too low" to go higher.
+- Weekly report: `/mancer week` (this machine, this week and last: cost against your own setting, where more care was chosen and where it was cheaper, outcomes including problems found later and your ratings, where tokens went, one tip). The first session of a week shows a one-line summary of last week.
+- Receipts and lessons record stretch mode, the review verdict, the person's 👍/👎 with its fixed reason, and the outcome ModelMancer had guessed.
+- Community learning (opt-in, as before) can carry feature counts: stretch outcomes per kind of work, review verdicts per trigger, 👍/👎 against the guessed outcome, the fixed reasons per kind of work, nudges shown and followed. Capped and noised like the other cells; only fixed labels. The pool marks kinds of work where stretch went wrong too often (`stretchUnsafe`) and lists insights in the maintainer's weekly email, without changing its hash.
+- Advice gains `stretch` (per kind of work) and `review` (per folder), validated like the rest.
+- Observe mode says how to switch on: after 10 watched tasks (short turns not counted) where its pick would have differed from your setting, one note at a new task says for how many it would have picked a lighter setting or more care, that `/mancer on` tries it in the session, and that `mode` set to `on` in `/config` keeps it. Once a day at most, three times in all; never after you choose observe or off yourself, never when the setting is `on`. Only its own counts, no money or percentages. `/mancer on` now says how to keep it on.
+- Team rules from a dashboard: `$.mancer.setTeamRules({ rules })` (`core/policy.ts`) takes per-path floors (at least a model and effort, review before commit, a higher risk) and an effort floor per kind of work, on top of `.modelmancer.json`. They only add care: a review rule holds a commit even where `commitReview` is off; a Fable floor applies only where the plan includes Fable (otherwise Opus). Refused whole when malformed (unknown keys, `..`, over 50 rules); kept in memory, never stored.
+
+## [0.1.1 and 0.1.2]
+
+### Added
+- Similar-tasks estimate (`core/similar.ts`): with at least five finished tasks of the same kind of work and provider from the last 90 days, the fit check blends the work estimate with what the most similar ones cost ("from 6 similar past tasks"), before any advice correction. It uses only numbers and labels on receipts, never prompt text.
+- Community learning goes live: the service runs at `community.modelmancer.dev`, and installs that opted in send their weekly counts there.
+- Splitting before work starts (`core/split.ts`): at each new task, parts a helper agent can do more cheaply (a wide search, a long run of commands) are suggested for helpers, after a cost check (at least 25% cheaper for that part) and never for small tasks, small edits, chained edits or parts that need the conversation so far. In on mode the suggestion goes beside the prompt; observe mode only logs it.
+- Nudges during a task: once each per task, after a long run of read-only steps or a huge command output in the main conversation (Opus or Fable), a short note beside the tool result suggests a helper agent for more of that work.
+- Helper agents count towards their task: what they cost (receipts show it), and how their work was judged (failed, objected to right after, or redone by the main conversation).
+- Rework detection: the same files fixed again soon after a task, in a task that sounds like a fix, mark the earlier task as gone wrong.
+- Problems found later count: for 3 days (on this machine only, never uploaded), finished tasks keep the paths of the files they changed. A later task in the same repository, also in a later session, that sounds like a fix and touches those files, or a failing check whose output names one of them (when the current task did not change it), marks the most recent such task as gone wrong, once. Its start level counts it as a bad result too.
+- Approvals count: "yes", "ok, do it" and similar replies to a plan or an answer make a task's result good, unless something was objected to or the checks ended failing.
+- Untested commits weigh half: a good result backed only by a commit (no check run, no word from the person) counts half when learning a cheaper start; results backed by tests, praise or approval count fully. Receipts and lessons mark such results `weak`, and ModelMancer Pro weighs them the same way.
+- Lessons and advice (`core/advice.ts`): each finished task leaves a lesson (numbers, labels, folder names, hashed words; never prompt text) that a learner such as ModelMancer Pro reads through `$.mancer.lessons`. A learner hands back advice through `$.mancer.setAdvice`: start levels per size, helper levels, escalation steps, where splitting pays, estimate corrections, folders that need care, kinds of work. ModelMancer validates advice whole and applies it only within its safety floors. `/mancer learned` shows the advice's reasons; `/mancer forget` clears lessons and advice too.
+- OpenAI defaults to GPT-6.2 Sol, the balanced coding model, at the engine's effort. GPT-6.3 Astra is kept for security work and tasks at xhigh or above; recorded failures move work up on their own.
+- Each task now records how it was paid for: the plan's included usage, usage credits (past a limit, or Fable on plans that sell it as credits) or API and cloud billing. `/mancer` receipts show it.
+- The mid-session proxy starts in help mode (`on`): it applies its picks. `--observe` only reports them.
+- `cli/`: the engine as a command for other coding tools (`route`), with text, JSON, Claude Code flag and environment output.
+- `cli/`: `--provider openai` picks GPT-6 Luna, Sol or Astra by the same decision and prints Codex flags (`-m <id> -c model_reasoning_effort=<level>`); `docs/PROVIDERS.md` maps other providers and coding tools.
+- Receipts record the provider that served each task.
+- `TRADEMARKS.md`: the code is MIT; the name is not licensed for forks or products.
+- Brand: the crow-on-steps logo (`assets/logo-mark.svg`, dark and one-colour versions, app icon and favicon), colour tokens (`assets/tokens.css`) and `docs/BRAND.md`.
+- Community service: an optional read-only secret for the pooled defaults.
+- Community service: a weekly check emails the owner once per suggested change to the shipped defaults, under the existing thresholds; `GET /v1/proposal` (admin) returns it as JSON.
+- Community contributions now include provider outcomes (opt-in, as before): the plugin's receipts with a known outcome and the counts saved by `modelmancer record`, capped and noised like the other cells. `/mancer share preview` shows them.
+- `statusCost` setting (off by default): adds the task's estimated cost to the status line (`· ~$0.40`), only when the engine has an estimate for the task.
+- Per-provider calibration (`core/providers.ts`): model tables for Anthropic, OpenAI (GPT-6 Luna, Terra, Sol, Astra), Google Gemini 4, xAI Grok 4.7, Mistral Large 4, DeepSeek Flash and V4 Pro, and Qwen4-Max, with prices, effort values and quality priors from published scores (sources dated 2026-12-12 in `docs/PROVIDERS.md`; "not found" where a vendor publishes nothing). The pick for another provider is computed from its own table: the cheapest model and effort expected to reach the quality the task needs, quality first.
+- Learning per provider: outcome counts (success, escalation, failure) per model, effort and kind of work update the priors with a Beta-binomial posterior, past the same minimum samples as the start learning; `modelmancer record` records them locally (`~/.modelmancer/outcomes.json`), and the plugin's receipts map to the same counts for Anthropic.
+- Community contributions may carry the same counts per provider, model and effort (optional field, schema unchanged, keys limited to the tables, at most 150 cells); the service pools them for cells with enough installs.
+- `cli/`: `--tool agy|copilot|aider|cline|kiro|opencode` (and `codex`, `claude`) prints the documented flags, environment variables (`--format env`) or settings file (`--format config`) to start each tool with the pick; `--provider google|xai|mistral|deepseek|qwen`.
+- `proxy/`: a local proxy (127.0.0.1 only) that changes model and effort per task mid-session for tools with a configurable API base URL (Codex, Aider, Copilot BYOK, Cline), over the OpenAI Chat Completions, Responses and Anthropic Messages APIs, with your own key; `docs/MIDSESSION.md` covers setup and each tool's native options.
+
+### Changed
+- Short turns (under 8 requests, `SHORT_TURN_REQUESTS` in `core/estimate.ts`) keep their receipt, marked `short`, but no longer feed learning: not the estimate calibration (requests per size and step, limit rate), not the similar-task neighbours, not the learned start level, not provider outcomes. Their lesson carries `short: true`. Older stored receipts are judged by their request count when loaded.
+- The decision log merges identical consecutive `step` lines with a count (`/mancer log` shows `(×n)`) and caps step lines separately (100), so task and shift lines are no longer pushed out. The whole log stays capped at 300.
+- Every receipt records the helper agents' cost (`helperUsd`, 0 when none) and the request and weekly-limit estimates made when the task began (`predictedRequests`, `predictedPercent`, beside `predictedUsd`), so estimate accuracy and helper spend can be judged later. Numbers only.
+- The status line speaks of the current request only (`this request: Opus high · security`, or `this request: your setting`), since the app's model picker beside it keeps showing the person's own setting.
+- The status line is shorter: just the pick and its reasons, `Opus high · data migration`. The "ModelMancer ·" prefix is gone, because Claude Code already labels the line with the plugin name. Observe and off are unchanged.
+- Small edits to documentation (a typo in the README heading, a one-line rewording, renaming a heading) are routed as small edits instead of writing: on an Opus floor, Opus low instead of Opus medium. Writing a document, a business case or release notes routes as before; safety-floor categories are unchanged (MM-22).
+- Rewriting a document ("rewrite the README") routes as writing instead of long multi-agent work; rewriting code still routes as before.
+- CI pins its GitHub Actions to exact commits; Dependabot proposes updates. CI also runs the command on Node.
+- `--provider openai` no longer copies the Claude tier's role (Haiku → Luna, Sonnet → Sol, Opus → Astra): the OpenAI pick is computed from OpenAI's table, so efforts can differ (hard debugging: Astra xhigh instead of Astra high) and reading and writing go to Sol. The estimate uses the reference-request cost ratio instead of the output-price ratio.
+- The command loads the engine with `module.registerHooks` (no deprecation warning on Node 26); tested end to end on Node 26.15.
+
+### Fixed
+- Sessions open at the same time no longer overwrite each other's learning and receipts: a save re-reads the store and replays the session's own changes on top (with compare-and-set where Claude Code supports it). Found in live use: a learned lower start for coding was lost to another session's save.
+- The delegation policy reaches the model when another plugin also answers `prompt.compose`: ModelMancer's section is added once (a duplicate id made the engine skip its hook), and if a plugin above leaves it out, it is sent once with the prompt instead (MM-23).
+- Risk reminders are attached to the prompt on the way down; before, they were added after the prompt had entered and never reached the model.
+
+## [0.1.0] - unreleased
+
+### Added
+- Per-task model and effort selection across 13 kinds of work, with evidence-based ladders.
+- A cost planner that includes the prompt-cache cost of switching models.
+- Helper-agent model selection and a delegation policy.
+- File-risk routing and team rules (`.modelmancer.json`).
+- Failure-aware escalation: at most two automatic steps, then it asks.
+- Risk reminders and a review before risky commits.
+- Receipts, a usage forecast and a fit check that predicts the work rather than counting the prompt: task size from the words, the repository's blast radius and Claude's own plan; a per-turn cost model including context size; a limit rate learned from the person's own readings; correction during the task.
+- Self-learning per repository and kind of work, with safety floors and decay.
+- Confidence scoring, and an optional second-opinion classifier (off by default).
+- Opt-in community learning with on-device noise, robust aggregation and the community service.
+- `/clear` handling; stepping back when another tool sets the model; rationed notices.
+- `$.mancer` interface for other plugins.

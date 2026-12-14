@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The proxy self-test needs Node 22.18 or later: take the newest 22.
+          node-version: 22.x
+          check-latest: true
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code@2.1.346
+
+      - name: Validate plugin
+        run: claude plugin validate .
+
+      # Plugin, engine and CLI tests (tests/cli.test.ts); the command itself runs on Node below.
+      - name: Run tests
+        run: claude plugin test .
+
+      - name: Command on Node
+        run: |
+          node cli/modelmancer.mjs version
+          node cli/modelmancer.mjs route --format json "find the root cause of the flaky login test" | grep -q '"category": "debugging"'
+          node cli/modelmancer.mjs route --provider openai --format args "add a retry to the http client" | grep -q '^-m gpt-6'
+          echo "rename the variable count to total" | node cli/modelmancer.mjs route --no-repo - | grep -q 'small'
+          node cli/modelmancer.mjs route --no-repo --tool copilot --format args "add a retry to the http client" | grep -q '^--model=claude-'
+          node cli/modelmancer.mjs route --no-repo --tool agy --format args "add a retry to the http client" | grep -q '^--model gemini-4'
+          export MODELMANCER_HOME="$RUNNER_TEMP/mm"
+          node cli/modelmancer.mjs record --provider openai --model gpt-6.2-sol --effort high --category coding success | grep -q '^recorded'
+          node cli/modelmancer.mjs route --no-repo --provider openai --format json "add a retry to the http client" | grep -q '"calibration"'
+
+      # The kit type-checks hooks/ and tests/; this checks core/, adapters/, cli/ and proxy/ (pinned versions).
+      - name: Type check
+        run: |
+          npm install --no-save --no-audit --no-fund typescript@7.0.2 @types/node@18.19.130
+          node scripts/typecheck.mjs
+
+      - name: Proxy over real sockets
+        run: node proxy/selftest.mjs
+
+      - name: Every tool's adapter, end to end
+        env:
+          DO_NOT_TRACK: '1'
+          MODELMANCER_VERSION_CHECK: 'off'
+        run: MODELMANCER_HOME="$RUNNER_TEMP/mm-adapters" node adapters/selftest.mjs
+
+      - name: API coverage
+        run: python3 -I scripts/api_coverage.py --min 95
+
+      - name: Feature parity across tools
+        run: python3 -I scripts/parity_check.py
+
+      # The gitleaks command itself (the action needs a license on organization accounts), pinned and
+      # checked against the release's published checksum; it reads .gitleaks.toml and the whole history.
+      - name: Secret scan
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git . --redact --no-banner --exit-code 1

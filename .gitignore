@@ -1,0 +1,10 @@
+.replay/
+node_modules
+.DS_Store
+.claude-plugin/types/
+notes/
+
+# Cloudflare local state and secrets
+.dev.vars
+.wrangler/
+wrangler.toml

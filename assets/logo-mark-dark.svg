@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 16 104 98" fill="none" role="img" aria-label="ModelMancer">
+  <title>ModelMancer</title>
+  <defs>
+    <mask id="mm-eye" maskUnits="userSpaceOnUse" x="0" y="0" width="128" height="128">
+      <rect width="128" height="128" fill="#FFFFFF"/>
+      <circle cx="46" cy="31" r="2.6" fill="#000000"/>
+    </mask>
+  </defs>
+  <!-- perch: three ascending effort steps (low, medium, high) -->
+  <rect x="16" y="104" width="32" height="5" fill="#F8FAFC"/>
+  <rect x="48" y="100" width="32" height="9" fill="#38BDF8"/>
+  <rect x="80" y="96" width="32" height="13" fill="#F8FAFC"/>
+  <!-- legs -->
+  <path d="M54 80 L48 91 L53 100 M68 78 L62 90 L67 100" stroke="#F8FAFC" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- tail -->
+  <polygon points="78,74 108,88 92,88 70,79" fill="#F8FAFC"/>
+  <!-- wing -->
+  <polygon points="56,36 42,60 60,80 94,74 64,64" fill="#38BDF8"/>
+  <!-- head and body, eye cut out -->
+  <polygon points="22,34 38,28 45,22 57,25 64,36 102,75 64,64 56,36 42,60 44,41 37,36" fill="#F8FAFC" mask="url(#mm-eye)"/>
+</svg>

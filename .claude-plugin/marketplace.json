@@ -1,0 +1,14 @@
+{
+  "name": "modelmancer",
+  "owner": {
+    "name": "ModelMancer contributors"
+  },
+  "plugins": [
+    {
+      "name": "modelmancer",
+      "source": "./",
+      "description": "Picks the right Claude model and effort for every task and helper agent: best quality at the lowest cost."
+    }
+  ],
+  "description": "ModelMancer: the right Claude model and effort for every task, chosen automatically."
+}

@@ -1,0 +1,66 @@
+{
+  "hooks": {
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "modelmancer-prompt",
+            "command": "node \"${extensionPath}/hook.mjs\"",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "BeforeModel": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "modelmancer-model",
+            "command": "node \"${extensionPath}/hook.mjs\"",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "type": "command",
+            "name": "modelmancer-commit-review",
+            "command": "node \"${extensionPath}/hook.mjs\"",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "run_shell_command|write_file|replace",
+        "hooks": [
+          {
+            "type": "command",
+            "name": "modelmancer-checks",
+            "command": "node \"${extensionPath}/hook.mjs\"",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "modelmancer-end",
+            "command": "node \"${extensionPath}/hook.mjs\"",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  }
+}

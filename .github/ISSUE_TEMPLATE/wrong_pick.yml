@@ -1,0 +1,19 @@
+name: Wrong pick
+description: ModelMancer chose a model or effort that did not fit the task
+labels: [wrong-pick]
+body:
+  - type: markdown
+    attributes:
+      value: After typing `m:wrong <note>` in Claude Code, `/mancer wrong` shows an anonymous report. Paste it below. Please do not paste private prompts or code.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report from /mancer wrong
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: An invented prompt that shows the same problem (optional)
+      description: This becomes a regression test.
