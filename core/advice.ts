@@ -16,6 +16,7 @@ import type { AgentJob } from './classify'
 import { type FeedbackReason, features, levelOf, NO_DOWNSHIFT, startOutcome } from './learn'
 import { type Category, CATEGORIES, EFFORTS, type Effort } from './models'
 import type { FinishedRef, Forecast, Receipt, Task } from './session'
+import { comparedAs } from './session'
 
 export interface Correction {
   /** Log-space shift of a range's middle (0: none). */
@@ -237,6 +238,8 @@ export interface Lesson {
   cheaper?: true
   /** A trial of a cheaper start (core/session.ts): `startShift` is that level; the normal start is the usual one. */
   trial?: true
+  /** Since 0.8.0: an ordinary task a trial could have been (not risky, not large, no extra care asked): its cost may be compared. */
+  alike?: true
   /** What a cheaper start that was raised on the way says about that level, where it differs from `outcome` (core/learn.ts startOutcome). */
   startOutcome?: 'bad' | 'unknown'
   /** Before 0.5.11: the explore setting swapped its pick; a good one teaches at half weight. */
@@ -267,6 +270,7 @@ export function lessonOf(t: Task, r: Receipt, generation: string): Lesson {
     ...(r.weak ? { weak: true as const } : {}),
     ...(r.stretched ? { stretched: true as const } : {}),
     ...(r.trial ? { trial: true as const } : {}),
+    ...(comparedAs(t) ? { alike: true as const } : {}),
     ...(started !== r.outcome && started !== 'good' ? { startOutcome: started } : {}),
     ...(r.explored ? { explored: true as const } : {}),
     ...(r.feedback ? { feedback: r.feedback } : {}),

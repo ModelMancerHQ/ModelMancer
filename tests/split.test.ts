@@ -22,7 +22,7 @@ import {
 } from '../core/advice'
 import { features } from '../core/learn'
 import { MODEL_GENERATION } from '../core/models'
-import { hugeLogNudge, MIN_SAVING, partsOf, proposeSplit, readStreakNudge, READ_STREAK, splitSaving } from '../core/split'
+import { hugeLogNudge, MIN_SAVING, partsOf, proposeSplit, readStreakNudge, READ_STREAK, splitSaving, streakDue } from '../core/split'
 import {
   applied,
   defaultEnv,
@@ -152,11 +152,29 @@ test('onMainTool: one nudge after a long read-only streak, one after a huge log;
   expect(used.task!.helpers[0]!.verdict).toBeNull()
   const log = onMainTool(s, { readOnly: false, chars: 90_000, command: 'npm test' })
   expect(log.nudge).toContain('k tokens')
-  expect(onMainTool(log.state, { readOnly: false, chars: 90_000, command: 'npm test' }).nudge).toBeNull()
-  // A Sonnet main conversation is not nudged: moving work off it saves little.
-  const cheap = onPrompt({ ...initialState('on'), baseTier: 'sonnet', baseEffort: 'medium' }, 'rename foo to bar in utils', env()).state
-  const onSonnet: State = { ...cheap, task: { ...cheap.task!, choice: { ...cheap.task!.choice!, tier: 'sonnet' } } }
-  expect(onMainTool(onSonnet, { readOnly: false, chars: 90_000, command: 'npm test' }).nudge).toBeNull()
+  // Again only for one at least twice the first limit.
+  expect(onMainTool(log.state, { readOnly: false, chars: 60_000, command: 'npm test' }).nudge).toBeNull()
+  // On Sonnet a helper runs on the same model: it saves only where much is read again and again.
+  const on = (tier: 'sonnet' | 'haiku', size: 'medium' | 'large') => {
+    const p = onPrompt({ ...initialState('on'), baseTier: tier, baseEffort: 'medium' }, 'rename foo to bar in utils', env()).state
+    return { ...p, task: { ...p.task!, size: { ...p.task!.size, size }, choice: { ...p.task!.choice!, tier } } } as State
+  }
+  const streak = (s: State, chars: number) => {
+    let n = 0
+    for (let i = 0; i < READ_STREAK; i++) {
+      const r = onMainTool(s, { readOnly: true, chars })
+      s = r.state
+      if (r.nudge) n++
+    }
+    return n
+  }
+  expect(streak(on('sonnet', 'medium'), 500)).toBe(0)
+  expect(streak(on('sonnet', 'large'), 500)).toBe(1)
+  expect(streak(on('sonnet', 'medium'), 100_000)).toBeGreaterThan(0)
+  expect(streak(on('haiku', 'large'), 500)).toBe(0)
+  // A few steps that brought in much text are enough.
+  expect([1, 2, 3].map((n) => streakDue(n, 20_000 * n, 0))).toEqual([false, false, true])
+  expect(streakDue(100, 1e6, 3)).toBe(false)
   expect(onMainTool(initialState('on'), { readOnly: true, chars: 1 }).nudge).toBeNull()
 })
 
@@ -272,7 +290,7 @@ test('categoryHint follows learned words only when clearly sure, and never moves
   expect(categoryHint(a, words)).toBe('debugging')
   expect(categoryHint(advice(), words)).toBeNull()
   // An unsure reading in a safety-floor category keeps its category, whatever the words say.
-  const unsure = 'investigate why it crashes sometimes'
+  const unsure = 'investigate the crash on the settings page'
   const read = onPrompt(initialState('on'), unsure, env()).state.task!
   expect(read.read.confidence).toBeLessThan(0.4)
   expect(read.category).toBe('debugging')
@@ -310,4 +328,10 @@ test('lessons carry numbers, labels, folders and hashed words, never the request
   const late = reworkLesson(done.state.lastFinished!, 'demo', 2_000_000, MODEL_GENERATION)
   expect(late).toMatchObject({ rework: true, outcome: 'bad', folders: ['src/payments'] })
   expect(adviceSplit(null, 'coding', 'large')).toBe(true)
+})
+
+test('the next helper note needs twice as much, also with long texts, and promises only what is so', () => {
+  expect([3, 4, 5, 6].map((n) => streakDue(n, 40_000 * n, 1))).toEqual([false, false, false, true])
+  expect(readStreakNudge(6)).toContain('on a cheaper model')
+  expect(readStreakNudge(6, false)).not.toContain('cheaper model')
 })

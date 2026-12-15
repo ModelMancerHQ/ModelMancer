@@ -34,7 +34,7 @@ import { emptyLedger, type Rates, ratesOf, startingRates, taskPercent } from '..
 import { type Plan, PLAN_NAMES, PLANS } from '../core/plan'
 import { isoWeek } from '../core/community'
 import { effortFloorFor, type ModelMaker, policyFloors, type TeamPolicy, teamModelFor, validTeamPolicy } from '../core/policy'
-import { learnFromRework, messageSignals, receiptMarks, appHandoff, atUsualStart, type Forecast, type FinishedRef, LATER_REWORK_MS, mentions, REWORK_MS, soundsLikeFix, STRETCH_AT, commandSignals, reviewVerdict, contextAdvice, defaultEnv, emptyWatched, freshNudge, freshNudgeMemory, type NudgeMemory, nudgeAfterTask, fileRisk, initialState, learnWeight, observeNudge, type ObserveNudgeMemory, observeNudgeMemory, onAgentSpawn, onCommand as engineCommand, onFileChange as engineFileChange, onMainTool as engineMainTool, onPlanTool as enginePlanTool, onPrompt as engineFollowUp, applyRead, type Receipt, normaliseReceipt, teaches, type Usage, type Watched, watchTask, planTask, ranStretched, writtenTtl } from '../core/session'
+import { learnFromRework, messageSignals, receiptMarks, appHandoff, atUsualStart, commandFiles, type Forecast, type FinishedRef, LATER_REWORK_MS, mentions, REWORK_MS, soundsLikeFix, STRETCH_AT, commandSignals, reviewVerdict, contextAdvice, defaultEnv, emptyWatched, freshNudge, freshNudgeMemory, type NudgeMemory, nudgeAfterTask, fileRisk, initialState, comparedAs, learnWeight, observeNudge, type ObserveNudgeMemory, observeNudgeMemory, onAgentSpawn, onCommand as engineCommand, onFileChange as engineFileChange, onMainTool as engineMainTool, onPlanTool as enginePlanTool, onPrompt as engineFollowUp, applyRead, type Receipt, normaliseReceipt, teaches, type Usage, type Watched, watchTask, planTask, ranStretched, writtenTtl } from '../core/session'
 import { parseTeamRules, type PathRisk } from '../core/paths'
 import { planStepsFrom } from '../core/scope'
 import { type CommitReviewMode, diffId, needsReview, type ReviewDecision, reviewRequest } from '../core/review'
@@ -1198,8 +1198,8 @@ export function onMainTool(c: Conversation, r: MainTool, st: Settings, now?: num
     c,
     st,
     now ?? c.task.startedAt,
-    (s) => {
-      const o = engineMainTool(s, r)
+    (s, env) => {
+      const o = engineMainTool(s, r, env)
       if (!o.nudge) return { state: o.state, notes: [] }
       const what = o.nudge.includes('read-only steps') ? 'many read-only steps here' : 'huge command output here'
       return allows(st, 'delegation') ? { state: o.state, notes: [`ModelMancer: suggested a helper: ${what}`], context: [o.nudge] } : { state: o.state, notes: [`ModelMancer: would suggest a helper: ${what}`] }
@@ -1262,9 +1262,12 @@ export function onUsage(c0: Conversation, served: string | null, t: Tokens | nul
  * what the command printed, read here to tell kinds of failure apart and never kept (only a short
  * hash of its error lines).
  */
-export function onCommand(c: Conversation, command: string, failed: boolean, st?: Settings, output = '', now?: number): Conversation {
+export function onCommand(c0: Conversation, command: string, failed: boolean, st?: Settings, output = '', now?: number, root = ''): Conversation {
+  if (!c0.task) return c0
+  // Files written from the shell count as files changed, before the checks that ran after them, as in Claude Code.
+  const c = commandFiles(command, failed).reduce((x, f) => onFileChanged(x, f, root, st, now), c0)
   if (!c.task) return c
-  let next: Conversation = { ...c, task: { ...c.task, signals: commandSignals(c.task.signals, command, failed) } }
+  let next: Conversation = { ...c, task: { ...c.task, signals: commandSignals(c.task.signals, command, failed, output.slice(-20_000)) } }
   if (!st) return next
   // A check failing on a file an earlier task changed (and this one did not): that task went wrong,
   // as in Claude Code. What the command printed is read for file names only, never kept.
@@ -1430,7 +1433,7 @@ export function learnFinished(f: Finished, receipt: AdapterReceipt | null, st: S
   if (l && started !== 'unknown' && teaches({ ...receipt, outcome: started }).outcome && !f.task.pick.teamModel && !f.task.team) {
     // A good result backed only by a commit is weak and counts half (core/session.ts sets `weak` the same way).
     const weak = f.outcome === 'good' && outcomeWeight(f.task.signals) < 1
-    out = recordOutcome(out, st.repo.name, receipt.category, l.level, started, receipt.usage.usd, l.risky, endedAt, learnWeight(weak ? { weak: true } : {}), l.seed)
+    out = recordOutcome(out, st.repo.name, receipt.category, l.level, started, receipt.usage.usd + (receipt.helperUsd ?? 0), l.risky, endedAt, learnWeight(weak ? { weak: true } : {}), l.seed, f.task.kept ? comparedAs(f.task.kept.task) : null)
   }
   // "Quality too low" / "cost more than needed" (m:bad too weak, m:bad too costly): which way the pick
   // was off teaches the vocabulary, as Claude Code's finished tasks do.

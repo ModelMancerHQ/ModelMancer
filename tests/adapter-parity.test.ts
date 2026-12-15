@@ -12,7 +12,7 @@ import { PROVIDER_IDS, PROVIDER_TABLES, type ProviderId } from '../core/provider
 
 const NOW = Date.parse('2026-12-14T12:00:00Z')
 const REPO = { name: 'app', files: null, teamRules: null }
-const base = (provider: ProviderId, over: Partial<Settings> = {}): Settings => ({ tool: 'opencode', provider, mode: 'on', floor: 'haiku', effort: null, fable: 'credits', repo: REPO, outcomes: null, only: null, ...over })
+const base = (provider: ProviderId, over: Partial<Settings> = {}): Settings => ({ tool: 'opencode', provider, mode: 'on', floor: 'haiku', effort: null, fable: 'credits', repo: REPO, rand: () => 0.5, outcomes: null, only: null, ...over })
 const CODING = 'add a dark mode toggle to the settings page'
 const rank = (need: string) => {
   const [t, e] = need.split(' ')

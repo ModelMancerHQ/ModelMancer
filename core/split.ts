@@ -67,8 +67,8 @@ export function partsOf(text: string): string[] {
 }
 
 /** What the part would cost done here versus by a helper: the expected saving (0-1). */
-export function splitSaving(job: AgentJob, main: Tier, size: Size, helper: Tier): number {
-  const t = READS[job]
+export function splitSaving(job: AgentJob, main: Tier, size: Size, helper: Tier, tokens = 0): number {
+  const t = Math.max(READS[job], tokens)
   const later = LATER[size]
   // Here: the part's tokens enter the context once and are re-read on every later request.
   const here = requestCost(main, { input: 0, cacheRead: 0, cacheWrite: t, output: 0 }) + later * requestCost(main, { input: 0, cacheRead: t, cacheWrite: 0, output: 0 })
@@ -128,14 +128,40 @@ export function proposeSplit(i: SplitInput): SplitPlan | null {
 const jobWord = (j: AgentJob) => (j === 'read' ? 'search/read' : j === 'terminal' ? 'run and report' : j)
 
 // ---------------------------------------------------------------------------------------------
-// Nudges during a task: once each per task, beside a tool result in the main conversation.
+// Nudges during a task, beside a tool result in the main conversation: after a few read-only steps in
+// a row (fewer when they bring in much text), again at twice as many, at most NUDGES times a task.
 
-export const READ_STREAK = 10
+export const READ_STREAK = 6
+/** Fewer steps count where they brought in this many characters (about 12k tokens). */
+export const READ_STREAK_CHARS = 48_000
+const HEAVY_STREAK = 3
+export const NUDGES = 3
+/** Read-only steps right after a search helper's report that mean it was not enough. */
+export const REDO_STREAK = 5
 /** Characters of command output that count as a huge log (about 10k tokens). */
 export const HUGE_LOG = 40_000
 
-export function readStreakNudge(steps: number): string {
-  return `ModelMancer: ${steps} read-only steps in a row in this conversation. If more searching is needed, a helper agent can do it on a cheaper model and report back only what matters; everything read here is read again on every later request.`
+/** Whether a streak of read-only steps is due a nudge, after `given` earlier ones in this task. */
+export const streakDue = (steps: number, chars: number, given: number): boolean => given < NUDGES && (steps >= READ_STREAK * 2 ** given || (steps >= HEAVY_STREAK * 2 ** given && chars >= READ_STREAK_CHARS * 2 ** given))
+
+/** What a suggestion in the middle of a task has to save: less than a split before it, since the work is under way and going on. */
+export const MIN_NUDGE_SAVING = 0.1
+
+/**
+ * Whether as much again, done by a helper on `helper`, costs clearly less than here. A task that has
+ * read this much is not small. On the same model a helper still saves where much is read: here it is
+ * read again on every later request.
+ */
+export const worthHelper = (job: 'read' | 'terminal', main: Tier, size: Size, helper: Tier, chars: number): boolean => splitSaving(job, main, size === 'small' ? 'medium' : size, helper, chars / 4) >= MIN_NUDGE_SAVING
+
+/** A copy of this conversation was sent for a job that did not need it. */
+export function copyNudge(): string {
+  return 'ModelMancer: that helper is a copy of this conversation: it carries everything read here and runs on the same model. For a search, a log or an inventory, start a named helper next time (Explore, or general-purpose) with a complete brief, so it can run on a cheaper model.'
+}
+
+/** `cheaper`: the helper would run on a cheaper model than this conversation; otherwise what it saves is the rereading. */
+export function readStreakNudge(steps: number, cheaper = true): string {
+  return `ModelMancer: ${steps} read-only steps in a row in this conversation. If more searching is needed, a new helper agent (not a copy of this conversation) can do it${cheaper ? ' on a cheaper model' : ''} and report back only what matters; everything read here is read again on every later request.`
 }
 
 export function hugeLogNudge(chars: number): string {

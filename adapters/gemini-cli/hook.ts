@@ -402,7 +402,7 @@ export function handle(input: any, io: HookIO): Record<string, unknown> {
     if (input.tool_name === 'run_shell_command' && typeof command === 'string') {
       // What the command printed: read to tell kinds of failure apart, never kept.
       const output = [res.error?.message, res.error, res.llmContent, res.returnDisplay].filter((x) => typeof x === 'string').join('\n')
-      c = reworked(atCliLevel(onCommand(c, command, !!res.error, st, output, io.now())), io)
+      c = reworked(atCliLevel(onCommand(c, command, !!res.error, st, output, io.now(), cwd)), io)
     } else if (/todo/i.test(String(input.tool_name ?? '')) && Array.isArray(input.tool_input?.todos) && !res.error) {
       // The agent's to-do list (Gemini CLI's write_todos, its name and `todos` field not verified here):
       // its steps are the task's size, as TodoWrite in Claude Code.

@@ -148,6 +148,10 @@ export interface Ctx {
   helperEffort: Map<string, { call: string; tier: Tier; effort: Effort; own: boolean | null; asked: number }>
   /** Agent files read in the last seconds, by folder. */
   agentFolders: Map<string, { at: number; files: Promise<AgentSource[]> }>
+  /** The effort the running turn is held at (core/models.ts effortPerMessage); null between turns and where every request takes its own. */
+  held: Effort | null
+  /** The person wrote while the turn runs: its next request takes a new effort. */
+  wrote: boolean
   secondStats: { asked: number; changed: number; failed: number }
   shown: Shown
   /** The person changed the mode this session (a command or an m: override). */
@@ -223,7 +227,7 @@ export function available(c: Ctx): Tier[] {
 
 export function env(c: Ctx): Env {
   const limits: Limits = { available: available(c), fable: c.fable, interactive: c.interactive, quotaUsed: c.quotaUsed, maxEffort: c.maxEffortCap, billing: c.billing, limitReached: c.limitReached }
-  return { now: now(), repo: c.repo, limits, cal: c.persisted.cal, learned: c.peers.length ? mergePeers(c.persisted.learned, c.peers) : c.persisted.learned, team: c.team, teamPaths: c.teamPaths, policy: c.teamPolicy, community: c.defaults ?? COMMUNITY_DEFAULTS, files: c.files ?? undefined, advice: c.advice, history: c.persisted.receipts, provider: c.provider, recent: c.persisted.recent.filter((r) => r.repo === c.repo), stretch: c.stretchOverride ?? c.opt.stretch, trials: c.opt.trials, rand: Math.random, ledger: c.persisted.ledger, rates: ratesNow(c), costScale: costScaleOf(c.persisted.costCheck), ranges: c.persisted.ranges }
+  return { now: now(), repo: c.repo, limits, cal: c.persisted.cal, learned: c.peers.length ? mergePeers(c.persisted.learned, c.peers) : c.persisted.learned, team: c.team, teamPaths: c.teamPaths, policy: c.teamPolicy, community: c.defaults ?? COMMUNITY_DEFAULTS, files: c.files ?? undefined, advice: c.advice, history: c.persisted.receipts, provider: c.provider, recent: c.persisted.recent.filter((r) => r.repo === c.repo), stretch: c.stretchOverride ?? c.opt.stretch, trials: c.opt.trials, rand: Math.random, ledger: c.persisted.ledger, rates: ratesNow(c), costScale: costScaleOf(c.persisted.costCheck), ranges: c.persisted.ranges, effortWaits: c.held !== null, heldEffort: c.held }
 }
 
 /** The limit rates of the spend log, worked out again when the log changed or 5 minutes passed. */
@@ -340,6 +344,8 @@ export function newCtx(opt: Opt): Ctx {
     readRow: { unsure: 0, shown: false, done: false },
     helperEffort: new Map(),
     agentFolders: new Map(),
+    held: null,
+    wrote: false,
     secondStats: { asked: 0, changed: 0, failed: 0 },
     shown: nothingShown(),
     stretchOverride: null,

@@ -4,14 +4,16 @@
 // adapter passes `now`).
 
 import { inEnglish } from './german'
-import { agentCategory, type AgentJob, kindOf, type MessageKind, ownWords, parseOverrides, readTask, sensitiveStep, type TaskRead } from './classify'
+import { agentCategory, type AgentJob, goAhead, greets, justThanks, kindOf, resumes, type MessageKind, ownWords, parseOverrides, readTask, sensitiveStep, type TaskRead } from './classify'
 import { APP_HANDOFF, bigAppJob } from './kinds'
 import { commitHashOf } from './settle'
-import { type CheckHistory, checkKey, failureFingerprint, failureKind, nextStep } from './failures'
+import { type CheckHistory, checkRuns, failureFingerprint, failureKind, nextStep } from './failures'
+import { allCommands, gitVerb, shellWrites } from './shell'
 import { communityPrior, type CommunityDefaults, type ReviewReason, startShift } from './community'
-import { askedLevel, asksCheaper, type FeedbackReason, type Learned, emptyLearned, judgeOutcome, levelOf, NO_DOWNSHIFT, outcomeWeight, type OutcomeSignals, ranStretched, REASON_LABEL, REASONS_FOR, recordOutcome, shiftFor, TRIAL_RATE, raisedSince, trialDue, vocabBump } from './learn'
+import { askedLevel, asksCheaper, type FeedbackReason, type Learned, emptyLearned, heldBack, judgeOutcome, levelOf, NO_DOWNSHIFT, outcomeWeight, type OutcomeSignals, ranStretched, REASON_LABEL, REASONS_FOR, recordOutcome, shiftFor, TRIAL_RATE, raisedSince, trialDue, vocabBump } from './learn'
 import { type Advice, adviceEscalation, adviceHelper, adviceRisk, adviceSplit, adviceStart, applyCorrection, categoryHint, categoryInNote, predictKey } from './advice'
-import { HUGE_LOG, hugeLogNudge, proposeSplit, READ_STREAK, readStreakNudge, type SplitPlan } from './split'
+import { checkReport, reportNote } from './handback'
+import { copyNudge, HUGE_LOG, hugeLogNudge, NUDGES, proposeSplit, readStreakNudge, REDO_STREAK, type SplitPlan, streakDue, worthHelper } from './split'
 import { type Category, type Effort, EFFORTS, LADDERS, PRICES, type Tier, tierOf } from './models'
 import { type PathRisk, type PathRule, higherRisk, riskOf, rungBumpFor, type TeamRules } from './paths'
 import { effortFloorFor, policyFloors, reachableTier, type TeamPolicy, teamModelFor } from './policy'
@@ -62,6 +64,14 @@ export interface Env {
   costScale?: number
   /** How this person's estimate ranges are calibrated (core/estimate.ts learnRange). */
   ranges?: RangeCals
+  /**
+   * Claude Code holds the effort of a running request until the person's next message: raised in the
+   * middle, it would not run (DECISIONS.md). More effort is then said for the next message, and Claude is
+   * asked in words to think the failure through now. A stronger model takes over at once everywhere.
+   */
+  effortWaits?: boolean
+  /** The effort the running request is held at, while it runs (with effortWaits). */
+  heldEffort?: Effort | null
 }
 
 export const defaultEnv = (now = 0): Env => ({ now, repo: 'unknown', limits: DEFAULT_LIMITS, cal: emptyCalibration(), learned: emptyLearned(), team: {}, teamPaths: [] })
@@ -120,6 +130,10 @@ export interface Task {
   switches: number
   checks: Record<string, CheckHistory>
   filesChanged: string[]
+  /** Files changed in a way that names none (a patch applied, a script that writes). */
+  touched?: true
+  /** How many of its requests ran at which model and effort ("opus medium"), where that can differ from the pick (Env.effortWaits). */
+  ran?: Record<string, number>
   /** Directories touched this session before this task (novelty). */
   newAreas: number
   usage: Usage
@@ -153,7 +167,10 @@ export interface Task {
   readStreak: number
   /** A search helper that just reported: searching again right away, before any other step, counts against it. */
   redoWatch: string | null
-  nudged: { reads: boolean; log: boolean }
+  /** Nudges given: for reading on and on and for huge logs (how often), and for a copy of the conversation. Tasks kept by older versions say true or false. */
+  nudged: { reads: number | boolean; log: number | boolean; copy?: boolean }
+  /** Characters the read-only steps in a row brought in. */
+  readChars?: number
 }
 
 /** A helper agent ModelMancer picked the model for, and how its work turned out. */
@@ -164,7 +181,10 @@ export interface HelperRun {
   /** The learned level shift it started with. */
   shift: number
   doneAt: number | null
-  /** bad: it failed, the person objected right after, or the main conversation redid its search. */
+  /** The helper's own id and its brief's first words, to match and check a report that comes later. In memory with the task. */
+  agent?: string
+  brief?: string
+  /** bad: it failed, its report was empty or unfinished, the person objected right after, or the main conversation redid its search. */
   verdict: 'good' | 'bad' | null
 }
 
@@ -556,11 +576,20 @@ function pickAt(s: State, t: Task, env: Env, level: number): Picked {
 //   - where the start is already raised or lowered (learned, advised or stretch mode).
 // Everything that raises a task raises a trial too, and its commit is reviewed as cheaper work.
 
+/** Whether a request is of the sort that may start cheaper: nothing asks for more care, and the kind of work is clear. */
+const ordinary = (read: TaskRead): boolean => !read.quick && !read.risky && !read.sensitive && !read.thinkMax && read.bump <= 0 && read.confidence >= SECOND_OPINION_DEFAULTS.threshold
+
+/**
+ * The size under which a finished task's cost may be compared with that of cheaper starts, or null: a
+ * task no trial could have been (risky, large, asked to think hard) costs more for reasons of its own.
+ */
+export const comparedAs = (t: Pick<Task, 'read' | 'size' | 'pathRisk'>): 'small' | 'medium' | null => (t.size.size !== 'large' && t.pathRisk === 'normal' && ordinary(t.read) ? t.size.size : null)
+
 /** Whether a new task starts as a trial; the random source is asked last. */
 export function trialWanted(s: Pick<State, 'mode' | 'pinTier' | 'pinEffort'>, env: Pick<Env, 'trials' | 'rand' | 'learned' | 'repo'>, read: TaskRead): boolean {
   if (env.trials === 'off' || s.mode !== 'on' || typeof env.rand !== 'function' || s.pinTier || s.pinEffort) return false
   // "Think hard", or a sign that it is harder than usual work, asks for more, not less.
-  if (read.risky || read.sensitive || read.thinkMax || read.bump > 0 || read.confidence < SECOND_OPINION_DEFAULTS.threshold) return false
+  if (!ordinary(read)) return false
   return trialDue(env.learned, env.repo, read.category) && env.rand() < TRIAL_RATE
 }
 
@@ -575,6 +604,21 @@ export function noteLift(s: State, env: Env, ran: { tier: Tier; effort: Effort }
   const own = applied({ ...s, baseTier: t.choice.tier, baseEffort: null, pinTier: null, pinEffort: null, messageEffort: null, messageEffortDelta: 0, task: { ...t, filesChanged: [] } }, env)
   const above = !!own && (tierRank(ran.tier) > tierRank(own.tier) || effortRank(ran.effort) > effortRank(own.effort))
   return above ? { ...s, task: { ...t, lifted: true } } : s
+}
+
+/** The model and effort a request of the task really ran at. */
+export function noteRan(s: State, ran: { tier: Tier; effort: Effort }): State {
+  if (!s.task) return s
+  const key = `${ran.tier} ${ran.effort}`
+  return { ...s, task: { ...s.task, ran: { ...s.task.ran, [key]: (s.task.ran?.[key] ?? 0) + 1 } } }
+}
+
+/** What a task's requests ran at, the most used first; the pick where nothing else is known. */
+function ranAt(t: Task, s: State): { tier: Tier; effort: Effort; n: number }[] {
+  const pick = t.choice ?? { tier: s.baseTier, effort: s.baseEffort ?? ('medium' as const) }
+  const own = `${pick.tier} ${pick.effort}`
+  const list = Object.entries(t.ran ?? {}).sort(([a, n], [b, m]) => m - n || Number(b === own) - Number(a === own))
+  return list.length ? list.map(([k, n]) => ({ tier: k.split(' ')[0] as Tier, effort: k.split(' ')[1] as Effort, n })) : [{ tier: pick.tier, effort: pick.effort, n: 1 }]
 }
 
 /** The start a task's kind of work normally has: a trial, like stretch mode, is no change of it. */
@@ -649,6 +693,8 @@ export function applied(s: State, env: Env): Applied | null {
     if (pf.tier || pf.effort) reasons.push(`team rule ${pf.matched[0]}`)
     planned = effort
   }
+  // A routine step, as long as it stays one.
+  if (t?.read.quick && !t.escalations && !t.filesChanged.length && !t.touched) effort = 'low'
   // Per message: progress questions go low; pace nudges by one step, never under risky floors.
   if (s.messageEffort) effort = s.messageEffort
   else if (s.messageEffortDelta) {
@@ -682,8 +728,10 @@ export function applied(s: State, env: Env): Applied | null {
   const modelId = teamModel && !s.pinTier && tierOf(teamModel) === tier ? teamModel : undefined
   // While the trial runs as it started: a failed check or a risky file raises it, and then it is none.
   const trying = s.mode === 'on' && !s.pinTier && !s.pinEffort && !!t?.trial && !!t.cheaper && !raisedSince(t) && tier === t.choice?.tier && effortRank(effort) <= effortRank(planned)
+  // What runs now, not what was asked for too late.
+  const held = s.mode === 'on' && env.heldEffort && env.heldEffort !== effort ? env.heldEffort : null
   // Before a task there is no pick to show yet, only the mode.
-  const line = idle ? `${s.mode === 'on' ? 'on' : 'watching'} · no task yet` : `${pickLine(s, tier, effort)} · ${reasons.slice(0, 2).join(', ')}${trying ? ' · trying a cheaper start' : ''}`
+  const line = idle ? `${s.mode === 'on' ? 'on' : 'watching'} · no task yet` : `${pickLine(s, tier, held ?? effort)}${held ? `, ${effort} from your next message` : ''} · ${reasons.slice(0, 2).join(', ')}${trying ? ' · trying a cheaper start' : ''}`
   return { tier, effort, reasons, line, ...(modelId ? { modelId } : {}) }
 }
 
@@ -798,7 +846,9 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
   if (!text.trim()) return { state: s, text, kind: 'follow-up', context: [], notes, wrong }
 
   const read0 = kindOf(text)
-  const kind: MessageKind = opts.asTask && read0 === 'follow-up' ? 'new-task' : read0
+  // With no task yet there is nothing to follow: a few words are the first one.
+  const first = !s.task && text.length <= 60 && text.trim().split(/\s+/).length >= 3 && !resumes(text) && !greets(text)
+  const kind: MessageKind = read0 === 'follow-up' && (opts.asTask || first) ? 'new-task' : read0
   const now = env.now
   // Pace: quick back-and-forth lowers effort for this message. A message's length says nothing
   // about how hard the work is, so a long one never raises it.
@@ -806,7 +856,9 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
   const previousPrompt = s.lastPromptAt
   s = { ...s, lastPromptAt: now }
   const own = ownWords(text)
-  if (gap < RAPID_MS && own.length < 200 && kind !== 'new-task') s = { ...s, messageEffortDelta: -1 }
+  // A go-ahead, an objection or a "continue" is short and carries the whole task: it keeps its effort,
+  // and so does a task a failed check has raised (that raise may have waited for this very message).
+  if (gap < RAPID_MS && own.length < 200 && kind === 'follow-up' && !resumes(own) && !s.task?.escalations) s = { ...s, messageEffortDelta: -1 }
 
   let finished: PromptResult['finished']
   let split: SplitPlan | undefined
@@ -818,13 +870,17 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
     t = { ...t, signals: sig, helpers }
     s = { ...s, task: t }
   }
-  if (kind === 'progress') s = { ...s, messageEffort: 'low' }
+  // A question about progress or a thank-you needs no thought.
+  if (kind === 'progress' || (kind === 'positive' && justThanks(own)) || greets(own)) s = { ...s, messageEffort: 'low' }
   // "yes, send it": the app task started as a quick step and now does something others see.
   else if (t && kind !== 'new-task' && t.category === 'apps' && !t.read.sensitive && sensitiveStep(text, kind)) {
     s = applyRead(s, { ...t.read, sensitive: true, bump: Math.min(2, t.read.bump + 1) }, env)
     t = s.task!
   }
   if (kind === 'approval' && t?.phase === 'plan') s = { ...s, task: { ...t, phase: 'build' } }
+  // "do all four" after an answer or a proposal: from here on the task is the work it named.
+  // So is what follows a routine step, unless it is one too ("build it like that").
+  if (t && (kind === 'approval' || kind === 'negative' || ((kind === 'follow-up' || (kind === 'positive' && !justThanks(own))) && t.read.quick && !resumes(own) && !readTask(text).quick))) s = toTheWork(s, kind === 'approval' ? goAhead(text) : null, env)
 
   const context: string[] = []
   if (kind === 'new-task') {
@@ -843,13 +899,15 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
     const advised = adviceStart(env.advice, env.repo, read.category, size.size)
     const usual = advised ?? startShift(learned ? learned.shift : null, learned ? Object.values(learned.byShift).reduce((n, e) => n + e.n, 0) : 0, env.community ?? null, read.category)
     // Trials off: nothing learned starts work cheaper.
-    const usualShift = env.trials === 'off' ? Math.max(0, usual) : usual
+    // Where the start has moved down, a tenth of the tasks still start as before: what they cost is what the lower start is measured against.
+    const asBefore = env.trials !== 'off' && s.mode === 'on' && heldBack(usual, env.rand)
+    const usualShift = env.trials === 'off' ? Math.max(0, usual) : asBefore ? 0 : usual
     // Stretch: routine work one step cheaper while a limit would run out before it resets; never
     // below the lowest start, never for floor kinds of work or risky readings.
     const stretchWhy = stretchWanted(s, env)
     const stretch = stretchWhy && !read.risky && !read.sensitive && !NO_DOWNSHIFT.includes(read.category) && !stretchUnsafe(env, read.category) && usualShift > -1 ? -1 : 0
     // A trial: this task alone starts one step cheaper, and its result decides about the others.
-    const trial = !stretch && usualShift === 0 && size.size !== 'large' && vocabBump(env.learned, own) <= 0 && trialWanted(s, env, read)
+    const trial = !stretch && !asBefore && usualShift === 0 && size.size !== 'large' && vocabBump(env.learned, own) <= 0 && trialWanted(s, env, read)
     const learnedShift = trial ? -1 : usualShift
     if (!stretchWhy && s.stretchTold) s = { ...s, stretchTold: false }
     const task: Task = {
@@ -890,7 +948,7 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
       split: null,
       readStreak: 0,
       redoWatch: null,
-      nudged: { reads: false, log: false },
+      nudged: { reads: 0, log: 0 },
     }
     s = planTask({ ...s, task, nextTaskId: s.nextTaskId + 1, receipts: finished ? [...s.receipts, finished.receipt].slice(-50) : s.receipts }, env)
     const c = s.task!.choice
@@ -929,11 +987,14 @@ function wouldWantFable(s: State, env: Env): boolean {
 
 function finish(s: State, t: Task, env: Env): { task: Task; receipt: Receipt } {
   const outcome = judge(t)
+  // What ran: a raise that came too late for the running request is no part of it.
+  const runs = ranAt(t, s)
+  const ran = runs[0]!
   const receipt: Receipt = {
     id: t.id,
     category: t.category,
     reasons: t.read.reasons,
-    chosen: t.choice ? `${t.choice.tier} ${t.choice.effort}` : 'unchanged',
+    chosen: t.choice ? `${ran.tier} ${ran.effort}` : 'unchanged',
     rival: t.rival ? describe(t.rival) : null,
     usage: t.usage,
     escalations: t.escalations,
@@ -971,7 +1032,8 @@ function finish(s: State, t: Task, env: Env): { task: Task; receipt: Receipt } {
   // Counterfactual: the same task on the person's own setting, priced with the same model of cost.
   if (t.choice && t.usage.usd > 0) {
     const sit = { category: t.category, current: null, contextTokens: Math.max(1, s.contextTokens), floor: 'haiku' as Tier, limits: env.limits, cal: env.cal }
-    const mine = costOf(t.choice.tier, t.choice.effort, sit).cost
+    // Request by request: a "thanks" at low effort at the end does not make the whole task one at low effort.
+    const mine = runs.reduce((sum, r) => sum + r.n * costOf(r.tier, r.effort, sit).cost, 0) / runs.reduce((n, r) => n + r.n, 0)
     const base = costOf(s.baseTier, s.baseEffort ?? 'medium', sit).cost
     if (s.mode === 'observe') {
       // Watching only: what ran was the person's own setting, so that is what it cost (baselineUsd
@@ -1062,8 +1124,7 @@ export function onFileChange(s: State, path: string, env: Env, risk?: { risk: Pa
   const touchedDirs = isNewArea ? [...s.touchedDirs, dir].slice(-200) : s.touchedDirs
   const filesChanged = [...new Set([...t.filesChanged, path])].slice(-500)
   // Mark checks as having changes since their last run (for flakiness detection).
-  const checks: Record<string, CheckHistory> = {}
-  for (const [k, h] of Object.entries(t.checks)) checks[k] = { runs: h.runs.map((r, i) => (i === h.runs.length - 1 ? { ...r, changedSince: true } : r)) }
+  const checks = changedChecks(t.checks)
   // Scope: many files or many new areas raise the bar once.
   const newAreas = t.newAreas + (isNewArea ? 1 : 0)
   const up = raisedTask(t, v, filesChanged.length)
@@ -1079,7 +1140,13 @@ export function onFileChange(s: State, path: string, env: Env, risk?: { risk: Pa
   if (raised) {
     state = planTask(state, env)
     const to = state.task!.choice ? pickLabel(state.task!.choice.tier, state.task!.choice.effort) : null
-    notes.push(changeNote(s, `${pathLabels.slice(-1)[0] ?? 'larger change'}`, to ?? 'more care', to ? `raise this task to ${to}` : 'take more care'))
+    const label = pathLabels.slice(-1)[0] ?? 'larger change'
+    const was = applied(s, env)
+    const now = applied(state, env)
+    // Only the effort rises, and that waits for the next message: Claude is asked to take the care now.
+    const waits = !!env.effortWaits && s.mode === 'on' && !!now && (!was || effortRank(now.effort) > effortRank(was.effort))
+    if (waits) context.push(thinkAboutRisk(label === 'larger change' ? 'many files' : label))
+    notes.push(changeNote(s, label, waits ? `${was && tierRank(now!.tier) > tierRank(was.tier) ? `${cap(now!.tier)} now; ` : ''}${to} from your next message` : to ?? 'more care', to ? `raise this task to ${to}` : 'take more care'))
     if (!next.reminded) {
       const rem = reminderFor(state.task!, env)
       if (rem && s.mode === 'on') {
@@ -1095,47 +1162,96 @@ export function onFileChange(s: State, path: string, env: Env, risk?: { risk: Pa
  * What a finished command says about a task's outcome: a commit or push that went through, a
  * revert, and whether a check (checkKey) passed. Shared with the adapters (adapters/engine.ts).
  */
-export function commandSignals(sig: OutcomeSignals, command: string, failed: boolean): OutcomeSignals {
+export function commandSignals(sig: OutcomeSignals, command: string, failed: boolean, output = ''): OutcomeSignals {
   const signals = { ...sig }
-  if (/\bgit (commit|push)\b/.test(command) && !failed) signals.committed = true
-  if (/\bgit (revert|reset --hard|checkout -- )/.test(command)) signals.reverted = true
-  if (checkKey(command)) signals.checksPassedAtEnd = !failed
+  for (const c of allCommands(command)) {
+    const g = gitVerb(c)
+    if (!g) continue
+    if ((g.verb === 'commit' || g.verb === 'push') && !failed) signals.committed = true
+    if (g.verb === 'revert' || (g.verb === 'reset' && g.args.includes('--hard')) || (g.verb === 'checkout' && g.args.includes('--'))) signals.reverted = true
+  }
+  // The last check whose result is known. A missing tool or a lost network says nothing about the work.
+  const run = checkRuns(command, failed, output).filter((r) => r.passed !== null).at(-1)
+  if (run && !(run.passed === false && failureKind(output) === 'environment')) signals.checksPassedAtEnd = run.passed
   return signals
 }
 
+/** The files a shell command changed, for onFileChange (at most 20; none when it failed). */
+export const commandFiles = (command: string, failed: boolean): string[] => (failed ? [] : shellWrites(command).files.slice(0, 20))
+
+/** What Claude is told when a check keeps failing and more effort would only come with the next message. */
+export const thinkAboutFailure = (key: string): string =>
+  `ModelMancer: ${key} failed again. Before the next change, think it through step by step: what the failure says, why the last change did not fix it, which other causes are possible, and how to tell them apart.`
+
+/** The same for a change that turned out to need more care than the task began with. */
+export const thinkAboutRisk = (label: string): string =>
+  `ModelMancer: this change touches ${label}. Before you go on, think through step by step what could break, who depends on it, and how you will check it.`
+
 /** A command finished in the main conversation. */
-export function onCommand(s: State, command: string, failed: boolean, output: string, env: Env): { state: State; notes: string[] } {
-  const t = s.task
-  if (!t) return { state: s, notes: [] }
-  const signals = commandSignals(t.signals, command, failed)
+export function onCommand(s: State, command: string, failed: boolean, output: string, env: Env): { state: State; notes: string[]; context: string[] } {
+  const t0 = s.task
+  if (!t0) return { state: s, notes: [], context: [] }
+  const signals = commandSignals(t0.signals, command, failed, output)
   // The hash git prints for a new commit: kept on this machine only (core/settle.ts).
-  const hash = /\bgit commit\b/.test(command) && !failed ? commitHashOf(output) : null
+  const hash = /\bgit\b[^\n;|&]*\bcommit\b/.test(command) && !failed ? commitHashOf(output) : null
   // An amend replaces the last commit rather than adding one.
-  const before = /--amend\b/.test(command) ? (t.commits ?? []).slice(0, -1) : t.commits ?? []
-  const commits = hash && !before.includes(hash) ? [...before, hash].slice(-5) : t.commits
-  const key = checkKey(command)
-  if (!key) return { state: { ...s, task: { ...t, signals, ...(commits ? { commits } : {}) } }, notes: [] }
+  const before = /--amend\b/.test(command) ? (t0.commits ?? []).slice(0, -1) : t0.commits ?? []
+  const commits = hash && !before.includes(hash) ? [...before, hash].slice(-5) : t0.commits
+  let task: Task = { ...t0, signals, ...(commits ? { commits } : {}) }
+  // Files changed without naming them: the checks run before say nothing about what is there now.
+  if (!failed && shellWrites(command).changes) task = { ...task, touched: true, checks: changedChecks(task.checks) }
+  let state: State = { ...s, task }
+  const notes: string[] = []
+  const context: string[] = []
+  for (const run of checkRuns(command, failed, output)) {
+    if (run.passed === null) continue
+    const out = onCheck(state, run.key, run.scope, run.passed, output, env)
+    state = out.state
+    notes.push(...out.notes)
+    context.push(...out.context)
+  }
+  return { state, notes, context }
+}
+
+/** Every check's last run is followed by a change. */
+function changedChecks(checks: Task['checks']): Task['checks'] {
+  const out: Record<string, CheckHistory> = {}
+  for (const [k, h] of Object.entries(checks)) out[k] = { runs: h.runs.map((r, i) => (i === h.runs.length - 1 ? { ...r, changedSince: true } : r)) }
+  return out
+}
+
+/** A check passed or failed in the main conversation: what follows for this task. */
+function onCheck(s: State, key: string, scope: string, passed: boolean, output: string, env: Env): { state: State; notes: string[]; context: string[] } {
+  const t = s.task!
   const prev = t.checks[key] ?? { runs: [] }
-  const run = failed ? { passed: false, fingerprint: failureFingerprint(output), kind: failureKind(output), changedSince: false } : { passed: true, changedSince: false }
+  const first = !t.filesChanged.length && !t.touched ? { before: true as const } : {}
+  const run = passed ? { passed: true, changedSince: false, scope, ...first } : { passed: false, fingerprint: failureFingerprint(output), kind: failureKind(output), changedSince: false, scope, ...first }
   const history: CheckHistory = { runs: [...prev.runs, run].slice(-12) }
-  let task: Task = { ...t, checks: { ...t.checks, [key]: history }, signals, ...(commits ? { commits } : {}) }
+  let task: Task = { ...t, checks: { ...t.checks, [key]: history } }
   // How escalation worked here before: how many automatic steps, and whether effort helps at all.
   const policy = adviceEscalation(env.advice, env.repo, task.category)
   let step = nextStep(history, task.escalations, policy.maxAuto)
   if (step === 'effort' && policy.modelFirst) step = 'model'
   const notes: string[] = []
+  const context: string[] = []
   let state: State = { ...s, task }
   // A check failing on a file an earlier task changed (and this one did not): that task went wrong.
   const named = (f: string) => !task.filesChanged.includes(f) && mentions(output, f)
   const lf = s.lastFinished
-  const broke = failed && !s.rework ? (lf && env.now - lf.endedAt < LATER_REWORK_MS && lf.files.some(named) ? lf : laterTask(env, named)) : null
+  const broke = !passed && !s.rework ? (lf && env.now - lf.endedAt < LATER_REWORK_MS && lf.files.some(named) ? lf : laterTask(env, named)) : null
   if (broke) state = { ...state, rework: broke, lastFinished: broke === lf ? null : lf }
   if (step === 'effort' || step === 'model') task = { ...task, escalationsBy: [...task.escalationsBy, { kind: step, check: key }].slice(-10) }
   if (step === 'effort') {
     task = { ...task, escalations: task.escalations + 1 }
+    const was = t.choice?.tier ?? s.baseTier
     state = planTask({ ...state, task }, env)
-    const to = pickLabel(state.task!.choice?.tier ?? '', state.task!.choice?.effort)
-    notes.push(changeNote(s, `${key} failed again`, `more effort (${to})`, `add effort (${to})`))
+    const now = state.task!.choice
+    const to = pickLabel(now?.tier ?? '', now?.effort)
+    if (env.effortWaits && s.mode === 'on') {
+      context.push(thinkAboutFailure(key))
+      // A step up the ladder can change the model too; that part starts now.
+      notes.push(changeNote(s, `${key} failed again`, `${now && tierRank(now.tier) > tierRank(was) ? `${cap(now.tier)} now; ` : ''}Claude is asked to think it through; ${to} from your next message`, ''))
+    } else notes.push(changeNote(s, `${key} failed again`, `more effort (${to})`, `add effort (${to})`))
   } else if (step === 'model') {
     const cur = task.choice?.tier ?? s.baseTier
     const allowed = autoTiers(task.category, limitsFor(s, env))
@@ -1145,6 +1261,7 @@ export function onCommand(s: State, command: string, failed: boolean, output: st
     const why = policy.modelFirst ? 'more effort rarely fixed failures here' : 'same failure after more effort'
     const to = pickLabel(state.task!.choice?.tier ?? '', state.task!.choice?.effort)
     notes.push(up ? changeNote(s, why, `stronger model (${to})`, `switch to a stronger model (${to})`) : `ModelMancer: ${why}; no stronger model available here`)
+    if (env.effortWaits && s.mode === 'on') context.push(thinkAboutFailure(key))
   } else if (step === 'debugging' && task.category !== 'debugging') {
     task = { ...task, category: 'debugging' }
     state = planTask({ ...state, task }, env)
@@ -1154,7 +1271,7 @@ export function onCommand(s: State, command: string, failed: boolean, output: st
     state = { ...state, task }
     notes.push(`ModelMancer: ${key} keeps failing after ${policy.maxAuto} automatic escalation${policy.maxAuto === 1 ? '' : 's'}. Worth a fresh look: rethink the approach, or type m:fable.`)
   }
-  return { state, notes }
+  return { state, notes, context }
 }
 
 /** How long what a response wrote to the cache is kept, where it wrote something and said for how long. */
@@ -1202,6 +1319,25 @@ export function applyRead(s: State, read: TaskRead, env: Env): State {
   const merged = { ...read, bump: Math.min(2, read.bump + scope) }
   // A cheaper step is judged again: the new reading may be one that never runs cheaper.
   return planTask({ ...s, task: { ...s.task, read: merged, category: read.category, cheaper: undefined, phase: read.planFirst ? 'plan' : s.task.phase } }, env)
+}
+
+/** Kinds of work that end in an answer: a go-ahead after one starts the building. */
+const ANSWERS: readonly Category[] = ['read', 'research', 'review', 'business', 'writing', 'long-context']
+
+/**
+ * The person answered with a go-ahead or an objection: a routine step is none any more, and a
+ * go-ahead for work just laid out is that work, with more care when it is several things at once.
+ * The pick only ever rises by it.
+ */
+function toTheWork(s: State, go: { many: boolean } | null, env: Env): State {
+  const t = s.task!
+  if (!go && !t.read.quick) return s
+  const { quick: _, ...read } = t.read
+  const builds = !!go && ANSWERS.includes(t.category) && !t.filesChanged.length
+  const next = applyRead(s, { ...read, category: builds ? 'coding' : read.category, bump: Math.min(2, read.bump + (go?.many ? 1 : 0)), reasons: go?.many ? [...new Set(['several things at once', ...read.reasons])] : read.reasons, planFirst: false }, env)
+  const a = t.choice
+  const b = next.task!.choice
+  return a && b && (tierRank(b.tier) < tierRank(a.tier) || (b.tier === a.tier && effortRank(b.effort) < effortRank(a.effort))) ? { ...s, task: { ...t, read } } : next
 }
 
 /**
@@ -1259,11 +1395,11 @@ export function onAgentSpawn(s: State, prompt: string, env: Env, opts: { parentT
 }
 
 /** A helper agent was started for the current task. `picked`: ModelMancer chose its model (on mode). */
-export function onHelperStart(s: State, id: string, picked: { job: AgentJob; category: Category; shift: number } | null): State {
+export function onHelperStart(s: State, id: string, picked: { job: AgentJob; category: Category; shift: number; brief?: string } | null): State {
   const t = s.task
   if (!t) return s
   const helpers = picked && id ? [...t.helpers, { id, ...picked, doneAt: null, verdict: null }].slice(-30) : t.helpers
-  return { ...s, task: { ...t, helpers, helpersUsed: t.helpersUsed + 1, readStreak: 0 } }
+  return { ...s, task: { ...t, helpers, helpersUsed: t.helpersUsed + 1, readStreak: 0, readChars: 0 } }
 }
 
 /** The helper runs at an effort of its own (its definition's or the call's): how it does says nothing about the pick. */
@@ -1281,7 +1417,7 @@ export function onHelperDone(s: State, id: string, failed: boolean, now: number,
   // The commit reviewer's verdict: its last REVIEW line.
   const verdict = t.reviewPending && !failed ? reviewVerdict(text) : null
   const signals = verdict ? { ...t.signals, review: verdict } : t.signals
-  return { ...s, task: { ...t, helpers, redoWatch, readStreak: 0, signals, reviewPending: verdict ? false : t.reviewPending } }
+  return { ...s, task: { ...t, helpers, redoWatch, readStreak: 0, readChars: 0, signals, reviewPending: verdict ? false : t.reviewPending } }
 }
 
 /** A reviewer's verdict from its report: the last `REVIEW: CLEAN` or `REVIEW: ISSUES` line. */
@@ -1320,35 +1456,68 @@ export function onHelperUsage(s: State, tier: Tier, u: { input_tokens?: number; 
   return { ...s, task: { ...t, helperUsd: t.helperUsd + usd, helperTokens: (t.helperTokens ?? 0) + tokens } }
 }
 
+/** A brief for a search, to see which model a helper for one would get. */
+const LOOK = 'Find every file that uses this setting. Read-only, do not edit anything.'
+
 /**
  * A tool finished in the main conversation. Counts read-only steps in a row and huge command
- * output; once per task each, returns a short nudge for the model (beside the tool result) to hand
- * that kind of work to a helper. A search redone here right after a search helper reported counts
- * against that helper. Nudges only where the main conversation runs on Opus or Fable.
+ * output, and returns a short nudge for the model (beside the tool result) to hand that kind of work
+ * to a helper, where a helper's model would cost clearly less than this one; again at twice as much.
+ * A search redone here right after a search helper reported counts against that helper.
  */
-export function onMainTool(s: State, r: { readOnly: boolean; chars: number; command?: string }): { state: State; nudge: string | null } {
+export function onMainTool(s: State, r: { readOnly: boolean; chars: number; command?: string }, env: Env = defaultEnv()): { state: State; nudge: string | null } {
   const t = s.task
   if (!t) return { state: s, nudge: null }
   const readStreak = r.readOnly ? t.readStreak + 1 : 0
+  const readChars = r.readOnly ? (t.readChars ?? 0) + r.chars : 0
   let helpers = t.helpers
   // Searching again right after a search helper reported, before any other step: its report was not enough.
   let redoWatch = r.readOnly ? t.redoWatch : null
-  if (redoWatch && readStreak >= Math.ceil(READ_STREAK / 2)) {
+  if (redoWatch && readStreak >= REDO_STREAK) {
     const id = redoWatch
     helpers = helpers.map((h) => (h.id === id && h.verdict === null ? { ...h, verdict: 'bad' as const } : h))
     redoWatch = null
   }
   let nudged = t.nudged
   let nudge: string | null = null
-  const expensive = tierRank(t.choice?.tier ?? s.baseTier) >= tierRank('opus')
-  if (expensive && r.readOnly && readStreak >= READ_STREAK && !nudged.reads) {
-    nudge = readStreakNudge(readStreak)
-    nudged = { ...nudged, reads: true }
-  } else if (expensive && r.command && r.chars >= HUGE_LOG && !nudged.log) {
-    nudge = hugeLogNudge(r.chars)
-    nudged = { ...nudged, log: true }
+  const main = t.choice && s.mode === 'on' ? t.choice.tier : s.baseTier
+  // The model a helper for this would get here, learned levels and team rules included.
+  const helper = (brief: string) => onAgentSpawn(s, brief, env, { parentTier: main })?.tier
+  const worth = (job: 'read' | 'terminal', brief: string, chars: number) => {
+    const h = helper(brief)
+    return !!h && worthHelper(job, main, t.size.size, h, chars)
   }
-  return { state: { ...s, task: { ...t, readStreak, nudged, helpers, redoWatch } }, nudge }
+  const reads = Number(nudged.reads)
+  const logs = Number(nudged.log)
+  if (r.readOnly && streakDue(readStreak, readChars, reads) && worth('read', LOOK, readChars)) {
+    nudge = readStreakNudge(readStreak, tierRank(helper(LOOK) ?? main) < tierRank(main))
+    nudged = { ...nudged, reads: reads + 1 }
+  } else if (r.command && logs < NUDGES && r.chars >= HUGE_LOG * 2 ** logs && worth('terminal', 'Run the test suite and report the failures.', r.chars)) {
+    nudge = hugeLogNudge(r.chars)
+    nudged = { ...nudged, log: logs + 1 }
+  }
+  return { state: { ...s, task: { ...t, readStreak, readChars, nudged, helpers, redoWatch } }, nudge }
+}
+
+/** A copy of the conversation was started for a job that could be briefed: said once a task. */
+export function onCopy(s: State, brief: string): { state: State; nudge: string | null } {
+  const t = s.task
+  if (!t || t.nudged.copy || !['read', 'terminal'].includes(agentCategory(brief).job)) return { state: s, nudge: null }
+  return { state: { ...s, task: { ...t, nudged: { ...t.nudged, copy: true } } }, nudge: copyNudge() }
+}
+
+/** Says which helper a call started, so its report is known when it comes by a notice. */
+export function onHelperId(s: State, id: string, agent: string): State {
+  return s.task ? { ...s, task: { ...s.task, helpers: s.task.helpers.map((h) => (h.id === id ? { ...h, agent } : h)) } } : s
+}
+
+/** A helper's report, checked before Claude builds on it: the state with the helper done, and what to say beside it. */
+export function onHelperReport(s: State, who: { call?: string | null; agent?: string | null }, failed: boolean, report: string, now: number): { state: State; note: string | null } {
+  const h = s.task?.helpers.find((x) => x.doneAt === null && ((!!who.call && x.id === who.call) || (!!who.agent && x.agent === who.agent)))
+  // One whose model someone else chose, or of an earlier task: its review line still counts.
+  if (!h) return { state: who.call ? onHelperDone(s, who.call, failed, now, report) : s, note: null }
+  const check = failed ? null : checkReport(h.job, h.brief ?? '', report)
+  return { state: onHelperDone(s, h.id, failed || !!check?.bad, now, report), note: check ? reportNote(check, h.job) : null }
 }
 
 // ---------------------------------------------------------------------------------------------

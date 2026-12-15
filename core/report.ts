@@ -6,7 +6,7 @@ import { describeLearned, type Learned } from './learn'
 import { DATA_AS_OF } from './models'
 import type { ReplaySummary } from './replay'
 import type { Fit, Forecast, Receipt, State } from './session'
-import type { Rates } from './ledger'
+import { type Rates, riskWords } from './ledger'
 import { isShortTurn, taskCost } from './estimate'
 import { AT_API_PRICES, cap, kindLabel, OUTCOME_WORDS, pctWords, pickLabel, plural, usd } from './words'
 
@@ -69,7 +69,8 @@ export function receiptText(r: Receipt, costs = true): string {
   return lines.join('\n')
 }
 
-export function forecastText(f: Forecast | null, now: number): string {
+/** `risk`: how likely the window runs out before it resets (core/ledger.ts weeklyRisk), where it is known. */
+export function forecastText(f: Forecast | null, now: number, risk: number | null = null): string {
   if (!f) return 'Forecast: not enough usage readings yet (needs a subscription and about 15 minutes of activity).'
   const when = (t: number) => {
     const d = new Date(t)
@@ -77,8 +78,9 @@ export function forecastText(f: Forecast | null, now: number): string {
     return `${d.toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${days >= 1 ? ` (in ${days} day${days > 1 ? 's' : ''})` : ''}`
   }
   const name = f.window === 'weekly' ? 'weekly limit' : '5-hour limit'
-  if (f.runsOutAt) return `Forecast: ${name} ${f.used.toFixed(0)}% used, +${f.perHour.toFixed(1)}%/hour → runs out ${when(f.runsOutAt)}${f.resetsAt ? `, resets ${when(f.resetsAt)}` : ''}.`
-  return `Forecast: ${name} ${f.used.toFixed(0)}% used; at this pace it lasts until it resets${f.resetsAt ? ` ${when(f.resetsAt)}` : ''}.`
+  const chance = risk === null || f.used >= 100 ? '' : ` Risk of running out before it resets, going by your last days: ${riskWords(risk)}.`
+  if (f.runsOutAt) return `Forecast: ${name} ${f.used.toFixed(0)}% used, +${f.perHour.toFixed(1)}%/hour → runs out ${when(f.runsOutAt)}${f.resetsAt ? `, resets ${when(f.resetsAt)}` : ''}.${chance}`
+  return `Forecast: ${name} ${f.used.toFixed(0)}% used; at this pace it lasts until it resets${f.resetsAt ? ` ${when(f.resetsAt)}` : ''}.${chance}`
 }
 
 export function statusText(s: State, line: string | null, extra: string[] = []): string {

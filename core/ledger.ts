@@ -115,7 +115,24 @@ export function addReading(l: Ledger, at: number, r: { weekly: number | null; fi
   if (!moved) return l
   const point: LedgerPoint = { at, weekly: r.weekly, five: r.five, spend: l.spend, tiers: { ...l.tiers }, ...(r.wReset !== undefined ? { wReset: r.wReset } : {}), ...(r.fReset !== undefined ? { fReset: r.fReset } : {}) }
   const from = at - LEDGER_DAYS * DAY
-  return { ...l, points: [...l.points.filter((p) => p.at >= from), point].slice(-POINT_LIMIT) }
+  return { ...l, points: thinned([...l.points.filter((p) => p.at >= from), point], at) }
+}
+
+/**
+ * Where there are too many readings (the five-hour window moves often), those older than a day are kept
+ * once an hour: nothing is lost between two readings of one window. Otherwise a busy week would push out
+ * the one before.
+ */
+function thinned(points: readonly LedgerPoint[], now: number): LedgerPoint[] {
+  if (points.length <= POINT_LIMIT) return [...points]
+  const other = (a: number | undefined, b: number | undefined) => a !== b && (a === undefined || b === undefined || Math.abs(a - b) > HOUR)
+  return points
+    .filter((p, i) => {
+      const next = points[i + 1]
+      if (i === 0 || !next || now - p.at < DAY) return true
+      return Math.floor(p.at / HOUR) !== Math.floor(next.at / HOUR) || other(p.wReset, next.wReset) || other(p.fReset, next.fReset)
+    })
+    .slice(-POINT_LIMIT)
 }
 
 export interface Rate {
@@ -217,6 +234,84 @@ export function activeHours(l: Ledger, from: number, to: number): number {
   const a = Math.floor(from / HOUR)
   const b = Math.floor(to / HOUR)
   return l.hours.filter((h) => h >= a && h <= b).length
+}
+
+/** Days of readings the risk needs before it is said, and the most it looks back. */
+export const RISK_MIN_DAYS = 7
+/** A week can run busier or calmer than the days before it: the same days are also taken at these paces. */
+const RISK_PACES = [0.7, 1, 1.4] as const
+
+/** A day has to have been this much free of a reached limit to say how much is used on one. */
+const FREE_SHARE = 0.25
+
+/**
+ * Weekly-limit points used on each of the last days (24-hour spans back from now, newest first), and how
+ * many days the readings cover. Time spent at the limit says nothing about what would have been used: a
+ * day partly blocked counts by its free part, one mostly blocked is left out.
+ */
+export function dailyUse(l: Ledger, now: number): { days: number[]; covered: number } {
+  const pts = l.points.filter((p) => p.weekly !== null && p.at <= now && p.at >= now - LEDGER_DAYS * DAY).sort((a, b) => a.at - b.at)
+  const first = pts[0]
+  if (!first) return { days: [], covered: 0 }
+  const covered = Math.floor((now - first.at) / DAY)
+  const used = Array.from({ length: covered }, () => 0)
+  const blocked = Array.from({ length: covered }, () => 0)
+  const part = (i: number, from: number, to: number) => Math.max(0, Math.min(to, now - i * DAY) - Math.max(from, now - (i + 1) * DAY))
+  // What moved between two readings is spread over the time between them.
+  const add = (from: number, to: number, points: number) => {
+    for (let i = 0; i < covered; i++) used[i]! += (points * part(i, from, Math.max(to, from + 1))) / Math.max(1, to - from)
+  }
+  for (let k = 1; k < pts.length; k++) {
+    const a = pts[k - 1]!
+    const b = pts[k]!
+    const reset = a.wReset !== undefined && b.wReset !== undefined ? Math.abs(b.wReset - a.wReset) > HOUR : b.weekly! < a.weekly! - 1
+    const start = reset && a.wReset !== undefined && a.wReset > a.at && a.wReset < b.at ? a.wReset : a.at
+    if (a.weekly! >= 99.5) for (let i = 0; i < covered; i++) blocked[i]! += part(i, a.at, reset ? start : b.at)
+    // A new window starts at 0: what it shows was used since the old one reset (what the old one still took is unknown).
+    if (reset) add(start, b.at, b.weekly!)
+    else if (b.weekly! > a.weekly!) add(a.at, b.at, b.weekly! - a.weekly!)
+  }
+  const days = used.map((u, i) => ({ u, free: 1 - blocked[i]! / DAY })).filter((d) => d.free >= FREE_SHARE).map((d) => d.u / d.free)
+  return { days, covered }
+}
+
+/**
+ * How likely the weekly limit runs out before it resets (0 to 1): every way the days left could go if
+ * each were like one of this person's own last days, counted exactly rather than drawn at random. Null
+ * without a week of readings, or once the window they belong to is over.
+ */
+export function weeklyRisk(l: Ledger, now: number): number | null {
+  let last: LedgerPoint | null = null
+  for (const p of l.points) if (p.weekly !== null && p.at <= now && (!last || p.at >= last.at)) last = p
+  if (!last || last.wReset === undefined || last.wReset <= now || last.wReset - now > 7 * DAY + HOUR) return null
+  if (last.weekly! >= 100) return 1
+  const { days, covered } = dailyUse(l, now)
+  if (covered < RISK_MIN_DAYS || days.length < RISK_MIN_DAYS / 2) return null
+  // In tenths of a point. The last place holds everything from 100% up.
+  const left = Math.ceil((100 - last.weekly!) * 10)
+  const ahead = (last.wReset - now) / DAY
+  let risk = 0
+  for (const pace of RISK_PACES) {
+    let chance = new Float64Array(left + 1)
+    chance[0] = 1
+    for (let d = 0; d < ahead; d++) {
+      const part = Math.min(1, ahead - d)
+      const next = new Float64Array(left + 1)
+      for (const use of days) {
+        const step = Math.round(use * pace * part * 10)
+        for (let i = 0; i <= left; i++) if (chance[i]) next[Math.min(left, i + step)]! += chance[i]! / days.length
+      }
+      chance = next
+    }
+    risk += chance[left]! / RISK_PACES.length
+  }
+  return Math.min(1, risk)
+}
+
+/** The risk in words: whole steps of 5%, as it is no more exact than that. */
+export function riskWords(risk: number): string {
+  const p = Math.round(risk * 20) * 5
+  return risk >= 1 ? '100%' : p < 5 ? 'under 5%' : p > 95 ? 'over 95%' : `about ${p}%`
 }
 
 /** A task's share of the weekly limit from its cost (helpers included), or null while no rate is measured. */

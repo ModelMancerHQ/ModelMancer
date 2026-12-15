@@ -215,8 +215,8 @@ test('cheaper starts learned before they really ran cheaper are dropped, and lea
   expect(validLearned(now)).toBe(true)
   // Once only: what is learned from now on is kept.
   let l = now
-  for (let i = 0; i < 24; i++) l = recordOutcome(l, 'demo', 'coding', 0, 'good', 1, false, NOW)
-  for (let i = 0; i < 4; i++) l = recordOutcome(l, 'demo', 'coding', -1, 'good', 1, false, NOW, 1, 0)
+  for (let i = 0; i < 30; i++) l = recordOutcome(l, 'demo', 'coding', 0, 'good', 1, false, NOW, 1, 0, 'medium')
+  for (let i = 0; i < 6; i++) l = recordOutcome(l, 'demo', 'coding', -1, 'good', 0.7, false, NOW, 1, 0, 'medium')
   expect(l.starts['demo|coding']!.shift).toBe(-1)
   expect(withoutUntested(l)).toBe(l)
   expect(withoutUntested(emptyLearned())).toEqual(emptyLearned())

@@ -22,7 +22,7 @@ import { type OutcomeSignals } from './learn'
 import { relativePath } from './paths'
 import { effortRank, expectedOutput, requestCost, tierRank } from './planner'
 import type { Size } from './scope'
-import { applied, type Env, initialState, onClear, onCommand, onFileChange, onMainResponse, onPrompt, type State, type Task, type Receipt } from './session'
+import { applied, commandFiles, type Env, initialState, onClear, onCommand, onFileChange, onMainResponse, onPrompt, type State, type Task, type Receipt } from './session'
 
 // ---------------------------------------------------------------------------------------------
 // Parsing
@@ -111,7 +111,8 @@ export function parseLog(text: string, opts: { partialStart?: boolean } = {}): P
           if (command === undefined) continue
           bash.delete(b.tool_use_id)
           const failed = b.is_error === true
-          const out = !failed ? '' : typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((x: any) => (obj(x) && typeof x.text === 'string' ? x.text : '')).join('\n') : ''
+          // Read for what its checks say (a failing test behind `| tail` fails nothing itself), never kept.
+          const out = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((x: any) => (obj(x) && typeof x.text === 'string' ? x.text : '')).join('\n') : ''
           events.push({ kind: 'command', at, command, failed, output: out.slice(-2000) })
         }
       }
@@ -328,6 +329,7 @@ export function replayTasks(log: ParsedLog, setup: ReplaySetup): ReplayTask[] {
     } else if (ev.kind === 'file') {
       s = onFileChange(s, ev.path, env).state
     } else {
+      for (const f of commandFiles(ev.command, ev.failed)) s = onFileChange(s, f, env).state
       s = onCommand(s, ev.command, ev.failed, ev.output, env).state
     }
     s = { ...s, rework: null }

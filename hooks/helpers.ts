@@ -3,7 +3,7 @@
 
 import { type AgentSource, foldersUp, modelIn, ownModel, shippedModel } from '../core/agents'
 import { DELEGATION_POLICY } from '../core/delegation'
-import { type Effort, type Tier, tierOf } from '../core/models'
+import { type Effort, effortPerMessage, type Tier, tierOf } from '../core/models'
 import { onHelperOwnEffort } from '../core/session'
 import { type Ctx, log, MAX_ERRORS, now } from './context'
 
@@ -149,9 +149,11 @@ export async function helperStep($: any, c: Ctx, h: { call: string; tier: Tier; 
     const me = agents?.find((a: any) => a.id === e.agentId)
     // Not listed (yet): nothing says the effort is the session's to change. Asked again at the next requests.
     if (!me && ++h.asked < 3) return e
-    h.own = !me || me.effort !== undefined
+    // Where a running request keeps the effort it began with, a later one cannot change it any more.
+    const late = Number(e.index) > 0 && c.provider === 'anthropic' && effortPerMessage(String(e.model))
+    h.own = !me || late || me.effort !== undefined
     if (h.own) c.s = onHelperOwnEffort(c.s, h.call)
-    log(c, 'agent', !me ? `stays at ${e.effort}: could not see whether it has an effort of its own` : h.own ? `keeps its own effort (${e.effort})` : `runs at ${h.tier} ${h.effort}`)
+    log(c, 'agent', !me || late ? `stays at ${e.effort}: could not see whether it has an effort of its own` : h.own ? `keeps its own effort (${e.effort})` : `runs at ${h.tier} ${h.effort}`)
   }
   return h.own ? e : { ...e, effort: h.effort }
 }

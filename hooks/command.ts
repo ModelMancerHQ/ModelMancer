@@ -3,7 +3,7 @@
 import { COMMUNITY_URL, CONSENT_TEXT, countNudge, emptyFeatureCounts, previewText, sharedOutcomes } from '../core/community'
 import { COMMUNITY_DEFAULTS } from '../core/community-defaults'
 import { emptyLearned } from '../core/learn'
-import { ratesOf } from '../core/ledger'
+import { ratesOf, weeklyRisk } from '../core/ledger'
 import type { Provider, Tier } from '../core/models'
 import { parsePlan, PLAN_NAMES, PLANS, planText } from '../core/plan'
 import { providerOfModel } from '../core/providers'
@@ -124,7 +124,7 @@ export async function mancerCommand($: any, c: Ctx, e: { args: string }) {
       const w = weeklyForecast(c)
       const f = forecast(c.s, now(), 'five-hour', c.persisted.ledger)
       // Neither window read yet: one line says so, not two.
-      return reply(!w && !f ? forecastText(null, now()) : [forecastText(w, now()), forecastText(f, now())].join('\n'))
+      return reply(!w && !f ? forecastText(null, now()) : [forecastText(w, now(), weeklyRisk(c.persisted.ledger, now())), forecastText(f, now())].join('\n'))
     }
     case 'plan': {
       const v = rest.join(' ').trim()

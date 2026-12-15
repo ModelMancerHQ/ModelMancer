@@ -56,6 +56,7 @@ import type { RangeCals } from '../../core/estimate'
 import { COST_MIN_USD, type CostCheck, costScaleOf, recordCostCheck } from '../../core/ledger'
 import { checkBrief, delegationPolicyFor, RESULT_FOOTER } from '../../core/delegation'
 import { agentCategory } from '../../core/classify'
+import { checkReport, reportNote } from '../../core/handback'
 import { welcomeNote } from '../../core/words'
 import { nothingShown, showNote } from '../../core/notices'
 
@@ -582,15 +583,25 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
     // completed, `error` when it failed (core/src/tool.ts). Read here, never kept.
     const r = ev?.result
     const texts = [r?.output, ...(Array.isArray(r?.content) ? r.content.map((p: any) => (p?.type === 'text' ? p.text : null)) : []), ev?.error, ev?.error?.message].filter((x) => typeof x === 'string') as string[]
+    let reportSays: string | null = null
     const shell = ev?.tool === 'shell' && typeof ev?.input?.command === 'string'
     if (shell) {
       // Its output tells kinds of failure apart.
-      next = onCommand(c, ev.input.command, ev.status === 'error', st, texts.join('\n'), io.now())
+      next = onCommand(c, ev.input.command, ev.status === 'error', st, texts.join('\n'), io.now(), root)
     }
     // The agent's to-do list (OpenCode's todowrite: `todos`): its steps are the task's size, as TodoWrite in Claude Code.
     else if (/todo/i.test(String(ev?.tool ?? '')) && ev?.status !== 'error' && Array.isArray(ev?.input?.todos)) next = onPlanList(c, ev.input, st, io.now())
     // A helper's report (the subagent tool's result): a held commit's reviewer ends with its REVIEW line.
-    else if (/subagent|task/i.test(String(ev?.tool ?? '')) && ev?.status !== 'error') next = onReviewReport(c, texts.join('\n'))
+    // Any other report is checked as in Claude Code (core/handback.ts): what is missing goes beside it. The
+    // input's `prompt` is read from OpenCode's source; without one nothing is said.
+    else if (/subagent|task/i.test(String(ev?.tool ?? '')) && ev?.status !== 'error') {
+      const brief = typeof ev?.input?.prompt === 'string' ? ev.input.prompt : ''
+      if (brief && !c.task?.reviewPending && cfg.mode === 'on') {
+        const { job } = agentCategory(brief)
+        reportSays = reportNote(checkReport(job, brief, texts.join('\n')), job)
+      }
+      next = onReviewReport(c, texts.join('\n'))
+    }
     // A file the agent changed: team path rules, and its risk raises the pick as in Claude Code. OpenCode's edit tools' names and their path field
     // are not verified: any edit/write/patch tool with a filePath or path is taken.
     else if (ev?.status !== 'error' && /edit|write|patch/i.test(String(ev?.tool ?? ''))) {
@@ -625,6 +636,7 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
     let conv = n.conversation
     // Its text for the model goes beside this tool's result, as in Claude Code; it waits when the tool failed.
     if (ev?.status !== 'error' && r && Array.isArray(r.content)) {
+      if (reportSays) r.content = [...r.content, { type: 'text', text: reportSays }]
       const x = contextFor(conv)
       if (x.context.length) {
         r.content = [...r.content, ...x.context.map((text) => ({ type: 'text', text }))]

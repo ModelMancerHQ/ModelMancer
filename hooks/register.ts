@@ -9,7 +9,8 @@ import { codebaseOf } from '../core/codebase'
 import { checkBrief, DELEGATION_POLICY, RESULT_FOOTER } from '../core/delegation'
 import { learnVocab, REASON_LABEL, REASON_SHORT, REASONS_FOR, wrongDirection } from '../core/learn'
 import { costScaleOf } from '../core/ledger'
-import { type Effort, providerFrom, type Tier, tierOf } from '../core/models'
+import { helperNotice } from '../core/handback'
+import { type Effort, effortPerMessage, providerFrom, type Tier, tierOf } from '../core/models'
 import { parseTeamRules, relativePath } from '../core/paths'
 import { learnOutput, tierRank } from '../core/planner'
 import { policyFloors } from '../core/policy'
@@ -17,7 +18,7 @@ import { RELEASE as VERSION } from '../core/release'
 import { fitText, wrongIssue } from '../core/report'
 import { diffId, needsReview, reviewRequest } from '../core/review'
 import { areaTerms } from '../core/scope'
-import { appHandoff, applied, contextAdvice, feedbackThanks, fitCheck, fitUpdate, freshNudge, levelOf, noteLift, noteStartFit, nudgeAfterTask, onAgentSpawn, onClear, onCommand, onFileChange, onHelperDone, onHelperStart, onHelperUsage, onMainResponse, onMainTool, onPlanTool, onPrompt, onReviewHeld, recordQuota, withCacheInfo, withImporters } from '../core/session'
+import { appHandoff, applied, commandFiles, contextAdvice, feedbackThanks, fitCheck, fitUpdate, freshNudge, levelOf, noteLift, noteRan, noteStartFit, nudgeAfterTask, onAgentSpawn, onClear, onCommand, onCopy, onFileChange, onHelperId, onHelperReport, onHelperStart, onHelperUsage, onMainResponse, onMainTool, onPlanTool, onPrompt, onReviewHeld, recordQuota, withCacheInfo, withImporters } from '../core/session'
 import { mancerCommand } from './command'
 import { available, change, type Ctx, env, live, log, MAX_ERRORS, modelId, newCtx, now, optionsOf, safe } from './context'
 import { agentModel, helperStep, POLICY_ID, policyFallback, sentRender } from './helpers'
@@ -36,14 +37,35 @@ export { keepMode, modeReply } from './rows'
  * tool counts towards the read-only streak and huge-log nudges. A nudge rides beside the tool's
  * result for the model (on mode, with the delegation policy on); in observe mode it is only logged.
  */
-async function afterTool($: any, c: Ctx, e: any, r: any, command?: string): Promise<any> {
-  if (!r || typeof r !== 'object' || 'deny' in r) return r
+async function afterTool($: any, c: Ctx, e: any, r0: any, command?: string, said: string[] = []): Promise<any> {
+  if (!r0 || typeof r0 !== 'object' || 'deny' in r0) return r0
+  // What Claude should read beside this result (a failing check, a risky file).
+  const r = said.length && c.s.mode === 'on' ? { ...r0, context: [...(Array.isArray(r0.context) ? r0.context : []), ...said] } : r0
   const extended = await safe($, c, 'tool result', null, () => {
     if (e.tool === 'Agent' || e.tool === 'Task') {
-      c.s = onHelperDone(c.s, String(e.tool_use_id ?? ''), r.isError === true, now(), typeof r.text === 'string' ? r.text.slice(-4000) : '')
-      return null
+      const on = c.s.mode === 'on' && c.opt.delegation
+      const text = typeof r.text === 'string' ? r.text : ''
+      const said: string[] = []
+      if (e.subagent_type === 'fork') {
+        const copy = onCopy(c.s, String(e.prompt ?? ''))
+        c.s = copy.state
+        if (copy.nudge) {
+          log(c, 'nudge', `${on ? 'suggested' : 'would suggest'} a named helper: a copy of the conversation was sent to search or run commands`)
+          said.push(copy.nudge)
+        }
+      }
+      // Started in the background: its report comes later, by a notice (prompt.submit).
+      if (!launched(r, text)) {
+        const done = onHelperReport(c.s, { call: String(e.tool_use_id ?? '') }, r.isError === true, text, now())
+        c.s = done.state
+        if (done.note) {
+          log(c, 'helper', 'its report was incomplete')
+          said.push(done.note)
+        }
+      }
+      return on && said.length ? { ...r, context: [...(Array.isArray(r.context) ? r.context : []), ...said] } : null
     }
-    const out = onMainTool(c.s, { readOnly: r.isReadOnly === true, chars: typeof r.text === 'string' ? r.text.length : 0, command })
+    const out = onMainTool(c.s, { readOnly: r.isReadOnly === true, chars: typeof r.text === 'string' ? r.text.length : 0, command }, env(c))
     c.s = out.state
     if (!out.nudge) return null
     const what = out.nudge.includes('read-only steps') ? 'many read-only steps here' : 'huge command output here'
@@ -55,6 +77,29 @@ async function afterTool($: any, c: Ctx, e: any, r: any, command?: string): Prom
     return { ...r, context: [...(Array.isArray(r.context) ? r.context : []), out.nudge] }
   })
   return extended ?? r
+}
+
+/** The Agent tool answered that the helper started, not what it found. */
+const launched = (r: any, text: string): boolean => /^(async|remote)_launched$/.test(String(r.output?.status ?? r.data?.status ?? '')) || /^\s*(Async|Remote) agent launched/i.test(text)
+
+/** A notice that a helper is done: its report is checked, and what is missing goes beside it. */
+function reported($: any, c: Ctx, text: string): string[] {
+  const n = helperNotice(text)
+  if (!n || (n.report === null && !n.failed)) return []
+  const r = onHelperReport(c.s, n, n.failed, n.report ?? '', now())
+  c.s = r.state
+  if (r.note) log(c, 'helper', 'its report was incomplete')
+  return r.note && c.s.mode === 'on' && c.opt.delegation ? [r.note] : []
+}
+
+/** A file is about to change, or a command changed it: what follows for the task, and what Claude should read about it. */
+function fileChanged($: any, c: Ctx, path: string): string[] {
+  const r = onFileChange(c.s, relativePath(path, c.cwd), env(c))
+  c.s = r.state
+  learnRework(c)
+  for (const n of r.notes) toast($, c, n)
+  show($, c)
+  return c.opt.reminders ? r.context : []
 }
 
 export const register: Register = (on, options) => {
@@ -153,7 +198,11 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     if (e.command || e.isMeta) return next(e)
     working(c)
-    if (AUTOMATIC.includes(e.origin?.kind)) return next(e)
+    if (e.turnId) c.wrote = true
+    if (AUTOMATIC.includes(e.origin?.kind)) {
+      const said = e.origin?.kind === 'task-notification' && c.s.mode !== 'off' ? await safe($, c, 'helper report', [] as string[], () => reported($, c, String(e.text ?? ''))) : []
+      return next(said.length ? ({ ...e, context: [...((e as any).context ?? []), ...said] } as any) : e)
+    }
     const result = await safe($, c, 'prompt', null, async () => {
       const r = onPrompt(c.s, e.text, env(c))
       c.s = r.state
@@ -248,14 +297,22 @@ export const register: Register = (on, options) => {
   on('turn.step', async function* ($, e, next) {
     let input = e
     let requested: Tier | null = null
-    if (!e.agentId) working(c)
+    if (!e.agentId) {
+      working(c)
+      // A new turn, or the person's words in it: this request takes its effort anew.
+      if (e.index === 0 || c.wrote) c.held = null
+      c.wrote = false
+    }
     if (!e.agentId && c.s.mode !== 'off' && c.errors < MAX_ERRORS) {
       try {
         const own = tierOf(e.model)
         if (own) {
           c.s = { ...c.s, baseTier: own, baseEffort: typeof e.effort === 'string' ? e.effort : null }
           const a = applied(c.s, env(c))
-          if (a && c.s.mode === 'on') c.s = noteLift(c.s, env(c), { tier: a.tier, effort: typeof e.effort === 'number' ? 'max' : a.effort })
+          if (a && c.s.mode === 'on') {
+            const ran = { tier: a.tier, effort: typeof e.effort === 'number' ? ('max' as const) : c.held ?? a.effort }
+            c.s = noteRan(noteLift(c.s, env(c), ran), ran)
+          }
           requested = own
           if (a && c.s.mode === 'on' && typeof e.effort !== 'number') {
             // The team's exact model where it chose one (on the Anthropic API; clouds take the tier's alias).
@@ -274,6 +331,8 @@ export const register: Register = (on, options) => {
         input = e
       }
     }
+    // From here on the turn is held at this effort, whatever its later requests ask for.
+    if (!e.agentId && c.held === null && c.provider === 'anthropic' && typeof input.effort === 'string' && effortPerMessage(input.model)) c.held = input.effort
     const helper = e.agentId && c.s.mode === 'on' && c.errors < MAX_ERRORS ? c.helperEffort.get(e.agentId) : undefined
     if (helper) input = (await safe($, c, 'helper effort', e, () => helperStep($, c, helper, e))) ?? e
     const r = yield* next(input)
@@ -290,7 +349,7 @@ export const register: Register = (on, options) => {
         const answered = tierOf(r.usage!.model)
         logSpend(c, answered ?? requested ?? tierOf(e.model) ?? 'opus', r.usage as any)
         c.s = onMainResponse(c.s, requested ?? tierOf(e.model) ?? 'opus', r.usage as any, env(c), answered)
-        const eff = (input.effort ?? 'medium') as Effort
+        const eff = (c.held ?? input.effort ?? 'medium') as Effort
         const out = r.usage!.output_tokens
         if (answered && typeof eff === 'string' && out > 0) change(c, (p) => ({ ...p, cal: learnOutput(p.cal, answered, eff, out) }))
         for (const n of c.s.notes) toast($, c, n)
@@ -320,7 +379,10 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (!e.agentId) await safe($, c, 'turn end', undefined, () => atRest($, c))
+    if (!e.agentId) {
+      c.held = null
+      await safe($, c, 'turn end', undefined, () => atRest($, c))
+    }
     return r
   })
 
@@ -353,7 +415,7 @@ export const register: Register = (on, options) => {
     const pick = await safe($, c, 'agent', null, async () => onAgentSpawn(c.s, e.prompt, env(c), { parentTier: c.s.baseTier }))
     // Helpers of the main conversation are judged for learning, only where ModelMancer set their model.
     const counted = (picked: boolean) => {
-      if (!e.parentAgentId) c.s = onHelperStart(c.s, e.tool_use_id, picked && pick ? { job: pick.job, category: pick.category, shift: pick.shift } : null)
+      if (!e.parentAgentId) c.s = onHelperStart(c.s, e.tool_use_id, picked && pick ? { job: pick.job, category: pick.category, shift: pick.shift, brief: e.prompt.slice(0, 500) } : null)
     }
     if (!pick) {
       counted(false)
@@ -376,6 +438,7 @@ export const register: Register = (on, options) => {
     // The model was picked for this effort: set on each of the helper's requests (helperStep). A workflow
     // script chooses its agents' effort itself, and Claude Code does not say whether it did.
     const agent = (started as any)?.agentId
+    if (typeof agent === 'string') c.s = onHelperId(c.s, e.tool_use_id, agent)
     if (typeof agent === 'string' && !e.workflow) {
       if (c.helperEffort.size >= 100) c.helperEffort.delete(c.helperEffort.keys().next().value!)
       c.helperEffort.set(agent, { call: e.tool_use_id, tier: pick.tier, effort: pick.effort, own: null, asked: 0 })
@@ -397,14 +460,8 @@ export const register: Register = (on, options) => {
       return afterTool($, c, e, await next(e))
     }
     if ((tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit' || tool === 'NotebookEdit') && typeof (e.file_path ?? e.notebook_path) === 'string') {
-      await safe($, c, 'file', undefined, () => {
-        const r = onFileChange(c.s, relativePath(e.file_path ?? e.notebook_path, c.cwd), env(c))
-        c.s = r.state
-        learnRework(c)
-        for (const n of r.notes) toast($, c, n)
-        show($, c)
-      })
-      return afterTool($, c, e, await next(e))
+      const said = await safe($, c, 'file', [] as string[], () => fileChanged($, c, e.file_path ?? e.notebook_path))
+      return afterTool($, c, e, await next(e), undefined, said)
     }
     if (tool !== 'Bash' || typeof e.command !== 'string') return afterTool($, c, e, await next(e))
     const command: string = e.command
@@ -432,15 +489,18 @@ export const register: Register = (on, options) => {
       if (held) return { deny: held }
     }
     const r: any = await next(e)
-    await safe($, c, 'command', undefined, () => {
+    const said = await safe($, c, 'command', [] as string[], () => {
+      // Files written from the shell count as files changed, before the checks that ran after them.
+      const files = commandFiles(command, !!r?.isError).flatMap((f) => fileChanged($, c, f))
       const out = onCommand(c.s, command, !!r?.isError, String(r?.text ?? ''), env(c))
       c.s = out.state
       learnRework(c)
       for (const n of out.notes) toast($, c, n)
       if (out.notes.length) show($, c)
+      return [...files, ...out.context]
     })
     await save($, c)
-    return afterTool($, c, e, r, command)
+    return afterTool($, c, e, r, command, said)
   })
 
   // -------------------------------------------------------------------------------------------

@@ -5,6 +5,38 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
+### Added
+- **A helper agent's report is checked before Claude builds on it.** Where it is empty, unfinished, names no
+  place it was asked to find, or does not say how a change was checked, Claude is told what is missing and to
+  confirm it first. In Claude Code for the helpers ModelMancer picked a model for, and in OpenCode.
+- **The risk of running into your weekly limit, in percent.** `/mancer forecast` says how likely the limit runs
+  out before it resets, from how your own last days went. Only after a week of readings; it says nothing before.
+- **Helper agents are suggested earlier**: after 6 reading steps in a row or a large amount of text, up to three
+  times per task, and on Sonnet too where the cost check says a helper saves.
+- **No copies of the conversation for searching.** A copy ("fork") always runs on the conversation's own model.
+  Claude is told to use a named helper instead, which can run on a cheaper one.
+
+### Changed
+- **Trials of a cheaper start compare what the work really cost**, helper agents included. A kind of work starts
+  lower only after at least six trials that went well and cost at least 5% less than like tasks of the same
+  size. Afterwards one task in ten still starts as before to keep the comparison honest, and if the lower
+  start turns out dearer it is dropped.
+- Short messages are read better: a go-ahead after a plan counts as the work it starts, and hints that a bug is
+  rare, that the work runs unattended, or that it cannot be undone call for more care. A few routine steps run at
+  low effort: committing and pushing, `git status`, running the tests or the linter, converting units, a plain
+  thank-you.
+
+### Fixed
+- **More effort in the middle of a task is said as it is.** Claude Code keeps the effort a message began with, so
+  a raise after a failing check only counts from your next message. The status line now says so, and meanwhile
+  Claude is asked beside the failing check to think it through. A stronger model still takes over at once.
+- **Test results are read from what they say.** `pip install pytest` is no test run, and a failing
+  `npm test | tail` is no pass. Checks inside scripts and `bash -lc` count too, and so do files a command wrote.
+- **Helpers in the background are done when they report**, not when they start. They were counted as finished at
+  once, and reading on meanwhile counted against them.
+
 ## [0.7.0] - 2026-12-15
 
 ### Added

@@ -296,6 +296,13 @@ export const MODEL_IDS: Record<Provider, Partial<Record<Tier, string>>> = {
  */
 export const MODEL_GENERATION = Object.values(MODEL_IDS.anthropic).sort().join(',')
 
+/**
+ * Models that take their effort per message: within a running request it stays what it was when the
+ * request began, even where the model changes (measured in Claude Code, DECISIONS.md). Older ones take it with
+ * every request, at the price of writing the conversation to the cache again.
+ */
+export const effortPerMessage = (model: string): boolean => /\b(fable|mythos)-5-[12]\b|\bopus-5(-5)?(?![-\d]*\d)|\b(sonnet|haiku)-5-5\b/i.test(model)
+
 /** Maps a model id or alias ("claude-opus-5-5", "opus[1m]") to a tier, or null if unknown. */
 export function tierOf(model: string | undefined | null): Tier | null {
   const m = (model ?? '').toLowerCase()

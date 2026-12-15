@@ -385,7 +385,7 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
     const st = settingsFor(provider)
     const at = now()
     for (const e of fresh) {
-      if (e.kind === 'shell') c = onCommand(c, e.command!, e.failed, st, e.output, at)
+      if (e.kind === 'shell') c = onCommand(c, e.command!, e.failed, st, e.output, at, o.cwd)
       else if (e.kind === 'plan' && !e.failed) c = onPlanList(c, e.plan, st, at)
       else if (e.kind === 'file' && !e.failed) for (const f of e.files!) c = onFileChanged(c, f, o.cwd, st, at)
       if (main) c = onMainTool(c, { readOnly: e.readOnly, chars: e.chars, ...(e.kind === 'shell' ? { command: e.command } : {}) }, st, at)

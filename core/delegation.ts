@@ -6,7 +6,7 @@
 
 import { APP_BRIEF } from './kinds'
 
-const policyText = (helper: string, models: string): string => `ModelMancer delegation policy (cost-aware, quality-first):
+const policyText = (helper: string, models: string, copies = ''): string => `ModelMancer delegation policy (cost-aware, quality-first):
 Delegate to a helper agent (${helper}) when the work is:
 - exploring or searching the codebase, building inventories, reading many files;
 - running tests, builds or CI and digging through long logs or output;
@@ -17,7 +17,11 @@ Keep the work in this conversation when it is:
 - a small edit or quick fix (fewer than about three steps);
 - something that needs this conversation's history or a decision being discussed now.
 Every helper agent brief states: the goal; the relevant files and paths; decisions already made and constraints; what done looks like and how to verify it. Ask helpers to report conclusions, changed files and open issues concisely, not raw output.
-${models}`
+Before you build on a helper's report, confirm its main claim: open one file it names, look at the diff, or run the check.
+${copies}${models}`
+
+/** Claude Code can also start a copy of the conversation ("fork"), which always runs on the conversation's model. */
+const COPIES = 'For searches, logs, inventories and independent pieces start a named helper (Explore, general-purpose or a fitting one), not a fork: a fork carries this whole conversation and always runs on its model. Fork only when the work cannot be briefed without this conversation.\n'
 
 /** The coding tools that start helper agents and whose helpers ModelMancer gives a model. */
 export type DelegatingTool = 'claude-code' | 'opencode'
@@ -30,7 +34,7 @@ export type DelegatingTool = 'claude-code' | 'opencode'
 export function delegationPolicyFor(tool: DelegatingTool): string {
   return tool === 'opencode'
     ? policyText('a subagent', "ModelMancer picks the model for each helper from its brief.")
-    : policyText('Agent tool', 'Do not set a model on the Agent tool yourself; ModelMancer picks the model for each helper from its job.')
+    : policyText('Agent tool', 'Do not set a model on the Agent tool yourself; ModelMancer picks the model for each helper from its job.', COPIES)
 }
 
 /** Claude Code's copy of the policy. */

@@ -6,13 +6,14 @@
 import { expect, test } from 'claude-code/testing'
 import { type Advice, lessonOf } from '../core/advice'
 import { readTask } from '../core/classify'
-import { DECAY, emptyLearned, type Learned, MIN_TASKS_UP, NO_DOWNSHIFT, recordOutcome, startKey, startOutcome, TRIAL_MIN, TRIAL_RATE, trialDue, trialsHeld } from '../core/learn'
-import { applied, defaultEnv, type Env, initialState, learnWeight, levelOf, onClear, onCommand, onFileChange, noteLift, onPrompt, planTask, type State, trialWanted, usualStart } from '../core/session'
+import { DECAY, emptyLearned, heldBack, HOLD_BACK, type Learned, mergePeers, MIN_TASKS_UP, NO_DOWNSHIFT, recordOutcome, startKey, startOutcome, TRIAL_MIN, TRIAL_RATE, TRIAL_RUNS, trialDue, trialsHeld, validLearned } from '../core/learn'
+import { applied, comparedAs, defaultEnv, type Env, initialState, learnWeight, levelOf, onClear, onCommand, onFileChange, noteLift, onPrompt, planTask, type State, trialWanted, usualStart } from '../core/session'
 import { weekReport } from '../core/report'
 
 const NOW = Date.UTC(2026, 11, 10, 12)
 const CODING = 'Add a dark mode toggle to the settings page'
-const ev = (good: number, bad = 0) => ({ n: good + bad, good, bad, usd: 1 })
+/** Evidence of so many tasks at a typical cost of $1 (or `cost`) each. */
+const ev = (good: number, bad = 0, cost = 1) => ({ n: good + bad, good, bad, usd: 1, runs: good + bad, costs: { medium: [good + bad, (good + bad) * Math.log(cost)] as [number, number] } })
 const learned = (by: Record<string, ReturnType<typeof ev>>, shift = 0, category = 'coding'): Learned => ({ ...emptyLearned(), starts: { [startKey('demo', category as 'coding')]: { shift, byShift: by, changedAt: 0, why: '' } } })
 const WELL = learned({ '0': ev(12) })
 const on = (over: Partial<State> = {}): State => ({ ...initialState('on'), baseTier: 'opus', baseEffort: 'medium', ...over })
@@ -46,7 +47,7 @@ test('trials: only where the usual start went well, and not soon after one that 
   expect(trialDue(WELL, 'other', 'coding')).toBe(false)
   // Moved up: no trial. Moved down: none is needed, unless an add-on holds this size at the usual start.
   expect(trialDue(learned({ '0': ev(12), '1': ev(9) }, 1), 'demo', 'coding')).toBe(false)
-  const low = learned({ '0': ev(12), '-1': ev(9) }, -1)
+  const low = learned({ '0': ev(12), '-1': ev(9, 0, 0.7) }, -1)
   expect(onPrompt(on(), CODING, env({ learned: low })).state.task).toMatchObject({ learnedShift: -1 })
   expect(onPrompt(on(), CODING, env({ learned: low })).state.task!.trial).toBeUndefined()
   expect(trialDue(low, 'demo', 'coding')).toBe(true)
@@ -55,11 +56,11 @@ test('trials: only where the usual start went well, and not soon after one that 
   expect(onPrompt(on(), CODING, env({ learned: low, advice: held })).state.task).toMatchObject({ trial: true, learnedShift: -1 })
   expect(trialDue(learned({ '0': ev(12), '-1': ev(5, 2) }, -1), 'demo', 'coding')).toBe(false)
   // One bad trial pauses them for about a dozen tasks.
-  let l = recordOutcome(WELL, 'demo', 'coding', -1, 'bad', 1, false, NOW, 1, 0)
+  let l = recordOutcome(WELL, 'demo', 'coding', -1, 'bad', 1, false, NOW, 1, 0, 'medium')
   expect(trialDue(l, 'demo', 'coding')).toBe(false)
   let tasks = 0
   while (!trialDue(l, 'demo', 'coding') && tasks < 100) {
-    l = recordOutcome(l, 'demo', 'coding', 0, 'good', 1, false, NOW)
+    l = recordOutcome(l, 'demo', 'coding', 0, 'good', 1, false, NOW, 1, 0, 'medium')
     tasks++
   }
   expect(tasks).toBeGreaterThan(9)
@@ -98,21 +99,27 @@ test('trials: never outside on mode, pinned, risky, unsure, at full effort, larg
 test('trials: the start moves down only when they held up', () => {
   // However many tasks go well at the usual start, it stays without a trial.
   let l = emptyLearned()
-  for (let i = 0; i < 60; i++) l = recordOutcome(l, 'demo', 'coding', 0, 'good', 1, false, NOW)
+  for (let i = 0; i < 60; i++) l = recordOutcome(l, 'demo', 'coding', 0, 'good', 1, false, NOW, 1, 0, 'medium')
   expect(l.starts[startKey('demo', 'coding')]!.shift).toBe(0)
   // With good ones it moves, and says why.
-  for (let i = 0; i < 4; i++) l = recordOutcome(l, 'demo', 'coding', -1, 'good', 1, false, NOW, 1, 0)
+  for (let i = 0; i < TRIAL_RUNS - 1; i++) l = recordOutcome(l, 'demo', 'coding', -1, 'good', 0.7, false, NOW, 1, 0, 'medium')
+  expect(l.starts[startKey('demo', 'coding')]!.shift).toBe(0)
+  l = recordOutcome(l, 'demo', 'coding', -1, 'good', 0.7, false, NOW, 1, 0, 'medium')
   const st = l.starts[startKey('demo', 'coding')]!
   expect(st.shift).toBe(-1)
-  expect(st.why).toContain('so did cheaper ones')
+  expect(st.why).toContain('so did 6 cheaper ones at 30% less cost')
   // With a bad one among them it does not.
   let m = emptyLearned()
-  for (let i = 0; i < 40; i++) m = recordOutcome(m, 'demo', 'coding', 0, 'good', 1, false, NOW)
-  for (const o of ['good', 'good', 'bad', 'good', 'good'] as const) m = recordOutcome(m, 'demo', 'coding', -1, o, 1, false, NOW, 1, 0)
+  for (let i = 0; i < 40; i++) m = recordOutcome(m, 'demo', 'coding', 0, 'good', 1, false, NOW, 1, 0, 'medium')
+  for (const o of ['good', 'good', 'good', 'bad', 'good', 'good', 'good'] as const) m = recordOutcome(m, 'demo', 'coding', -1, o, 0.5, false, NOW, 1, 0, 'medium')
   expect(m.starts[startKey('demo', 'coding')]!.shift).toBe(0)
-  expect(trialsHeld(undefined)).toBe(false)
-  expect(trialsHeld(ev(TRIAL_MIN - 1))).toBe(false)
-  expect(trialsHeld(ev(TRIAL_MIN))).toBe(true)
+  expect(trialsHeld(undefined, ev(20))).toBe(false)
+  expect(trialsHeld(ev(TRIAL_RUNS - 1, 0, 0.5), ev(20))).toBe(false)
+  expect(trialsHeld(ev(TRIAL_RUNS, 0, 0.5), ev(20))).toBe(true)
+  // As good, but no cheaper; or nothing to compare it with; or results from before tries were counted.
+  expect(trialsHeld(ev(12, 0, 1), ev(20))).toBe(false)
+  expect(trialsHeld(ev(12, 0, 0.5), undefined)).toBe(false)
+  expect(trialsHeld({ n: 9, good: 9, bad: 0, usd: 1 }, ev(20))).toBe(false)
   // Enough trials can be gathered at this rate although older results fade.
   expect((TRIAL_RATE / (1 - DECAY)) * 0.9).toBeGreaterThan(TRIAL_MIN)
 })
@@ -132,14 +139,14 @@ test('trials: a failed check raises one as usual, and it counts as not enough', 
   expect(startOutcome(risky.task!, 'good')).toBe('unknown')
   expect(startOutcome(risky.task!, 'bad')).toBe('bad')
   // Stretch mode and a learned cheaper start are judged the same way.
-  for (const over of [{ stretch: 'on' as const }, { learned: learned({ '0': ev(12), '-1': ev(9) }, -1), rand: () => 1 }]) {
+  for (const over of [{ stretch: 'on' as const }, { learned: learned({ '0': ev(12), '-1': ev(9, 0, 0.7) }, -1), rand: () => 0.5 }]) {
     const t = onPrompt(on(), CODING, env(over)).state.task!
     expect(t.cheaper).toBe(true)
     expect(startOutcome(t, 'good')).toBe('good')
     expect(startOutcome({ ...t, escalations: 2 }, 'good')).toBe('bad')
   }
   // An ordinary task keeps its outcome, raised or not.
-  const p = onPrompt(on(), CODING, env({ rand: () => 1 })).state.task!
+  const p = onPrompt(on(), CODING, env({ rand: () => 0.5 })).state.task!
   expect(startOutcome({ ...p, escalations: 2 }, 'good')).toBe('good')
 })
 
@@ -174,27 +181,27 @@ test('trials: one that started at the person\'s own higher effort is none, also 
 
 test('below the usual start, work goes back up sooner', () => {
   const low = learned({ '0': ev(12), '-1': ev(10, 2) }, -1)
-  const back = recordOutcome(low, 'demo', 'coding', -1, 'bad', 1, false, NOW)
+  const back = recordOutcome(low, 'demo', 'coding', -1, 'bad', 1, false, NOW, 1, 0, 'medium')
   expect(back.starts[startKey('demo', 'coding')]!.shift).toBe(0)
   // The same share at the usual start is no reason to spend more.
-  const same = recordOutcome(learned({ '0': ev(10, 2) }), 'demo', 'coding', 0, 'bad', 1, false, NOW)
+  const same = recordOutcome(learned({ '0': ev(10, 2) }), 'demo', 'coding', 0, 'bad', 1, false, NOW, 1, 0, 'medium')
   expect(same.starts[startKey('demo', 'coding')]!.shift).toBe(0)
 })
 
 test('a team\'s budget that asked for a cheaper start does not make it the usual one', () => {
   const steer: Advice = { version: 1, starts: { 'demo|coding': -1 }, helpers: {}, escalation: {}, split: {}, predict: {}, risky: {}, cats: {}, explain: [], cheaper: true }
-  const e = env({ learned: emptyLearned(), advice: steer, rand: () => 1 })
+  const e = env({ learned: emptyLearned(), advice: steer, rand: () => 0.5 })
   const s = onPrompt(on(), CODING, e).state
   expect(s.task!.cheaper).toBe(true)
   const t = s.task!
   const l = recordOutcome(emptyLearned(), 'demo', 'coding', levelOf(t), startOutcome(t, 'good'), 1, false, NOW, 1, usualStart(t))
-  expect(runs(onPrompt(on(), CODING, env({ learned: l, rand: () => 1 })).state, env())).toBe('opus medium')
+  expect(runs(onPrompt(on(), CODING, env({ learned: l, rand: () => 0.5 })).state, env())).toBe('opus medium')
 })
 
 test('trials off: nothing learned starts work cheaper, and more care stays', () => {
   const off = (l: Learned) => env({ learned: l, trials: 'off' })
-  const low = learned({ '0': ev(12), '-1': ev(9) }, -1)
-  expect(runs(onPrompt(on(), CODING, env({ learned: low, rand: () => 1 })).state, env())).toBe('opus low')
+  const low = learned({ '0': ev(12), '-1': ev(9, 0, 0.7) }, -1)
+  expect(runs(onPrompt(on(), CODING, env({ learned: low, rand: () => 0.5 })).state, env())).toBe('opus low')
   expect(runs(onPrompt(on(), CODING, off(low)).state, off(low))).toBe('opus medium')
   expect(onPrompt(on(), CODING, off(learned({ '1': ev(9) }, 1))).state.task!.learnedShift).toBe(1)
 })
@@ -211,7 +218,7 @@ test('the week: fixing a task that ran cheaper counts against the saving, fixing
   const e = env()
   const first = onPrompt(on(), CODING, e).state
   const changed = onFileChange({ ...first, task: { ...first.task!, usage: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1, usd: 1, requests: 9 } } }, 'src/theme.ts', e).state
-  const later = env({ now: NOW + 10 * 60_000, rand: () => 1 })
+  const later = env({ now: NOW + 10 * 60_000, rand: () => 0.5 })
   const fix = onPrompt(changed, 'Fix the theme toggle, it is broken on reload', later)
   const a = fix.finished!.receipt
   expect(a.trial).toBe(true)
@@ -294,4 +301,75 @@ test('through the plugin: a short one that a failed check had to raise counts as
   expect(r.receipt.escalations).toBeGreaterThan(0)
   expect(r.receipt).toMatchObject({ cheaper: true, short: true, outcome: 'good' })
   expect(r.low).toMatchObject({ good: 0, bad: 1 })
+})
+
+test('trials: a cheaper start that costs no less is given up, and not tried again at once', () => {
+  let l = learned({ '0': ev(12), '-1': ev(8, 0, 1.3) }, -1)
+  l = recordOutcome(l, 'demo', 'coding', -1, 'good', 1.3, false, NOW, 1, 0, 'medium')
+  const st = l.starts[startKey('demo', 'coding')]!
+  expect(st.shift).toBe(0)
+  expect(st.why).toContain('cost no less')
+  expect(trialDue(l, 'demo', 'coding')).toBe(false)
+  // Once that evidence has faded it may be tried again.
+  for (let i = 0; i < 80; i++) l = recordOutcome(l, 'demo', 'coding', 0, 'good', 1, false, NOW, 1, 0, 'medium')
+  expect(trialDue(l, 'demo', 'coding')).toBe(true)
+})
+
+test('trials: after the start moved down, one task in ten still starts as usual', () => {
+  const low = learned({ '0': ev(12), '-1': ev(9, 0, 0.7) }, -1)
+  const at = (r: number, over: Partial<Env> = {}) => onPrompt(on(), CODING, env({ learned: low, rand: () => r, ...over })).state.task!
+  expect(at(0.5).learnedShift).toBe(-1)
+  const back = at(1 - HOLD_BACK / 2)
+  expect(back.learnedShift).toBe(0)
+  expect(back.trial).toBeUndefined()
+  // Nor is it then drawn as a trial.
+  let n = 0
+  expect(at(0, { rand: () => (n++ ? 0 : 1) }).trial).toBeUndefined()
+  expect(at(1, { trials: 'off' }).learnedShift).toBe(0)
+  expect(heldBack(0, () => 1)).toBe(false)
+  expect(heldBack(-1, undefined)).toBe(false)
+})
+
+// Made-up work whose right answer is known: what the learner settles on, over many tasks.
+test('trials: the learner finds a real saving and drops one that is none', () => {
+  let seed = 7
+  const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+  const normal = () => Math.sqrt(-2 * Math.log(rnd())) * Math.cos(2 * Math.PI * rnd())
+  /** The share of people whose start is lower at the end, when lower costs `ratio` and goes wrong `bad` of the time. */
+  const settled = (ratio: number, bad: number) => {
+    let lower = 0
+    for (let person = 0; person < 60; person++) {
+      let l = emptyLearned()
+      for (let i = 0; i < 250; i++) {
+        const st = l.starts[startKey('demo', 'coding')]
+        const usual = st?.shift ?? 0
+        const down = usual < 0 ? !heldBack(usual, rnd) : trialDue(l, 'demo', 'coding') && rnd() < TRIAL_RATE
+        const cost = Math.exp(0.6 * normal()) * (down ? ratio : 1)
+        l = recordOutcome(l, 'demo', 'coding', down ? -1 : Math.max(0, usual), rnd() < (down ? bad : 0.01) ? 'bad' : 'good', cost, false, NOW, 1, 0, 'medium')
+      }
+      if (l.starts[startKey('demo', 'coding')]!.shift < 0) lower++
+    }
+    return lower / 60
+  }
+  expect(settled(0.6, 0.01)).toBeGreaterThan(0.6)
+  expect(settled(1.3, 0.01)).toBeLessThan(0.25)
+  expect(settled(0.6, 0.35)).toBeLessThan(0.15)
+})
+
+test('trials: costs are compared size by size, and only among tasks a trial could have been', () => {
+  const usual = (size: string | null, usd: number, n = 40, from = emptyLearned()) => Array.from({ length: n }).reduce<Learned>((l) => recordOutcome(l, 'demo', 'coding', 0, 'good', usd, false, NOW, 1, 0, size), from)
+  const tried = (l: Learned, size: string, usd: number, n = 12) => Array.from({ length: n }).reduce<Learned>((x) => recordOutcome(x, 'demo', 'coding', -1, 'good', usd, false, NOW, 1, 0, size), l)
+  const shift = (l: Learned) => l.starts[startKey('demo', 'coding')]!.shift
+  // Small trials against medium tasks are cheap for their size alone.
+  expect(shift(tried(usual('medium', 2), 'small', 0.5))).toBe(0)
+  // Dear tasks no trial could have been do not raise the price of the usual start.
+  expect(shift(tried(usual(null, 9, 20, usual('small', 1)), 'small', 1))).toBe(0)
+  expect(shift(tried(usual('small', 1, 20, usual('medium', 2)), 'small', 0.6))).toBe(-1)
+  const t = onPrompt(on(), CODING, env({ rand: () => 1 })).state.task!
+  expect(comparedAs(t)).toBe(t.size.size === 'large' ? null : t.size.size)
+  expect(comparedAs({ ...t, pathRisk: 'high' as never })).toBe(null)
+  expect(comparedAs({ ...t, size: { ...t.size, size: 'large' } })).toBe(null)
+  for (const over of [{ risky: true }, { thinkMax: true }, { bump: 1 }, { confidence: 0.1 }]) expect(comparedAs({ ...t, read: { ...t.read, ...over } })).toBe(null)
+  expect(validLearned(usual('small', 1))).toBe(true)
+  expect(mergePeers(emptyLearned(), [usual('small', 1)]).starts[startKey('demo', 'coding')]!.byShift['0']!.costs!.small![0]).toBeGreaterThan(5)
 })

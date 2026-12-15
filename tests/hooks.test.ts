@@ -321,7 +321,7 @@ test('a split suggestion goes beside the prompt in on mode only; observe mode on
   expect(log.text).toContain('split: would suggest split: search/read')
 })
 
-test('a long read-only streak in the main conversation gets one nudge beside a tool result', { options: { mode: 'on' } }, async ($, on) => {
+test('a long read-only streak in the main conversation gets a nudge beside a tool result, and another at twice as many steps', { options: { mode: 'on' } }, async ($, on) => {
   engine(on, [])
   on('tool.call', (_: any, e: any): any => ({ ref: 1, result: {}, text: e.tool === 'Bash' ? 'x'.repeat(60_000) : 'ok', isError: false, ...(e.tool === 'Read' ? { isReadOnly: true } : {}) }))
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
@@ -332,7 +332,7 @@ test('a long read-only streak in the main conversation gets one nudge beside a t
     const r: any = await $.tool.call({ tool: 'Read', file_path: `/repo/src/f${i}.ts`, tool_use_id: `r${i}` } as any)
     contexts.push([...(r.context ?? [])])
   }
-  expect(contexts.flat().filter((c) => c.includes('read-only steps in a row')).length).toBe(1)
+  expect(contexts.flat().filter((c) => c.includes('read-only steps in a row')).map((c) => Number(/(\d+) read-only/.exec(c)![1]))).toEqual([6, 12])
   const big: any = await $.tool.call({ tool: 'Bash', command: 'npm test', tool_use_id: 'b1' } as any)
   expect((big.context ?? []).join(' ')).toContain('k tokens')
 })

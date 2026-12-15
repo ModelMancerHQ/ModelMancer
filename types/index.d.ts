@@ -121,6 +121,8 @@ export type MancerLesson = {
   cheaper?: true
   /** Since 0.5.11: a trial of a cheaper start: `startShift` is that level, the normal start is 0. */
   trial?: true
+  /** Since 0.8.0: an ordinary task a trial could have been (not risky, not large, no extra care asked): its cost may be compared. */
+  alike?: true
   /** What a cheaper start that was raised on the way says about that level, where it differs from `outcome`: a failed check says it was not enough, a risky file or a larger change says nothing. */
   startOutcome?: 'bad' | 'unknown'
   /** Before 0.5.11: the explore setting swapped its pick: a good one teaches at half weight. */

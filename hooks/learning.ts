@@ -8,7 +8,7 @@ import { learnVocab, reasonDirection, recordOutcome, startOutcome } from '../cor
 import { addReading, addSpend, costScaleOf, recordCostCheck } from '../core/ledger'
 import { MODEL_GENERATION, type Tier } from '../core/models'
 import { learnSteps, requestCost } from '../core/planner'
-import { learnFromRework, finishedRef, forecast, learnWeight, levelOf, type Receipt, recordFit, recordFitWork, type Task, teaches, usualStart, watchTask } from '../core/session'
+import { comparedAs, learnFromRework, finishedRef, forecast, learnWeight, levelOf, type Receipt, recordFit, recordFitWork, type Task, teaches, usualStart, watchTask } from '../core/session'
 import { type CommitState, dropStaleHashes, dueForSettling, SETTLE_UNTIL_MS, settleReceipt } from '../core/settle'
 import { change, type Ctx, env, log, now, wantsToShare } from './context'
 import { keptRecent, pinModel, RECEIPT_LIMIT } from './stored'
@@ -105,7 +105,7 @@ export function recordFinished(c: Ctx, f: { task: Task; receipt: Receipt }) {
     ...p,
     // Evidence goes to the level the task really ran at (stretch mode and a trial: one lower); the
     // normal start seeds. A cheaper start that a failed check had to raise counts as not enough (startOutcome).
-    learned: !learnOutcome ? p.learned : recordOutcome(p.learned, repo, task.category, levelOf(task), started, receipt.usage.usd, task.read.risky || task.pathRisk !== 'normal', at, learnWeight(receipt), usualStart(task)),
+    learned: !learnOutcome ? p.learned : recordOutcome(p.learned, repo, task.category, levelOf(task), started, taskCost(receipt), task.read.risky || task.pathRisk !== 'normal', at, learnWeight(receipt), usualStart(task), comparedAs(task)),
     features: featuresOf(p.features, task, receipt),
     watched: c.s.mode === 'observe' ? watchTask(p.watched, receipt) : p.watched,
     recent: watching ? keptRecent(p.recent, at) : keptRecent([...p.recent, { ...finishedRef(task, { ...env(c), now: receipt.endedAt }), repo }], at),

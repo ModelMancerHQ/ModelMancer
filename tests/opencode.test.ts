@@ -192,6 +192,23 @@ test('helpers: a subagent session gets its own pick from its brief, and counts t
   expect(a.conversation('child')).toBeUndefined()
 })
 
+test('helpers: a report that is empty or names nothing it was asked to find is flagged beside it, in on mode', async () => {
+  const brief = 'Search the codebase for every use of the job queue lock and list the files'
+  const said = async (mode: 'on' | 'observe', output: string) => {
+    const f = fake({})
+    await createAdapter(f.ctx, f.io(mode)).setup()
+    await f.hooks.prompt!({ sessionID: 's1', messageID: 'm1', prompt: { text: DEBUG } })
+    await f.hooks['experimental.model.resolve']!(resolveEv('s1', 'openai', 'gpt-6.2-sol'))
+    const result = { content: [{ type: 'text', text: output }] }
+    await f.hooks['tool.execute.after']!({ tool: 'subagent', sessionID: 's1', id: 'h1', status: 'completed', input: { prompt: brief }, result })
+    return result.content.slice(1).map((x) => x.text).join(' ')
+  }
+  expect(await said('on', '')).toContain('it is empty')
+  expect(await said('on', 'I looked at everything and the lock is used in several places.')).toContain('names no file')
+  expect(await said('on', 'The lock is taken in src/queue/lock.ts and released in src/queue/worker.ts.')).not.toContain('check this helper')
+  expect(await said('observe', '')).toBe('')
+})
+
 test('helpers: one whose agent has a model of its own, or whose call named one, keeps it', async () => {
   const f = fake({ parents: { own: 's1', plain: 's1', named: 's1' } })
   const ctx = { ...f.ctx, agent: { list: async () => (await new Promise((r) => setTimeout(r, 2)), { data: [{ id: 'audit', model: { providerID: 'openai', id: 'gpt-6.2-sol' } }, { id: 'explore' }] }) }, session: { ...f.ctx.session, get: async ({ sessionID }: any) => ({ id: sessionID, parentID: sessionID === 's1' ? undefined : 's1', model: { providerID: 'openai', id: 'gpt-6.2-sol' } }) } }
@@ -279,10 +296,13 @@ const contextEv = (sessionID: string) => ({ sessionID, agent: 'build', model: { 
 const policyParts = (ev: any) => ev.system.filter((p: any) => p.text === OPENCODE_POLICY)
 
 test('delegation policy: the same rules as in Claude Code, in OpenCode\'s words', () => {
-  const rules = (t: string) => t.split('\n').slice(2, -1)
+  // All but Claude Code's own word on copies of the conversation: OpenCode has none.
+  const rules = (t: string) => t.split('\n').slice(2, -1).filter((l) => !l.includes('a fork'))
   expect(rules(OPENCODE_POLICY)).toEqual(rules(DELEGATION_POLICY))
   expect(OPENCODE_POLICY).toContain('helper agent (a subagent)')
   expect(OPENCODE_POLICY).not.toContain('Agent tool')
+  expect(OPENCODE_POLICY).not.toContain('fork')
+  expect(DELEGATION_POLICY).toContain('not a fork')
   expect(delegationPolicyFor('opencode')).toBe(OPENCODE_POLICY)
   expect(delegationPolicyFor('claude-code')).toBe(DELEGATION_POLICY)
 })
