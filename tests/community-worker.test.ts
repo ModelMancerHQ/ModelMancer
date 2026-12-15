@@ -557,11 +557,11 @@ test('picks: a good body is stored with its picks; a bad one is refused and noth
   const { db, rows } = fakeDB()
   expect((await worker.fetch(post(JSON.stringify(v3(1, { picks: PICKS }))), env(db))).status).toBe(204)
   expect(JSON.parse([...rows.values()][0]!.body).picks).toEqual(PICKS)
-  // A newer plugin's tool or model in picks is dropped, the rest kept.
-  expect((await worker.fetch(post(JSON.stringify(v3(2, { picks: { ...PICKS, zed: { [KEY]: { coding: 1 } } } }))), env(db))).status).toBe(204)
+  // A newer plugin's tool, model or kind of work in picks is dropped, the rest kept.
+  expect((await worker.fetch(post(JSON.stringify(v3(2, { picks: { ...PICKS, zed: { [KEY]: { coding: 1 } }, agy: { ...PICKS.agy, [KEY]: { ...PICKS.agy?.[KEY], gardening: 1 } } } }))), env(db))).status).toBe(204)
   expect(rows.size).toBe(2)
   expect(JSON.parse(rows.get(`${iid(2)}|${isoWeek(Date.now())}|live`)!.body).picks).toEqual(PICKS)
-  for (const picks of [{ agy: { [KEY]: { gardening: 1 } } }, { agy: { [KEY]: { coding: 31 } } }, { agy: { [KEY]: { coding: 0 } } }, { agy: { [KEY]: { coding: 'many' } } }, ['agy'], 'agy']) {
+  for (const picks of [{ agy: { [KEY]: { coding: 31 } } }, { agy: { [KEY]: { coding: 0 } } }, { agy: { [KEY]: { coding: 'many' } } }, ['agy'], 'agy']) {
     expect((await worker.fetch(post(JSON.stringify(v3(3, { picks }))), env(db))).status).toBe(422)
   }
   expect((await worker.fetch(post(JSON.stringify({ ...contribution(4), format: 2, picks: PICKS })), env(db))).status).toBe(422)

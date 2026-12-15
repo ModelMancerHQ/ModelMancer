@@ -46,7 +46,7 @@
 
 import { type Codebase, type OutcomeTool, parseCodebase, sliceKey, toolOf, validSliceKey } from './codebase'
 import { BAD_RATE_DOWN, BAD_RATE_UP, DECAY, MIN_TASKS_DOWN, MIN_TASKS_UP, NO_DOWNSHIFT } from './learn'
-import { AA_TOKENS, type Category, CATEGORIES, EFFORTS, type Effort, effortOutputFactor, effortReadFactor, MODEL_IDS, OUTPUT_AT_MEDIUM, PRICES, QUALITY, TIERS, type Tier } from './models'
+import { AA_TOKENS, appOutput, appReadFactor, type Category, CATEGORIES, EFFORTS, type Effort, effortOutputFactor, effortReadFactor, MODEL_IDS, OUTPUT_AT_MEDIUM, PRICES, QUALITY, TIERS, type Tier } from './models'
 
 /** When the facts in the tables below were last checked against their sources. */
 export const PROVIDERS_CHECKED = '2026-12-13'
@@ -83,9 +83,9 @@ export const STRENGTH_BENCHMARKS = {
   frontiercode: { name: 'FrontierCode-AA 2.0', categories: ['coding', 'small-edit', 'debugging', 'review', 'security'] },
   terminal: { name: 'Terminal-Bench 4.1', categories: ['terminal'] },
   lcr: { name: 'AA-LCR v1.1', categories: ['long-context'] },
-  gdpval: { name: 'GDPval-AA v2.1 (Elo)', categories: ['writing'] },
+  gdpval: { name: 'GDPval-AA v2.1 (Elo)', categories: ['writing', 'business', 'finance', 'legal'] },
   hle: { name: 'HLE-Diamond', categories: ['reasoning'] },
-  automation: { name: 'AutomationBench-AA', categories: ['orchestration'] },
+  automation: { name: 'AutomationBench-AA', categories: ['orchestration', 'apps'] },
 } as const satisfies Record<string, { name: string; categories: readonly Category[] }>
 export type BenchmarkId = keyof typeof STRENGTH_BENCHMARKS
 export const BENCHMARK_IDS = Object.keys(STRENGTH_BENCHMARKS) as BenchmarkId[]
@@ -252,6 +252,21 @@ export const PROVIDER_TABLES: Record<ProviderId, ProviderTable> = {
   },
 }
 
+/**
+ * Steps in connected apps per effort, for other vendors' models: the same measurement as Claude's
+ * (models.ts APPS: all five of five runs right, AutomationBench 1.5.3). A model not listed has no
+ * published figure per effort, and keeps the general method below.
+ */
+const APPS_MEASURED: Record<string, IndexRow> = {
+  'gpt-6-luna': [1, 0, 1, 2, 5],
+  'gpt-6.1-terra': [11, 17, 15, 18, 24],
+  'gpt-6.3-astra': [12, 31, 40, 45, 45],
+  'gemini-3.8-flash': [4, 12, 18, null, null],
+  'gemini-4-hydrogen': [19, 36, 44, null, null],
+  'gemini-4-neon': [43, 45, 55, 71, null],
+  'gemini-4-carbon': [35, 37, 45, null, null],
+  'deepseek-flash': [null, null, 11, null, 14],
+}
 const idx = (e: Effort) => EFFORTS.indexOf(e)
 
 /** The model of a provider by id, or null. */
@@ -393,7 +408,9 @@ export function categoryCap(m: ProviderModel, category: Category, e: Effort): nu
  */
 export function priorQuality(m: ProviderModel, category: Category, e: Effort): number | null {
   if (m.claudeTier) return QUALITY[category][m.claudeTier][idx(e)] ?? null
+  const apps = category === 'apps' ? APPS_MEASURED[m.id] : undefined
   const at = (x: Effort): number | null => {
+    if (apps) return apps[idx(x)] ?? null
     const q = transferAt(m, category, x)
     if (q === null) return null
     const cap = categoryCap(m, category, x)
@@ -665,7 +682,8 @@ function tokensAt(m: ProviderModel, e: Effort): number | null {
  * scale, so a terse model costs less per answer and a verbose one more. Claude's average where a
  * vendor publishes nothing.
  */
-export function outputTokens(m: ProviderModel, e: Effort): number {
+export function outputTokens(m: ProviderModel, e: Effort, category?: Category): number {
+  if (m.claudeTier && category === 'apps') return appOutput(m.claudeTier, e)
   if (m.claudeTier) return OUTPUT_AT_MEDIUM[m.claudeTier] * effortOutputFactor(m.claudeTier, e)
   const own = tokensAt(m, e)
   if (own !== null) return own * REQUEST_PER_INDEX_TOKEN
@@ -677,9 +695,9 @@ export function outputTokens(m: ProviderModel, e: Effort): number {
  * input), with the share of a task's extra reading at that effort (models.ts effortReadFactor, measured
  * on Claude; other vendors are taken to grow alike), as the planner prices Claude's.
  */
-export function requestUsd(m: ProviderModel, e: Effort, at: number = Date.now()): number {
+export function requestUsd(m: ProviderModel, e: Effort, at: number = Date.now(), category?: Category): number {
   const p = priceAt(m, at, REFERENCE_CONTEXT)
-  return (REFERENCE_CONTEXT * effortReadFactor(e) * (p.cachedInput ?? p.input) + outputTokens(m, e) * p.output) / 1e6
+  return (REFERENCE_CONTEXT * (m.claudeTier && category === 'apps' ? appReadFactor(m.claudeTier, e) : effortReadFactor(e)) * (p.cachedInput ?? p.input) + outputTokens(m, e, category) * p.output) / 1e6
 }
 
 export interface Candidate {
@@ -761,7 +779,7 @@ export function candidates(p: PickInput): Candidate[] {
       const prior = priorQuality(m, p.category, e)
       const evidence = evidenceFor({ provider: p.provider, model: m.id, effort: e, category: p.category, local: p.local, pooled: p.pooled, pooledSlices: p.pooledSlices, tool: p.tool, codebase: p.codebase })
       const reaches = evidence.verdict === 'promoted' || (evidence.verdict !== 'demoted' && prior !== null && prior >= p.need - 1e-9)
-      out.push({ model: m, effort: e, prior, evidence, reaches, usd: requestUsd(m, e, at), confidence: confidenceOf(prior, evidence) })
+      out.push({ model: m, effort: e, prior, evidence, reaches, usd: requestUsd(m, e, at, p.category), confidence: confidenceOf(prior, evidence) })
     }
   }
   return out

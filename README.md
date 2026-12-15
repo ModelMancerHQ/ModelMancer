@@ -45,7 +45,7 @@ ModelMancer makes that choice for you, every task, and shows its reasoning.
 
 ```mermaid
 flowchart LR
-  P[Your prompt] --> C[Classify<br/>13 kinds of work,<br/>topics, difficulty, risk]
+  P[Your prompt] --> C[Classify<br/>17 kinds of work,<br/>topics, difficulty, risk]
   F[Files touched,<br/>test failures] --> C
   C --> PL[Plan<br/>quality target at the<br/>lowest expected cost]
   L[Learned starting points<br/>per repo and kind of work] --> PL
@@ -55,7 +55,7 @@ flowchart LR
 ```
 
 - **Rules, not a model.** Classification is fast, local and deterministic. An optional
-  [second opinion](#settings) asks a small model only when the rules are unsure. It is off by default.
+  [second opinion](#settings) asks a small model about each new task. It is off until you say yes.
 - **Quality first.** Never goes below your own model in the main conversation. Effort changes per
   message. Models change mostly at task boundaries, so the prompt cache survives. Within a task, a
   switch happens only for a reason (an escalation or a risky file), and at most once.
@@ -118,7 +118,7 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 
 | | |
 |---|---|
-| **Picks per task** | 13 kinds of work, each read for size, difficulty and risk: coding, small edits, debugging, review, security, architecture, reasoning, research, writing, reading, orchestration, terminal work and long context. Size comes from your words, the files involved and Claude's own plan; risk from the files a task touches. Each kind of work has an evidence-based ladder of model and effort. |
+| **Picks per task** | 17 kinds of work, each read for size, difficulty and risk: coding, small edits, debugging, review, security, architecture, reasoning, research, writing, reading, orchestration, terminal work, long context, business, finance, legal, and steps in apps such as Jira, Gmail or a calendar. Size comes from your words, the files involved and Claude's own plan; risk from the files a task touches. Each kind of work has an evidence-based ladder of model and effort. |
 | **Counts the real cost** | Compares options on expected quality *and* cost, including the prompt-cache cost of switching models (the cache lives an hour on a subscription, five minutes otherwise), so it raises effort on the same model when that is cheaper than switching, and the extra steps and reading that higher effort takes. Of one model it takes the lowest effort that does the job, however long the conversation is. |
 | **Risky files** | Editing migrations, auth, payments, secrets or infrastructure raises effort automatically. |
 | **Smart escalation** | Reads *why* a check failed. Mechanical errors retry; logic errors get more effort; the same failure again gets a stronger model; flaky tests become a debugging task. At most two automatic steps, then it asks you. |
@@ -164,6 +164,7 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 | `week` | This week and last: cost against your own setting, outcomes, where tokens went |
 | `replay [all] [days]` | What it would have picked in your past conversations against what ran, with the estimated cost difference ([details](#see-what-it-would-have-picked)) |
 | `forecast` | When your 5-hour and weekly limits run out at the current pace |
+| `reading [on\|off]` | Whether a small model reads each new task to see what kind of work it is; turn it on or off |
 | `stretch [on\|off\|auto]` | Whether stretch mode is active, and why; change it for this session |
 | `fit` | Whether the current task is likely to fit what is left, how the last 30 estimates did, and the limit rate measured on this computer |
 | `plan [plan\|unset]` | Your subscription plan (`pro`, `max5`, `max20`, `team-standard`, `team-premium`, `enterprise`, `api`). Claude Code does not tell plugins your plan or seat; your own limit rate is measured whatever the plan, and until it is, a release's pooled rate for your plan is the starting point |
@@ -233,7 +234,7 @@ Change them in `/config` under ModelMancer.
 | `feedback` | on | The 👍/👎 row after tasks that changed files |
 | `statusLine` | on | Shows the current pick |
 | `statusCost` | **off** | Adds the task's estimated cost at API prices to the status line (`· ~$0.40`), only when there is an estimate |
-| `secondOpinion` | **off** | For new tasks the rules are unsure about, asks a small model (through your own Claude connection) what kind of work it is. At most 15 calls per session |
+| `secondOpinion` | **off** | Asks a small model (through your own Claude connection) what kind of work each new task is. At most 60 calls per session. ModelMancer asks you about it once, after a few tasks whose words did not say; `/mancer reading on` or `off` sets it any time |
 | `community` | `ask` | `ask` asks in the row above the prompt after a week and 15 tasks (at most twice); `share` opts in; `off` never shares. When the wording of the question changes, nothing is sent until you say yes again |
 | `statusCache` | on | In a conversation of 100k tokens or more, shows between messages until when the prompt cache holds (`· cache until 14:32`), and afterwards that it expired. A message before then reads the conversation at the cheap cached price |
 | `trials` | on | Tries cheaper starts for routine work that keeps going well, and keeps them only if they hold up. On mode only; [details](#trials-of-a-cheaper-start). Off: work never starts cheaper because of past results or an add-on's advice |
@@ -248,7 +249,7 @@ rule; if about one in five then goes badly, the start moves back up.
 
 A trial never happens:
 
-- for security, debugging, architecture, reasoning or orchestration work, risky requests, or large tasks;
+- for security, debugging, architecture, reasoning, orchestration, finance or legal work, risky requests, or large tasks;
 - when the rules are unsure what kind of work a task is, or you asked it to think hard;
 - with a pinned model or effort (`m:`), and it changes nothing where your own higher effort, an effort floor or a team rule holds.
 
@@ -445,8 +446,8 @@ it is more than 90 days old.
 
 ## FAQ
 
-**Does it make extra model calls?** Not by default. The optional second opinion does, at most 15
-small calls per session.
+**Does it make extra model calls?** Not by default. The optional second opinion does, at most 60
+small calls per session, one for each new task.
 
 **Will it pick a weaker model than mine?** Not in the main conversation. Helper agents doing
 read-only work (searching, summarizing) may use a smaller model, unless you set their model yourself.

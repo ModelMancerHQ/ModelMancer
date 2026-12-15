@@ -1808,22 +1808,23 @@ import { askOpinion, envAuth, opinionReply, opinionRequest } from '../adapters/o
 
 const UNSURE = 'the thing with the export page from yesterday needs another look please, our partner mentioned it twice already'
 
-test('second opinion: asked only when on, for an unsure new task, 15 a conversation; it raises care and never lowers it', () => {
+test('second opinion: asked only when on, for every new task, 60 a conversation; its kind of work is picked for', () => {
   const on = base('anthropic', { secondOpinion: true })
   expect(opinionAsk(newConversation('anthropic'), UNSURE, base('anthropic'))).toBeNull()
   expect(opinionAsk(newConversation('anthropic'), UNSURE, { ...on, mode: 'observe' })).toBeNull()
-  expect(opinionAsk(newConversation('anthropic'), CODING, on)).toBeNull()
+  expect(opinionAsk(newConversation('anthropic'), CODING, on)).not.toBeNull()
+  expect(opinionAsk(newConversation('anthropic'), 'ok', on)).toBeNull()
   const ask = opinionAsk(newConversation('anthropic'), UNSURE, on)!
   expect(ask.model).toBe('claude-haiku-5-5')
   expect(ask.prompt).toContain('export page')
   expect(opinionAsk(newConversation('openai'), UNSURE, { ...on, provider: 'openai' })!.model).toBe(PROVIDER_TABLES.openai.models.find((m) => m.role === 'haiku')!.id)
-  expect(opinionAsk({ ...newConversation('anthropic'), opinions: 15 }, UNSURE, on)).toBeNull()
+  expect(opinionAsk({ ...newConversation('anthropic'), opinions: 60 }, UNSURE, on)).toBeNull()
   // Applied at the new task: a hard security task is picked at least as strong, and counted.
   const plain = onUserText(newConversation('anthropic'), UNSURE, on, NOW)
-  const told = onUserText(newConversation('anthropic'), UNSURE, { ...on, opinion: { opinion: { category: 'security', difficulty: 2 } } }, NOW)
+  const told = onUserText(newConversation('anthropic'), UNSURE, { ...on, opinion: { opinion: { category: 'security', sensitive: false } } }, NOW)
   expect(told.conversation.opinions).toBe(1)
   expect(told.conversation.task!.pick.category).toBe('security')
-  expect(told.pick!.reasons.join(' ')).toContain('second opinion')
+  expect(told.pick!.reasons.join(' ')).toContain('read by a small model')
   const rank = (m: string) => ['haiku', 'sonnet', 'opus', 'fable'].indexOf(providerModel('anthropic', m)!.role)
   expect(rank(told.pick!.model)).toBeGreaterThanOrEqual(rank(plain.pick!.model))
   expect(EFFORTS.indexOf(told.pick!.effort) >= EFFORTS.indexOf(plain.pick!.effort) || rank(told.pick!.model) > rank(plain.pick!.model)).toBe(true)
@@ -1891,7 +1892,7 @@ test('second opinion call: each provider\'s request, its answer, the key from th
   expect(opinionModel('qwen')).toBe('qwen4-max')
   const answer = (body: unknown, ok = true) => async () => ({ ok, json: async () => body })
   const auth = { base: 'https://api.anthropic.com', key: 'k' }
-  expect(await askOpinion('anthropic', ask, auth, answer({ content: [{ type: 'text', text: '{"category":"debugging","difficulty":1}' }] }))).toEqual({ category: 'debugging', difficulty: 1 })
+  expect(await askOpinion('anthropic', ask, auth, answer({ content: [{ type: 'text', text: '{"kind":"debugging","sensitive":false}' }] }))).toEqual({ category: 'debugging', sensitive: false })
   expect(await askOpinion('anthropic', ask, auth, answer({}, false))).toBeNull()
   expect(await askOpinion('anthropic', ask, auth, answer({ content: [{ type: 'text', text: 'not json' }] }))).toBeNull()
   expect(await askOpinion('anthropic', ask, auth, async () => { throw new Error('offline') })).toBeNull()

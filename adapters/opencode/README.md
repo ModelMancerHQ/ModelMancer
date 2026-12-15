@@ -64,10 +64,11 @@ does in Claude Code. Checked against OpenCode v2.5.1 (released 2026-12-09) on 20
 - **Cost cross-check:** every 10 steps, once a session reaches $1, ModelMancer compares its cost of
   each step with the cost OpenCode reports, and scales its own per provider where the two drift past
   5% (`~/.modelmancer/cost-checks.json`).
-- **Second opinion** (off unless you turn it on), as in Claude Code: a new task the rules are unsure
-  of is classified by the provider's small model before the pick, with the provider's key from the
+- **Second opinion** (off unless you turn it on), as in Claude Code: each new task
+  is classified by the provider's small model before the pick, with the provider's key from the
   environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`,
-  `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY` or `DASHSCOPE_API_KEY`; no key, no call). Care only goes up; at most 15 a conversation, 2.5 seconds.
+  `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY` or `DASHSCOPE_API_KEY`; no key, no call). What the words found risky stays risky; at most 60 a
+  conversation, 2.5 seconds.
   `"secondOpinion": true` (or `MODELMANCER_SECOND_OPINION=on`).
 - **To-do lists** (`todowrite`) size the task as TodoWrite does in Claude Code, and the pick is
   planned again; the receipt keeps the steps.

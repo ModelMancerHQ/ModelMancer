@@ -36,9 +36,9 @@ needs more than a model reaches at HIGH, a stronger model is picked. It records 
   Claude Code's `auto` acts only near a Claude plan's limit; no Claude plan runs here, so `auto`
   does nothing. `MODELMANCER_STRETCH=on`. Only the model can change here
   (the thinking level is fixed), so a stretched task may keep its model.
-- **Second opinion** (off unless you turn it on), as in Claude Code: a new task the rules are unsure
-  of is classified by Gemini's small model before the pick, with `GEMINI_API_KEY` (or
-  `GOOGLE_API_KEY`) from the environment; without a key, no call. Care only goes up; at most 15 a
+- **Second opinion** (off unless you turn it on), as in Claude Code: each new task
+  is classified by Gemini's small model before the pick, with `GEMINI_API_KEY` (or
+  `GOOGLE_API_KEY`) from the environment; without a key, no call. What the words found risky stays risky; at most 60 a
   conversation, 2.5 seconds. `MODELMANCER_SECOND_OPINION=on`.
 - **To-do lists** (`write_todos`) size the task as TodoWrite does in Claude Code, and the model is
   picked again. Named from Gemini CLI's source, not yet seen in a running Gemini CLI.

@@ -133,7 +133,8 @@ test('per provider: strengths per kind of work cap the credit; below every Claud
   for (const p of PROVIDER_IDS)
     for (const m of PROVIDER_TABLES[p].models) {
       if (m.claudeTier) continue
-      for (const c of CATEGORIES)
+      // Steps in apps are measured per effort where a figure exists (APPS_MEASURED), not capped by the general benchmark.
+      for (const c of CATEGORIES.filter((c) => c !== 'apps'))
         for (const e of m.efforts) {
           const q = priorQuality(m, c, e)
           const cap = categoryCap(m, c, e)

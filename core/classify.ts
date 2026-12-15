@@ -1,6 +1,7 @@
 // Reads text and decides what kind of work it is. Pure functions, no I/O.
 
 import type { Category } from './models'
+import { APP_BRIEF, beyondCode, CODE, FILE, othersSee, SENSITIVE, SOFTWARE_RISK } from './kinds'
 import { type FeedbackReason, REASONS_FOR } from './learn'
 
 // ---------------------------------------------------------------------------------------------
@@ -37,7 +38,7 @@ export const SIGNALS: Signal[] = [
   { id: 'migration', label: 'data migration', category: 'security', weight: 3, risky: true, re: /\b(migrat(e|ion|ions|ing)|schema change|backfill|data loss|drop (table|column)|irreversible|rollback plan)\b/i },
   { id: 'architecture', label: 'architecture', category: 'architecture', weight: 3, re: /\b(adr[- ]?\d*|architecture|architectural|system design|design (the|a|our) (system|service|schema|api|data model)|architektur)\b/i },
   { id: 'decision', label: 'choosing between options', category: 'architecture', weight: 2, re: /\b(trade-?offs?|which (approach|option|design|stack|model|library) (is|should|would)|should (we|i) (use|build|buy|go with|choose|switch|pick)|build (vs\.?|or) buy|pros and cons|compare (the )?(options|approaches|alternatives)|entscheid\w*)\b/i },
-  { id: 'strategy', label: 'strategy', category: 'architecture', weight: 2, re: /\b(strategy|strategic|roadmap|business case|go-to-market|pricing model|strategie)\b/i },
+  { id: 'strategy', label: 'strategy', category: 'business', weight: 2, re: /\b(strategy|strategic|roadmap|business case|go-to-market|pricing model|strategie)\b/i },
   { id: 'reasoning', label: 'hard analysis', category: 'reasoning', weight: 3, re: /\b(prove|proof|statistical(ly)?|significan(t|ce)|enough data|(numbers|data) (support|show)|validate (the |our )?(hypothesis|findings)|methodolog\w*|research paper|publish (a |our |the )?(paper|findings|study|results)|is (it|this) (worth|significant|real)|backtest\w*|regression analysis|probabilit\w*|expected value)\b/i },
   { id: 'debug-hard', label: 'hard debugging', category: 'debugging', weight: 3, risky: true, re: /\b(root[- ]cause|race condition|deadlock|memory leak|heisenbug|flaky|intermittent\w*|still (fails|failing|broken|not working)|tried everything|can'?t figure out|cannot figure out|no idea why|outage|incident)\b/i },
   { id: 'debug', label: 'debugging', category: 'debugging', weight: 2, re: /\b(debug\w*|bug|crash\w*|exception|stack ?trace|error|fails?|failing|broken|doesn'?t work|not working|regression)\b/i },
@@ -48,14 +49,14 @@ export const SIGNALS: Signal[] = [
   { id: 'terminal', label: 'terminal work', category: 'terminal', weight: 1, re: /\b(run (the )?(tests?|build|script|command|migration)|deploy|ci\b|pipeline|docker|kubectl|terraform|install|bash|shell|cron)\b/i },
   { id: 'read', label: 'read-only', category: 'read', weight: 1, re: /^\s*(what|where|which|how (does|do|is)|explain|summari[sz]e|find|show me|list|is there|does (it|this|the))\b/i },
   { id: 'small', label: 'small edit', category: 'small-edit', weight: 2, re: /\b(rename|typos?|spelling|misspell\w*|punctuation|formatting|reformat|lint fix|bump (the )?version|one[- ]liner|one[- ]line (fix|change|edit)|small (fix|change|tweak)|reword\w*|rephrase|wording)\b/i },
-  { id: 'production', label: 'production', category: 'coding', weight: 1, risky: true, re: /\b(production|prod|live (system|data|users)|customers?|produktion)\b/i },
+  { id: 'production', label: 'production', category: 'coding', weight: 1, risky: true, re: /\b(production|prod|live (system|data|users)|customer (data|records|accounts)|produktion)\b/i },
   // Topics: specific kinds of work mapped onto the categories that carry benchmark data.
   { id: 't-concurrency', label: 'concurrency', category: 'debugging', weight: 2, risky: true, re: /\b(concurren\w*|async\w*|await|thread(s|ing)?|mutex|locks?|atomic|parallelism|event loop|goroutines?|channels?)\b/i },
   { id: 't-performance', label: 'performance', category: 'debugging', weight: 2, re: /\b(performance|optimi[sz]e|slow|latency|throughput|profiling|profiler|bottleneck|memory usage|n\+1|benchmark)\b/i },
   { id: 't-sql-opt', label: 'query optimization', category: 'reasoning', weight: 2, re: /\b(query plan|explain analyze|slow quer(y|ies)|optimi[sz]e (the |this |our )?(query|queries|sql)|missing index|index(es)? (for|on) )/i },
   { id: 't-sql', label: 'SQL', category: 'coding', weight: 1, re: /\b(sql|postgres(ql)?|mysql|sqlite|clickhouse|bigquery|snowflake)\b/i },
   { id: 't-data', label: 'data and ML', category: 'reasoning', weight: 2, re: /\b(numpy|dataframes?|pandas (df|dataframe|groupby|merge)|jupyter|machine learning|model training|feature engineering|linear regression|logistic regression|classifier|etl|data pipeline)\b/i },
-  { id: 't-api', label: 'API design', category: 'architecture', weight: 2, re: /\b(api design|design (the|an|our) api|rest(ful)? api|graphql schema|openapi|endpoint design|versioning|contract)\b/i },
+  { id: 't-api', label: 'API design', category: 'architecture', weight: 2, re: /\b(api design|design (the|an|our) api|rest(ful)? api|graphql schema|openapi|endpoint design|versioning|(api|interface|data|type|consumer) contracts?|contract tests?)\b/i },
   { id: 't-infra', label: 'infrastructure', category: 'terminal', weight: 2, risky: true, re: /\b(terraform|kubernetes|k8s|helm|ansible|cloudformation|infra(structure)?|devops|load balancer|dns|vpc|iam)\b/i },
   { id: 't-deps', label: 'dependency upgrade', category: 'coding', weight: 2, risky: true, re: /\b(upgrade|bump|update) (the )?(dependenc\w*|packages?|framework|react|next(\.js)?|django|rails|node|python|java|spring|angular|vue)\b|\bmajor version\b/i },
   { id: 't-tests', label: 'writing tests', category: 'coding', weight: 1, re: /\b(write|add|improve) (unit |integration |e2e )?tests?\b|\btest coverage\b/i },
@@ -128,6 +129,10 @@ export interface TaskRead {
   risky: boolean
   reasons: string[]
   thinkMax: boolean
+  /** A step in an app that others see or that is hard to undo: never at the lowest level. */
+  sensitive?: boolean
+  /** The part of `bump` that the subject of the work does not explain (asked to think hard, hard to undo, vague): it holds whatever kind of work it turns out to be. */
+  care?: number
   /** The message asks for a plan before building ("plan", "design first", "propose"). */
   planFirst: boolean
   /**
@@ -143,11 +148,13 @@ export function readTask(raw: string): TaskRead {
   const t = ownWords(raw)
   // Only pasted material, no words of the person's own: keep their model and effort.
   if (!t) return { category: 'coding', bump: 0, risky: false, reasons: ['pasted material'], thinkMax: false, planFirst: false, confidence: 1 }
+  const beyond = beyondCode(t)
+  if (beyond) return readBeyond(t, beyond.category, beyond.label, !!beyond.sensitive)
   const found = signalsIn(t)
   const byCategory = new Map<Category, number>()
   for (const s of found) byCategory.set(s.category, (byCategory.get(s.category) ?? 0) + s.weight)
   // The category with the most weight wins; ties go to the riskier, more demanding categories.
-  const PRIORITY: Category[] = ['security', 'reasoning', 'architecture', 'debugging', 'review', 'orchestration', 'coding', 'research', 'writing', 'terminal', 'small-edit', 'read', 'long-context']
+  const PRIORITY: Category[] = ['security', 'reasoning', 'architecture', 'debugging', 'review', 'orchestration', 'coding', 'research', 'writing', 'terminal', 'small-edit', 'read', 'business', 'long-context']
   let category: Category = 'coding'
   let best = 0
   for (const c of PRIORITY) {
@@ -182,14 +189,30 @@ export function readTask(raw: string): TaskRead {
   if (diff.irreversible) bump++
   if (diff.ambiguous && category !== 'read') bump++
   bump = Math.min(bump, 2)
+  const care = careOf(t) + (diff.ambiguous && category !== 'read' ? 1 : 0)
 
   const reasons = found.filter((s) => s.weight >= 2).map((s) => s.label)
   if (thinkHard || thinkMax) reasons.push('asked for extra care')
   if (diff.irreversible) reasons.push('hard to undo')
   if (diff.ambiguous) reasons.push('vague request')
-  if (!reasons.length) reasons.push(category === 'coding' ? 'everyday coding' : found[0]?.label ?? 'everyday work')
-  return { category, bump, risky, reasons: [...new Set(reasons)], thinkMax, confidence: Math.round(confidence * 100) / 100, planFirst: PLAN_FIRST.test(t) && ['coding', 'orchestration', 'architecture', 'debugging'].includes(category) }
+  if (!reasons.length) reasons.push(category === 'coding' ? (found.length || CODE.test(t) ? 'everyday coding' : 'everyday work') : found[0]?.label ?? 'everyday work')
+  return { category, bump, risky, ...(care ? { care: Math.min(care, 2) } : {}), reasons: [...new Set(reasons)], thinkMax, confidence: Math.round(confidence * 100) / 100, planFirst: PLAN_FIRST.test(t) && ['coding', 'orchestration', 'architecture', 'debugging'].includes(category) }
 }
+
+const careOf = (t: string): number => (THINK_HARD.test(t) ? 1 : 0) + (IRREVERSIBLE.test(t) ? 1 : 0)
+
+/** Work outside software: what its subject is ("payments", "customers") says nothing about risk here. */
+function readBeyond(t: string, category: Category, label: string, sensitive: boolean): TaskRead {
+  const care = careOf(t)
+  const reasons = [label]
+  if (sensitive) reasons.push('others see it or it is hard to undo')
+  if (THINK_HARD.test(t) || THINK_MAX.test(t)) reasons.push('asked for extra care')
+  if (IRREVERSIBLE.test(t)) reasons.push('hard to undo')
+  return { category, bump: Math.min(2, care + (sensitive ? 1 : 0)), risky: IRREVERSIBLE.test(t), ...(sensitive ? { sensitive } : {}), ...(care ? { care } : {}), reasons, thinkMax: THINK_MAX.test(t), confidence: 0.8, planFirst: false }
+}
+
+/** Whether a message in an app task asks for something others see or that is hard to undo; a plain "yes" may be the go-ahead for just that. */
+export const sensitiveStep = (raw: string, kind: MessageKind): boolean => kind === 'approval' || SENSITIVE.test(ownWords(raw))
 
 // ---------------------------------------------------------------------------------------------
 // Helper agents
@@ -219,6 +242,12 @@ export function agentJob(prompt: string): AgentJob {
 
 /** Maps a helper agent's job and brief onto a task category. */
 export function agentCategory(prompt: string): { job: AgentJob; read: TaskRead } {
+  // A brief that names a source file or risky software work is read as any other.
+  if (APP_BRIEF.test(prompt) && !FILE.test(prompt) && !SOFTWARE_RISK.test(prompt)) {
+    // At the level of a normal app task, not of a quick step: a helper gets the long ones.
+    const sensitive = othersSee(prompt.slice(0, 4000))
+    return { job: 'build', read: { ...readBeyond('', 'apps', 'steps in an app', sensitive), bump: 1 } }
+  }
   const job = agentJob(prompt)
   const read = readTask(prompt)
   switch (job) {
@@ -231,7 +260,7 @@ export function agentCategory(prompt: string): { job: AgentJob; read: TaskRead }
     case 'decide':
       return { job, read: { ...read, category: read.category === 'reasoning' ? 'reasoning' : 'architecture' } }
     default:
-      return { job, read: ['read', 'research', 'writing', 'long-context'].includes(read.category) ? { ...read, category: 'coding' } : read }
+      return { job, read: ['read', 'research', 'writing', 'long-context', 'business', 'apps'].includes(read.category) ? { ...read, category: 'coding' } : read }
   }
 }
 

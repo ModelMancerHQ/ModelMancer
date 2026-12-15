@@ -479,9 +479,9 @@ test('second opinion in OpenCode: off by default; on, asked before the pick; no 
     await stop()
     return { asked, c }
   }
-  const off = await run({}, { opinion: { category: 'security', difficulty: 2 } })
+  const off = await run({}, { opinion: { category: 'security', sensitive: false } })
   expect(off.asked).toEqual([])
-  const on = await run({ MODELMANCER_SECOND_OPINION: 'on' }, { opinion: { category: 'security', difficulty: 2 } })
+  const on = await run({ MODELMANCER_SECOND_OPINION: 'on' }, { opinion: { category: 'security', sensitive: false } })
   expect(on.asked).toEqual(['gpt-6-luna'])
   expect(on.c.opinions).toBe(1)
   expect(on.c.task!.pick.category).toBe('security')

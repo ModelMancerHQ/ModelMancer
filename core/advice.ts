@@ -145,9 +145,9 @@ export function categoryHint(a: Advice | null | undefined, text: string): Catego
 
 /** The kind of work an m:wrong note names ("this was debugging"), if any. */
 export function categoryInNote(note: string): Category | null {
-  const m = note.toLowerCase().match(/\b(debugging|debug|security|architecture|design|review|reasoning|research|writing|docs|terminal|small edit|small-edit|read-only|coding)\b/)
+  const m = note.toLowerCase().match(/\b(debugging|debug|security|architecture|design|review|reasoning|research|writing|docs|terminal|small edit|small-edit|read-only|coding|business|marketing|finance|legal|app step|app work)\b/)
   if (!m) return null
-  const map: Record<string, Category> = { debug: 'debugging', design: 'architecture', docs: 'writing', 'small edit': 'small-edit', 'read-only': 'read' }
+  const map: Record<string, Category> = { debug: 'debugging', design: 'architecture', docs: 'writing', 'small edit': 'small-edit', 'read-only': 'read', marketing: 'business', 'app step': 'apps', 'app work': 'apps' }
   return (map[m[1]!] ?? m[1]) as Category
 }
 

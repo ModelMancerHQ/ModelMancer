@@ -71,7 +71,7 @@ export const startKey = (repo: string, category: Category) => `${repo}|${categor
 const emptyEvidence = (): Evidence => ({ n: 0, good: 0, bad: 0, usd: 0 })
 
 /** Categories where a cheaper start is never tried: their default already is the safety floor. */
-export const NO_DOWNSHIFT: readonly Category[] = ['security', 'debugging', 'architecture', 'reasoning', 'orchestration']
+export const NO_DOWNSHIFT: readonly Category[] = ['security', 'debugging', 'architecture', 'reasoning', 'orchestration', 'finance', 'legal']
 
 export function shiftFor(l: Learned, repo: string, category: Category): StartStats | null {
   return l.starts[startKey(repo, category)] ?? null

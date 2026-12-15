@@ -256,7 +256,7 @@ test('week and receipt: a tool to narrow to, and how many receipts', () => {
   expect(parseArgs(['receipt', '0']).command).toBe('error')
 })
 
-test('route --second-opinion: asked only where the rules are unsure, of the provider\'s small model; its reading raises the pick only', () => {
+test('route --second-opinion: asked of the provider\'s small model; its kind of work is picked for', () => {
   const parse = parseArgs
   const pick = route
   const D = DEFAULT_OPTIONS
@@ -269,13 +269,14 @@ test('route --second-opinion: asked only where the rules are unsure, of the prov
   expect(a.ask.model).toBe('claude-haiku-5-5')
   expect(a.ask.prompt).toContain('export page')
   expect(routeOpinionAsk(unsure, { ...D, secondOpinion: true, vendor: 'openai' })!.ask.model).toBe('gpt-6-luna')
-  // Sure enough, or an override typed: not asked.
-  expect(routeOpinionAsk('add a dark mode toggle to the settings page', { ...D, secondOpinion: true })).toBeNull()
+  // Too few words, or an override typed: not asked.
+  expect(routeOpinionAsk('add a dark mode toggle to the settings page', { ...D, secondOpinion: true })).not.toBeNull()
+  expect(routeOpinionAsk('fix it', { ...D, secondOpinion: true })).toBeNull()
   expect(routeOpinionAsk(`m:opus ${unsure}`, { ...D, secondOpinion: true })).toBeNull()
   // The opinion's kind of work and care are applied as in Claude Code.
   const repo = { name: 'app', files: null, teamRules: null }
   const plain = pick(unsure, D, repo, null, Date.parse('2026-12-12T12:00:00Z'))
-  const told = pick(unsure, D, repo, null, Date.parse('2026-12-12T12:00:00Z'), null, { opinion: { category: 'debugging', difficulty: 2 } })
+  const told = pick(unsure, D, repo, null, Date.parse('2026-12-12T12:00:00Z'), null, { opinion: { category: 'debugging', sensitive: false } })
   expect(told.category).toBe('debugging')
   expect(plain.category).not.toBe('debugging')
 })

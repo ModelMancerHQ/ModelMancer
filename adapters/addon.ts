@@ -57,7 +57,8 @@ import { type TeamPolicy, validTeamPolicy } from '../core/policy'
 import { cancel, later } from './timers'
 import { type Learned, validLearned } from '../core/learn'
 import { type Advice, validAdvice } from '../core/advice'
-import { type CommunityDefaults, validDefaults } from '../core/community'
+import { CATEGORIES } from '../core/models'
+import { type CommunityDefaults, validDefaults, withKinds } from '../core/community'
 
 export interface AddonApi {
   /** Hands over team rules (TeamPolicy) or null to clear them. */
@@ -159,8 +160,9 @@ export function policyHolder(opts: { shareAnswer?: () => 'yes' | 'no' | 'unasked
         return { accepted: true }
       },
       setDefaults(input) {
-        if (!validDefaults(input?.defaults)) return { accepted: false }
-        defaults = copy<CommunityDefaults>(input.defaults)
+        const d = withKinds(input?.defaults, CATEGORIES)
+        if (!validDefaults(d)) return { accepted: false }
+        defaults = copy<CommunityDefaults>(d)
         return { accepted: true }
       },
       setTeamRules(input) {

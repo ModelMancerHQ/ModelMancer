@@ -47,7 +47,7 @@ unit test, and lets the adapter change without touching the logic.
 | `failures.ts` | Classifies check failures (mechanical, logic, environment, flaky) and decides the next step. |
 | `learn.ts` | Self-learning: starting points per repository and kind of work, with decay and safety floors; a hashed vocabulary from corrections. Judging outcomes: the person's 👍/👎 comes first ("cost more than needed" is a good result that teaches the vocabulary to go cheaper); a review that found issues counts as an objection, a clean one backs a commit fully. Evidence goes to the level a task really started at (a cheaper step that changed nothing counts as the usual start); a stretched task never seeds its start. The usual start moves down only where trials or stretch mode showed that less is enough (`trialDue`, `trialsHeld`); `startOutcome` is what a task that started cheaper says about that level once something raised it (a failed check: not enough; its files or the person, `noteLift` in `session.ts`: nothing). No single task makes a cheaper start the usual one, and work below the usual start goes back up sooner (`BAD_RATE_BACK`). `withoutUntested` drops, once, the good results for cheaper starts that were gathered before 0.5.11, when those ran at the usual setting. |
 | `community.ts` | Opt-in community learning: building noisy contributions, validating them, robust aggregation, blending pooled defaults with local learning. Feature counts (stretch outcomes, review verdicts per trigger, 👍/👎 against the guessed outcome, fixed reasons, nudges) are noised like the rest; pooled, they mark kinds of work where stretch went wrong too often (`stretchUnsafe`) and feed the maintainer's weekly insights. |
-| `second.ts` | The optional second-opinion classifier: when to ask, what to send, how to merge the answer (care only goes up). |
+| `second.ts` | The optional second-opinion classifier: when to ask, what to send, how to merge the answer (it names the kind of work; what the words found risky in software stays). |
 | `delegation.ts`, `review.ts` | The delegation policy text, helper-brief checks, and the commit review. |
 | `similar.ts` | Estimate from the most similar finished tasks (receipts), blended with the work estimate. |
 | `split.ts` | Splitting a task before it starts: suggests moving independent read, terminal or review parts to helper agents on a cheaper model when the cost check says it saves enough. Never lowers the main conversation's model. |
@@ -215,8 +215,8 @@ rate rests on.
 
 Classification runs on every prompt, so it must be fast, free, private and predictable. Published
 router studies show that model-judged routing often does not beat good rules for this kind of
-coarse decision. The optional second opinion covers the remaining low-confidence cases. It ships
-off, and it should only be turned on by default once replay data shows it helps.
+coarse decision. It holds for coding. For other work (writing, business, steps in apps) the words people use are too
+varied for rules, so the optional second opinion asks a small model about each new task, after a yes.
 
 ## Testing
 

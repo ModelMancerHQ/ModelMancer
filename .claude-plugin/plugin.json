@@ -1,7 +1,7 @@
 {
   "name": "modelmancer",
   "displayName": "ModelMancer",
-  "version": "0.5.11",
+  "version": "0.6.0",
   "description": "Picks the right Claude model and effort for every task and helper agent: best quality at the lowest cost, learning from your outcomes.",
   "license": "MIT",
   "userConfig": {
@@ -88,8 +88,8 @@
     },
     "secondOpinion": {
       "type": "boolean",
-      "title": "Second opinion (experimental)",
-      "description": "For the few new tasks the rules are unsure about, ask a small model what kind of work it is. Uses a little of your usage; the request goes through your own Claude connection only.",
+      "title": "Second opinion",
+      "description": "Ask a small model what kind of work each new task is, for a better pick. Uses a little of your usage; your message is sent (up to 1,500 characters, without code blocks, quotes and marked pastes), through your own Claude connection.",
       "default": false
     },
     "community": {

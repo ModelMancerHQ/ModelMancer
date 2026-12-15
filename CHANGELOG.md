@@ -3,6 +3,27 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-15
+
+### Added
+- **Four more kinds of work: business, finance, legal, and steps in apps** such as Jira, Gmail, Slack or a
+  calendar, in every tool and for every provider. They used to be read as coding. Business and texts for
+  people start on Opus medium; finance and legal on Opus high, and never cheaper. A quick step in an app
+  runs on Opus low; one that others see or that is hard to undo (send, delete, share) on Opus medium or more.
+- **Many steps in an app go to a helper.** For a big job that nobody else sees, such as labelling a whole
+  backlog, Claude is asked to hand the steps to one helper on Sonnet, at the effort it needs for that; your
+  conversation keeps its model.
+- **A small model can read each new task.** Words alone often do not say what kind of work a task is. After a
+  few such tasks ModelMancer asks once whether Haiku may read each new one first. Nothing is sent before
+  your yes; then your message (up to 1,500 characters, without code blocks, quotes and marked
+  pastes), through your own Claude connection. `/mancer reading on` or `off` changes it any time. In
+  OpenCode, Gemini CLI, the proxy and `modelmancer route` the second opinion option does the same with the
+  provider's small model.
+
+### Changed
+- The second opinion reads every new task (at most 60 a session), not only the unclear ones, and its kind of
+  work counts. What the words found risky in software stays risky.
+
 ## [0.5.11] - 2026-12-15
 
 ### Added

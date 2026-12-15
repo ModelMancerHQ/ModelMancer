@@ -199,9 +199,9 @@ the provider has a cheaper setting that still fits; never debugging, security, a
 reasoning or risky work. Its `auto` acts only near a subscription limit, and API keys have none, so it
 is off unless you turn it on.
 `--second-opinion` (or `MODELMANCER_SECOND_OPINION=on`) turns on the second opinion, as in Claude
-Code: a new task the rules are unsure of is classified by the provider's small model before the pick.
+Code: each new task is classified by the provider's small model before the pick.
 The proxy sends it where the tool's request goes, with the tool's own headers, and only when the
-request is that provider's own shape. Care only goes up; at most 15 a conversation, 2.5 seconds.
+request is that provider's own shape. What the words found risky stays risky; at most 60 a conversation, 2.5 seconds.
 **Helper agents:** a request with the header `x-modelmancer-parent: <parent session id>` gets a
 helper's pick from its first message, counted to the parent's task, as Claude Code picks for helper
 agents; the header is not passed on. Requests without it are never guessed to be helpers.

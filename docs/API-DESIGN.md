@@ -42,7 +42,7 @@ All `GET`, JSON, no cookies. Every parameter takes only values from fixed lists;
 | `/v1/verdict` | `model` (required); `tool`, `codebase` (optional) | Per kind of work: switch, keep or no verdict yet, against the model with the most pooled results for that provider (`core/verdict.ts` on pooled counts only) |
 | `/v1/meta` | none | Data week, approval date, plugin version, the thresholds in force, the list of allowed values |
 
-Allowed values: the 13 kinds of work; providers `anthropic`, `openai`, `google`, `xai`, `mistral`,
+Allowed values: the 17 kinds of work; providers `anthropic`, `openai`, `google`, `xai`, `mistral`,
 `deepseek`, `qwen`; tools and codebase types as in `core/codebase.ts`; model ids from
 `core/providers.ts`.
 

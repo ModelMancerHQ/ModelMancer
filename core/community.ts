@@ -36,7 +36,7 @@
 
 import { validSliceKey } from './codebase'
 import { isShortTurn } from './estimate'
-import { emptyLearned, FEEDBACK_REASONS, type FeedbackReason, type Learned } from './learn'
+import { emptyLearned, FEEDBACK_REASONS, type FeedbackReason, type Learned, NO_DOWNSHIFT } from './learn'
 import { bandRate, type PooledRates, RATE_BAND_LIMITS, rateBand, type Rates } from './ledger'
 import { type Category, CATEGORIES, EFFORTS, type Effort, type Tier, TIERS, tierOf } from './models'
 import { PLAN_LABELS, type PlanLabel, PLANS } from './plan'
@@ -951,7 +951,7 @@ function validPicks(p: unknown): boolean {
  * install would retry every session.
  */
 export function withoutUnknownModels(x: unknown): unknown {
-  const c = x as Contribution
+  const c = withKinds(x, CATEGORIES) as Contribution
   if (typeof c !== 'object' || c === null) return x
   let out: Contribution = c
   if (typeof c.providers === 'object' && c.providers !== null) out = { ...out, providers: Object.fromEntries(Object.entries(c.providers).filter(([key]) => knownKey(key))) }
@@ -968,6 +968,30 @@ export function withoutUnknownModels(x: unknown): unknown {
   // Picks: also tools a newer plugin knows and this service does not.
   if (isObject(c.picks))
     out = { ...out, picks: Object.fromEntries(Object.entries(c.picks).filter(([tool, byKey]) => (PICK_TOOLS as readonly string[]).includes(tool) && isObject(byKey)).map(([tool, byKey]) => [tool, Object.fromEntries(Object.entries(byKey!).filter(([key]) => knownKey(key)))])) }
+  return out
+}
+
+/**
+ * A contribution, community defaults or a team policy with only the kinds of work in `kinds`.
+ * Every version refuses a whole file that names a kind it does not know, so what comes from a newer
+ * version is cut to the kinds known here, and what goes to an older one to the kinds known there.
+ */
+export function withKinds(x: unknown, kinds: readonly Category[]): unknown {
+  if (!isObject(x)) return x
+  const known = (k: string) => (kinds as readonly string[]).includes(k)
+  const byKind = (o: unknown) => (isObject(o) ? Object.fromEntries(Object.entries(o).filter(([k]) => known(k))) : o)
+  const each = (o: unknown, f: (v: unknown) => unknown) => (isObject(o) ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)])) : o)
+  // Estimate keys name the kind second ("opus|coding|small", or with a tool group first): drop those naming one unknown here.
+  const keyed = (o: unknown) => (isObject(o) ? Object.fromEntries(Object.entries(o).filter(([k]) => !k.split('|').some((p) => (CATEGORIES as readonly string[]).includes(p) && !known(p)))) : o)
+  const out: Record<string, unknown> = { ...x }
+  if ('cats' in out) out.cats = byKind(out.cats)
+  if ('providers' in out) out.providers = each(out.providers, byKind)
+  if ('slices' in out) out.slices = each(out.slices, (s) => each(s, byKind))
+  if ('picks' in out) out.picks = each(out.picks, (s) => each(s, byKind))
+  for (const k of ['est', 'priors']) if (k in out) out[k] = keyed(out[k])
+  for (const k of ['effortFloor', 'modelFor']) if (k in out) out[k] = byKind(out[k])
+  if (Array.isArray(out.stretchUnsafe)) out.stretchUnsafe = out.stretchUnsafe.filter((k) => known(String(k)))
+  if (isObject(out.features)) out.features = { ...out.features, ...('stretch' in out.features ? { stretch: byKind(out.features.stretch) } : {}), ...('why' in out.features ? { why: byKind(out.features.why) } : {}) }
   return out
 }
 
@@ -1112,7 +1136,7 @@ export function ranCheaper(version: string): boolean {
 }
 
 /** Categories whose default start is already the safety floor: the community never lowers them. */
-const FLOOR_CATEGORIES: readonly Category[] = ['security', 'debugging', 'architecture', 'reasoning', 'orchestration']
+const FLOOR_CATEGORIES = NO_DOWNSHIFT
 
 /**
  * What the free plugin ships (core/community-defaults.ts): the pooled defaults without the cells

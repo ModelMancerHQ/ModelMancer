@@ -326,3 +326,117 @@ test('keepMode: the choice goes to the plugin\'s mode row in /config, unless a t
   expect(modeReply('observe', 'locked')).toContain("This lasts for this session: your organization's settings choose the mode for new sessions.")
   expect(modeReply('off', 'not kept')).toContain('to keep it, set mode to off in /config under ModelMancer.')
 })
+
+// Reading each new task with a small model: asked about once, in the row.
+const UNSURE = ['sort out what we said about the thing from yesterday please', 'have another look at the second one, our partner mentioned it', 'and what about the other topic from last week, take care of it']
+
+function reader(on: any) {
+  const asked: any[] = []
+  on('model.complete', (_: any, e: any) => {
+    asked.push(e)
+    return { value: { isAnswered: true, text: '{"kind": "legal", "sensitive": false}', usage: { input_tokens: 50, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, model: 'claude-haiku-5-5' } }
+  })
+  return asked
+}
+
+async function unsureTasks($: any) {
+  for (const [i, text] of UNSURE.entries()) {
+    await $.command.run({ command: 'clear', args: '' } as any).catch(() => {})
+    await $.prompt.submit({ text } as any)
+    await step($, i + 1)
+  }
+}
+
+test('reading row: nothing is sent before a yes; after it every new task is read', { options: { mode: 'on' } }, async ($, on) => {
+  engine(on)
+  toasts(on)
+  const asked = reader(on)
+  const s = store(on, { watched: { tasks: 0, lighter: 0, more: 0 } })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true } as any)
+  await $.prompt.submit({ text: 'New task: ' + UNSURE[0], origin: { kind: 'composer' } } as any)
+  await $.prompt.submit({ text: 'New task: ' + UNSURE[1], origin: { kind: 'composer' } } as any)
+  await $.prompt.submit({ text: 'New task: ' + UNSURE[2], origin: { kind: 'composer' } } as any)
+  let ui = await $.ui.mount(ROW as any)
+  expect(await ui.find({ text: /Let Haiku, a small model, read each new task first\? It gets your message \(up to 1,500 characters/ })).toBeDefined()
+  expect(asked.length).toBe(0)
+  await ui.press({ key: 'yes' })
+  await ui.unmount()
+  ui = await $.ui.mount(ROW as any)
+  expect(await ui.find({ key: 'yes' })).toBeUndefined()
+  await ui.unmount()
+  await $.prompt.submit({ text: 'New task: check what we agreed on with the landlord about the garden', origin: { kind: 'composer' } } as any)
+  expect(asked.length).toBe(1)
+  expect(JSON.stringify(asked[0])).toContain('landlord')
+  const status: any = await $.command.run({ command: 'mancer', args: 'status' } as any)
+  expect(status.text).toContain('reading tasks with a small model: on (asked 1 time')
+  await $.session.end({ reason: 'prompt_input_exit' } as any)
+  expect(s.get().reading).toBe('yes')
+})
+
+test('reading: the command turns it on and off; asked once, it is not asked again', { options: { mode: 'on' } }, async ($, on) => {
+  engine(on)
+  toasts(on)
+  const asked = reader(on)
+  const s = store(on, { reading: 'asked' })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true } as any)
+  for (const t of UNSURE) await $.prompt.submit({ text: 'New task: ' + t, origin: { kind: 'composer' } } as any)
+  const ui = await $.ui.mount(ROW as any)
+  expect(await ui.find({ key: 'yes' })).toBeUndefined()
+  await ui.unmount()
+  const run = async (args: string) => ((await $.command.run({ command: 'mancer', args } as any)) as any).text as string
+  expect(await run('reading')).toContain('Reading tasks with a small model: off.')
+  expect(await run('reading maybe')).toContain('/mancer reading on or off')
+  expect(await run('reading on')).toContain('Haiku reads each new task from now on')
+  await $.prompt.submit({ text: 'New task: check what we agreed on with the landlord about the garden', origin: { kind: 'composer' } } as any)
+  expect(asked.length).toBe(1)
+  expect(await run('reading off')).toContain('by their words alone')
+  await $.prompt.submit({ text: 'New task: check what we agreed on with the neighbours about the fence', origin: { kind: 'composer' } } as any)
+  expect(asked.length).toBe(1)
+  await $.session.end({ reason: 'prompt_input_exit' } as any)
+  expect(s.get().reading).toBe('no')
+})
+
+test('reading: only the person\'s own messages are sent, and a stored no wins over the setting', { options: { mode: 'on', secondOpinion: true } }, async ($, on) => {
+  engine(on)
+  toasts(on)
+  const asked = reader(on)
+  store(on, { reading: 'asked' })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true } as any)
+  for (const kind of ['task-notification', 'peer', 'channel', 'scheduled-trigger', 'plugin', 'unclassified']) {
+    await $.prompt.submit({ text: `New task: check what we agreed on with the landlord about the garden, ${kind}`, origin: { kind, name: 'x', server: 'x' } } as any)
+    expect(`${kind}: ${asked.length}`).toBe(`${kind}: 0`)
+  }
+  for (const [i, kind] of ['composer', 'bridge', 'sdk'].entries()) {
+    await $.prompt.submit({ text: `New task: check what we agreed on with the landlord about the garden, ${kind}`, origin: { kind } } as any)
+    expect(`${kind}: ${asked.length}`).toBe(`${kind}: ${i + 1}`)
+  }
+  await $.command.run({ command: 'mancer', args: 'reading off' } as any)
+  await $.prompt.submit({ text: 'New task: check what we agreed on with the neighbours about the fence', origin: { kind: 'composer' } } as any)
+  expect(asked.length).toBe(3)
+})
+
+test('reading: an answer that comes after another task began changes nothing', { options: { mode: 'on', secondOpinion: true } }, async ($, on) => {
+  engine(on)
+  toasts(on)
+  let release: () => void = () => {}
+  const gate = new Promise<void>((r) => { release = r })
+  let calls = 0
+  on('model.complete', async () => {
+    const n = ++calls
+    if (n === 1) await gate
+    return { value: { isAnswered: n === 1, text: '{"kind": "apps", "sensitive": false}', usage: { input_tokens: 50, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, model: 'claude-haiku-5-5' } } as any
+  })
+  store(on, { reading: 'yes' })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true } as any)
+  const first = $.prompt.submit({ text: 'New task: write a blog post about our garden project and the spring planting', origin: { kind: 'composer' } } as any)
+  for (let i = 0; i < 5000 && calls < 1; i++) await Promise.resolve()
+  expect(calls).toBe(1)
+  const second = $.prompt.submit({ text: 'New task: design the architecture for the new reporting service', origin: { kind: 'composer' } } as any)
+  for (let i = 0; i < 5000 && calls < 2; i++) await Promise.resolve()
+  expect(calls).toBe(2)
+  release()
+  await Promise.all([first, second])
+  const why = ((await $.command.run({ command: 'mancer', args: 'why' } as any)) as any).text as string
+  expect(why).toContain('architecture')
+  expect(why).not.toContain('a step in an app')
+})

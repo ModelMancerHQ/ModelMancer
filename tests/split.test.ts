@@ -280,6 +280,7 @@ test('categoryHint follows learned words only when clearly sure, and never moves
   expect(categoryHint(pushed, unsure)).toBe('writing')
   expect(onPrompt(initialState('on'), unsure, env({ advice: pushed })).state.task!.category).toBe('debugging')
   expect(categoryInNote('this was debugging, not coding')).toBe('debugging')
+  expect(categoryInNote('this was marketing')).toBe('business')
   expect(categoryInNote('too weak')).toBeNull()
   expect(categoryInNote('should be a small edit')).toBe('small-edit')
 })

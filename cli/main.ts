@@ -232,8 +232,8 @@ export async function main(argv: string[]): Promise<number> {
   const stretch = p.options.stretch ?? envStretch ?? 'auto'
   const stretchWhy = stretch === 'auto' ? stretchByEstimate(limits) : null
   const options = { ...p.options, stretch: stretchWhy ? ('on' as const) : stretch }
-  // The second opinion (--second-opinion or MODELMANCER_SECOND_OPINION=on), as Claude Code asks it: only on a
-  // task the rules are unsure of, the provider's small model, the key in the environment, 2.5 seconds at most.
+  // The second opinion (--second-opinion or MODELMANCER_SECOND_OPINION=on), as Claude Code asks it: the
+  // provider's small model, the key in the environment, 2.5 seconds at most.
   const oa = routeOpinionAsk(task, { ...options, secondOpinion: options.secondOpinion || process.env.MODELMANCER_SECOND_OPINION === 'on' })
   const auth = oa ? envAuth(oa.provider, process.env) : null
   const opinion = oa && auth ? await askOpinion(oa.provider, oa.ask, auth, fetch as unknown as OpinionFetch) : null

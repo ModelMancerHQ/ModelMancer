@@ -4,7 +4,7 @@
 
 import type { Register } from 'claude-code'
 import { agentCategory, ownWords, parseOverrides, readTask } from '../core/classify'
-import { buildContribution, type CommunityDefaults, COMMUNITY_URL, mergeTallies, type PickCells, tallyEstimates, tallyToolReceipts, type ToolReceipt, withPicks, withEstimates, withLimitBands, CONSENT_TEXT, CONSENT_VERSION, type Consent, countFeedback, countNudge, countReview, countStretch, countWhy, emptyFeatureCounts, type FeatureCounts, hasCounts, isoWeek, previewText, sharedOutcomes, tallyReceipts, validDefaults, validFeatureCounts, withEvidence, withFeatureCells, withinBudget, withProviderCells, withSliceCells } from '../core/community'
+import { buildContribution, type CommunityDefaults, COMMUNITY_URL, mergeTallies, type PickCells, tallyEstimates, tallyToolReceipts, type ToolReceipt, withPicks, withEstimates, withLimitBands, CONSENT_TEXT, CONSENT_VERSION, type Consent, countFeedback, countNudge, countReview, countStretch, countWhy, emptyFeatureCounts, type FeatureCounts, hasCounts, isoWeek, previewText, sharedOutcomes, tallyReceipts, validDefaults, validFeatureCounts, withEvidence, withFeatureCells, withinBudget, withKinds, withProviderCells, withSliceCells } from '../core/community'
 import { type Codebase, codebaseKey, codebaseOf } from '../core/codebase'
 import { providerOfModel } from '../core/providers'
 import { currentPicks, modelVerdict, newModels, tableModels, verdictText } from '../core/verdict'
@@ -21,7 +21,7 @@ import { buildHistory, type HistoryDraft, historyPreviewText, historyShareBlock 
 import { type LogFile, parseLog, projectFolderName, readPlan, replayArgs, type ReplayTask, replayTasks, summarizeReplay } from '../core/replay'
 import { emptyLearned, type FeedbackReason, learnVocab, type Learned, mergePeers, REASON_LABEL, REASON_SHORT, REASONS_FOR, reasonDirection, recordOutcome, validLearned, withoutUntested, wrongDirection, startOutcome } from '../core/learn'
 import { type Advice, adviceReview, correctedForecast, FORECAST_KEY, type Lesson, lessonOf, reworkLesson, validAdvice } from '../core/advice'
-import { DATA_AS_OF, type Effort, MODEL_GENERATION, MODEL_IDS, type Provider, providerFrom, type Tier, tierOf, TIERS } from '../core/models'
+import { CATEGORIES, DATA_AS_OF, type Effort, MODEL_GENERATION, MODEL_IDS, type Provider, providerFrom, type Tier, tierOf, TIERS } from '../core/models'
 import { type PathRule, parseTeamRules, relativePath, type TeamRules } from '../core/paths'
 import { type Calibration, emptyCalibration, type Billing, type FableAccess, learnOutput, learnSteps, type Limits, requestCost, tierRank } from '../core/planner'
 import { addReading, addSpend, type CostCheck, costScaleOf, emptyLedger, type Ledger, type Rates, ratesOf, recordCostCheck, startingRates, validCostChecks, validLedger } from '../core/ledger'
@@ -94,9 +94,10 @@ import {
   type Receipt,
   type State,
   type Task,
+  appHandoff,
 } from '../core/session'
 
-const VERSION = '0.5.11'
+const VERSION = '0.6.0'
 const MAX_ERRORS = 5
 const RECEIPT_LIMIT = 3000
 const LESSON_LIMIT = 300
@@ -136,6 +137,8 @@ interface Persisted {
   welcomed: boolean
   /** The ISO week the "model data is old" warning was last shown (once a week at most). */
   dataAgeWeek: string
+  /** A small model reads each new task (core/second.ts): asked about once, then the person's answer. */
+  reading: 'unasked' | 'asked' | 'yes' | 'no'
   /** The models in the tables when ModelMancer last looked (`provider/model`), and the ones that were new then (for /mancer verdict). */
   models: { seen: string[]; fresh: string[] }
   /** The spend log: every session's spend on this computer next to the limit readings (core/ledger.ts). Never uploaded. */
@@ -213,6 +216,10 @@ interface Ctx {
   /** The save in progress: saves run one after another, so each removes exactly the changes it stored. */
   saving: Promise<void>
   secondCalls: number
+  /** New tasks this session whose kind the words did not say, and the question about them in the row. */
+  readRow: { unsure: number; shown: boolean; done: boolean }
+  /** The effort of helpers that do app work, by agent id: their model is picked for that effort. */
+  helperEffort: Map<string, Effort>
   secondStats: { asked: number; changed: number; failed: number }
   recentToasts: string[]
   /** The person changed the mode this session (a command or an m: override). */
@@ -734,6 +741,7 @@ function bandAfterPrompt(c: Ctx) {
   // The sharing row too is gone at the next message once it was seen: passed over, asked again in a week at most.
   if (c.shareRow.shown) c.shareRow = { ...c.shareRow, moment: false, done: true }
   if (c.turnOnRow.shown) c.turnOnRow = { ...c.turnOnRow, done: true }
+  if (c.readRow.shown) c.readRow = { ...c.readRow, done: true }
 }
 
 /** A press on the row: a verdict (then, optionally, why), or a reason for it. */
@@ -1162,6 +1170,7 @@ function fromStored(saved: unknown): Persisted | null {
     // Anyone with receipts has used it before: no welcome for them.
     welcomed: v.welcomed === true || (Array.isArray(v.receipts) && v.receipts.length > 0),
     dataAgeWeek: typeof v.dataAgeWeek === 'string' && v.dataAgeWeek.length <= 10 ? v.dataAgeWeek : '',
+    reading: ['asked', 'yes', 'no'].includes(v.reading) ? v.reading : 'unasked',
     cal,
     log: listOf<LogEntry>(v.log, isObject),
     reviewed: listOf<string>(v.reviewed, (x) => typeof x === 'string'),
@@ -1369,7 +1378,7 @@ const TOAST_WINDOW = 10 * 60_000
 const PROVIDER_NAMES: Partial<Record<Provider, string>> = { anthropic: 'Anthropic', bedrock: 'Amazon Bedrock', vertex: 'Google Vertex AI', foundry: 'Microsoft Foundry', 'aws-platform': 'Claude Platform on AWS', gateway: 'a gateway' }
 
 /** Every /mancer command, for "did you mean" (why is status's other name). */
-const MANCER_COMMANDS = ['help', 'status', 'why', 'on', 'off', 'observe', 'stretch', 'receipt', 'week', 'forecast', 'fit', 'plan', 'replay', 'learned', 'verdict', 'forget', 'wrong', 'share', 'handoff', 'export', 'log', 'version'] as const
+const MANCER_COMMANDS = ['help', 'status', 'why', 'on', 'off', 'observe', 'reading', 'stretch', 'receipt', 'week', 'forecast', 'fit', 'plan', 'replay', 'learned', 'verdict', 'forget', 'wrong', 'share', 'handoff', 'export', 'log', 'version'] as const
 
 /** /mancer help: one line per command, grouped. */
 const MANCER_HELP = [
@@ -1377,6 +1386,7 @@ const MANCER_HELP = [
   'What it does now',
   '  status (or why)            the pick for this task and why',
   '  on · observe · off         let it pick · only watch · stop (new sessions keep it)',
+  '  reading [on|off]           a small model reads each new task, for a better pick',
   '  stretch [on|off|auto]      routine work one step cheaper when a limit would run out',
   'Your usage',
   '  receipt [n]                the last n finished tasks (3 unless you say, at most 20)',
@@ -1454,13 +1464,78 @@ function working(c: Ctx) {
   c.cacheTimer = null
 }
 
-/** Off by default: asks a small model about a new task the rules are unsure of. */
+// ---------------------------------------------------------------------------------------------
+// Reading each new task with a small model (core/second.ts): only after a yes. The question comes once,
+// in the row above the prompt, after the words alone left the kind of work open in a few tasks.
+
+/** Where a prompt of the person's own comes from: the prompt box, a phone or web client, or the app that runs the session. */
+const FROM_PERSON: readonly string[] = ['composer', 'bridge', 'sdk']
+
+/** New tasks the words did not settle before the question is worth asking. */
+const UNSURE_TASKS = 3
+
+const readingOn = (c: Ctx): boolean => c.persisted.reading === 'yes' || (c.opt.secondOpinion && c.persisted.reading !== 'no')
+const readingTier = (c: Ctx): Tier | null => (MODEL_IDS[c.provider].haiku ? 'haiku' : MODEL_IDS[c.provider].sonnet ? 'sonnet' : null)
+
+/** A new task: counts it when its words left the kind of work open. */
+function noteUnsure(c: Ctx) {
+  const r = c.s.task?.read
+  if (r && (r.confidence < SECOND_OPINION_DEFAULTS.threshold || r.reasons[0] === 'everyday work')) c.readRow = { ...c.readRow, unsure: c.readRow.unsure + 1 }
+}
+
+const readRowDue = (c: Ctx): boolean =>
+  !c.readRow.done && c.s.mode === 'on' && c.interactive && !readingOn(c) && (c.readRow.shown || (c.persisted.reading === 'unasked' && c.readRow.unsure >= UNSURE_TASKS)) && !!readingTier(c)
+
+const READING_COMMAND = '/mancer reading on|off changes it any time.'
+
+async function chooseReading($: any, c: Ctx, yes: boolean): Promise<string> {
+  change(c, (p) => ({ ...p, reading: yes ? 'yes' : 'no' }))
+  c.readRow = { ...c.readRow, done: true }
+  await save($, c)
+  return yes ? `ModelMancer: ${cap(readingTier(c) ?? 'haiku')} reads each new task from now on. ${READING_COMMAND}` : `ModelMancer: it keeps reading tasks by their words alone. ${READING_COMMAND}`
+}
+
+const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1)
+
+/** The row: what it is, what is sent, what it takes. Shown in one session only; unanswered, it is not asked again. */
+function readRow($: any, c: Ctx, e: any, narrow: boolean) {
+  const { Box, Button, Text } = $.ui.resolve(e)
+  if (!c.readRow.shown) {
+    c.readRow = { ...c.readRow, shown: true }
+    change(c, (p) => ({ ...p, reading: p.reading === 'unasked' ? 'asked' : p.reading }))
+    c.dirty = true
+  }
+  const model = cap(readingTier(c)!)
+  const text = narrow
+    ? `could not tell the kind of work in ${c.readRow.unsure} tasks. Let ${model} read each new task first?`
+    : `could not tell the kind of work in ${c.readRow.unsure} tasks. Let ${model}, a small model, read each new task first? It gets your message (up to 1,500 characters, without code blocks, quotes and marked pastes), through your own Claude connection; usually under a second and a tiny part of your usage.`
+  const press = (yes: boolean) => () => {
+    void chooseReading($, c, yes).then((t) => toast($, c, t, true)).catch(() => {})
+    $.ui.invalidate('ui.render')
+  }
+  return (h as any)(Box, { flexDirection: 'column' },
+    h(Text, { dimColor: true }, `ModelMancer ${text}`),
+    (h as any)(Box, null,
+      h(Button, { key: 'yes', label: 'Use it', onPress: press(true) }),
+      h(Button, { key: 'no', label: 'No thanks', onPress: press(false) }),
+    ),
+  )
+}
+
+/** After a yes: asks a small model what kind of work a new task is. */
 async function secondOpinion($: any, c: Ctx, text: string) {
   const t = c.s.task
   const own = ownWords(text)
-  if (!t || !shouldAsk(t.read, own, c.secondCalls, { ...SECOND_OPINION_DEFAULTS, enabled: c.opt.secondOpinion })) return
-  const model = MODEL_IDS[c.provider].haiku ?? MODEL_IDS[c.provider].sonnet
+  if (!t || !shouldAsk(t.read, own, c.secondCalls, { ...SECOND_OPINION_DEFAULTS, enabled: readingOn(c) && c.s.mode === 'on' })) return
+  const tier = readingTier(c)
+  const model = tier && MODEL_IDS[c.provider][tier]
   if (!model) return
+  // Another session may have said no since this one started.
+  const held = fromStored((await readStore($).catch(() => null))?.value)
+  if (held?.reading === 'no' && !c.changes.length) {
+    c.persisted = { ...c.persisted, reading: 'no' }
+    return
+  }
   c.secondCalls++
   c.secondStats.asked++
   // Time limit: abort the call after the timeout; the timer itself is cancelled once the call ends.
@@ -1468,7 +1543,7 @@ async function secondOpinion($: any, c: Ctx, text: string) {
   const timer = new AbortController()
   void $.clock.sleep(SECOND_OPINION_DEFAULTS.timeoutMs, { signal: timer.signal }).then(() => stop.abort()).catch(() => {})
   let why = ''
-  const r = await $.model.complete({ model, system: SYSTEM, prompt: promptFor(own), maxTokens: 60 }, { signal: stop.signal }).catch((err: unknown) => {
+  const r = await $.model.complete({ model, system: SYSTEM, prompt: promptFor(own), maxTokens: 300, effort: 'low' }, { signal: stop.signal }).catch((err: unknown) => {
     why = String((err as Error)?.message ?? err).slice(0, 120)
     return null
   })
@@ -1479,9 +1554,11 @@ async function secondOpinion($: any, c: Ctx, text: string) {
     log(c, 'second', `no usable answer: ${why || r?.reason || 'unparseable reply'}`)
     return
   }
-  if (o.category !== t.category || o.difficulty > t.read.bump) c.secondStats.changed++
-  c.s = applyRead(c.s, merge(t.read, o), env(c))
-  log(c, 'second', `${t.category} (${t.read.confidence}) → ${o.category}/${o.difficulty}`)
+  // Another task began while the answer was on its way: it says nothing about that one.
+  if (c.s.task?.id !== t.id) return
+  if (o.category !== t.category) c.secondStats.changed++
+  c.s = applyRead(c.s, merge(t.read, o, own), env(c))
+  log(c, 'second', `${t.category} (${t.read.confidence}) → ${o.category}${o.sensitive ? ', sensitive' : ''}`)
 }
 
 function toastAll($: any, c: Ctx, notes: string[]) {
@@ -1580,8 +1657,9 @@ export function mancerNoun() {
     /** Fresher community defaults than this release shipped (validated; the floors still hold). */
     async setDefaults(input: { defaults: unknown }) {
       const c = current
-      if (!c || !validDefaults(input?.defaults)) return { accepted: false }
-      c.defaults = input.defaults
+      const d = withKinds(input?.defaults, CATEGORIES)
+      if (!c || !validDefaults(d)) return { accepted: false }
+      c.defaults = d
       gave(c, 'defaults', true)
       return { accepted: true }
     },
@@ -1655,17 +1733,19 @@ export const register: Register = (on, options) => {
     team: {},
     teamPaths: [],
     teamPolicy: null,
-    persisted: { learned: emptyLearned(), cal: emptyCalibration(), log: [], reviewed: [], fit: emptyFitHistory(), receipts: [], community: freshCommunity(), lessons: [], forgotAt: 0, recent: [], nudge: freshNudgeMemory(), reportedWeek: '', features: emptyFeatureCounts(), bandIgnored: 0, watched: emptyWatched(), observeNudge: observeNudgeMemory(), welcomed: false, dataAgeWeek: '', models: { seen: [], fresh: [] }, ledger: emptyLedger(), ranges: {}, costCheck: [], plan: null },
+    persisted: { learned: emptyLearned(), cal: emptyCalibration(), log: [], reviewed: [], fit: emptyFitHistory(), receipts: [], community: freshCommunity(), lessons: [], forgotAt: 0, recent: [], nudge: freshNudgeMemory(), reportedWeek: '', features: emptyFeatureCounts(), bandIgnored: 0, watched: emptyWatched(), observeNudge: observeNudgeMemory(), welcomed: false, dataAgeWeek: '', reading: 'unasked' as const, models: { seen: [], fresh: [] }, ledger: emptyLedger(), ranges: {}, costCheck: [], plan: null },
     quotaUsed: null,
     billing: null,
     limitReached: false,
     maxEffortCap: null,
     errors: 0,
     dirty: false,
-    saved: { learned: emptyLearned(), cal: emptyCalibration(), log: [], reviewed: [], fit: emptyFitHistory(), receipts: [], community: freshCommunity(), lessons: [], forgotAt: 0, recent: [], nudge: freshNudgeMemory(), reportedWeek: '', features: emptyFeatureCounts(), bandIgnored: 0, watched: emptyWatched(), observeNudge: observeNudgeMemory(), welcomed: false, dataAgeWeek: '', models: { seen: [], fresh: [] }, ledger: emptyLedger(), ranges: {}, costCheck: [], plan: null },
+    saved: { learned: emptyLearned(), cal: emptyCalibration(), log: [], reviewed: [], fit: emptyFitHistory(), receipts: [], community: freshCommunity(), lessons: [], forgotAt: 0, recent: [], nudge: freshNudgeMemory(), reportedWeek: '', features: emptyFeatureCounts(), bandIgnored: 0, watched: emptyWatched(), observeNudge: observeNudgeMemory(), welcomed: false, dataAgeWeek: '', reading: 'unasked' as const, models: { seen: [], fresh: [] }, ledger: emptyLedger(), ranges: {}, costCheck: [], plan: null },
     changes: [],
     saving: Promise.resolve(),
     secondCalls: 0,
+    readRow: { unsure: 0, shown: false, done: false },
+    helperEffort: new Map(),
     secondStats: { asked: 0, changed: 0, failed: 0 },
     recentToasts: [],
     stretchOverride: null,
@@ -1756,7 +1836,7 @@ export const register: Register = (on, options) => {
         c.dirty = true
         toast($, c, welcomeNote(c.s.mode === 'on' ? 'on' : 'observe', '/mancer on', '/mancer status'), true)
       }
-      await $.command.register({ name: 'mancer', description: 'ModelMancer: status, receipt, week, forecast, plan, share and more (/mancer help lists them)', argumentHint: '[help|status|receipt|week|forecast|fit|plan|stretch|replay|learned|verdict|share|forget|on|off|observe|handoff|log|export|wrong|version]' }).catch(() => {})
+      await $.command.register({ name: 'mancer', description: 'ModelMancer: status, receipt, week, forecast, plan, share and more (/mancer help lists them)', argumentHint: '[help|status|reading|receipt|week|forecast|fit|plan|stretch|replay|learned|verdict|share|forget|on|off|observe|handoff|log|export|wrong|version]' }).catch(() => {})
       show($, c)
       noticeNewModels($, c)
       await settleCommits($, c).catch(() => {})
@@ -1782,7 +1862,13 @@ export const register: Register = (on, options) => {
       c.s = r.state
       bandAfterPrompt(c)
       modeChosen(c, parseOverrides(e.text).overrides.map((o) => o.kind))
-      if (r.kind === 'new-task') await secondOpinion($, c, r.text)
+      if (r.kind === 'new-task') {
+        // Only what the person sent: not another session's, a channel's, a schedule's or a plugin's message.
+        if (FROM_PERSON.includes(e.origin?.kind)) {
+          noteUnsure(c)
+          await secondOpinion($, c, r.text)
+        }
+      }
       if (r.finished) recordFinished(c, r.finished)
       // Corrections teach the vocabulary, once, in the prompt where the pin is typed: a stronger pin
       // means the pick was too weak, a weaker one that it was too strong.
@@ -1844,7 +1930,8 @@ export const register: Register = (on, options) => {
     if (!result.text.trim()) return { drop: true } as any
     // Context reaches the model only when it is attached on the way down: a block added to what
     // next(e) answered arrives after the prompt entered and is not sent.
-    const split = result.split && c.s.mode === 'on' && c.opt.delegation ? [result.split.note] : []
+    const handoff = result.kind === 'new-task' ? appHandoff(c.s.task) : null
+    const split = c.s.mode !== 'on' || !c.opt.delegation ? [] : handoff ? [handoff] : result.split ? [result.split.note] : []
     const extra = [...(c.opt.reminders ? result.context : []), ...split, ...policyFallback(c)]
     return next(extra.length ? { ...e, text: result.text, context: [...((e as any).context ?? []), ...extra] } : { ...e, text: result.text })
   })
@@ -1895,6 +1982,8 @@ export const register: Register = (on, options) => {
         input = e
       }
     }
+    const helper = e.agentId && c.s.mode === 'on' ? c.helperEffort.get(e.agentId) : undefined
+    if (helper && typeof e.effort !== 'number') input = { ...e, effort: helper }
     const r = yield* next(input)
     // A helper agent's request: what it costs counts towards the task, for learning about splits.
     if (e.agentId && r?.usage) {
@@ -1985,7 +2074,14 @@ export const register: Register = (on, options) => {
     if (!id) return next(e)
     log(c, 'agent', `${e.subagentType} → ${pick.line}`)
     const prompt = e.prompt.includes('ModelMancer: when you finish') ? e.prompt : e.prompt + RESULT_FOOTER
-    return next({ ...e, model: id, prompt } as any)
+    const started = await next({ ...e, model: id, prompt } as any)
+    // App work is only as good as planned at its effort: set on each of the helper's requests below.
+    const agent = (started as any)?.agentId
+    if (pick.category === 'apps' && typeof agent === 'string') {
+      if (c.helperEffort.size >= 50) c.helperEffort.clear()
+      c.helperEffort.set(agent, pick.effort)
+    }
+    return started
   })
 
   // -------------------------------------------------------------------------------------------
@@ -2072,7 +2168,7 @@ export const register: Register = (on, options) => {
         return reply(
           statusText(c.s, a?.line ?? null, [
             ...modelsLine(c, a?.tier ?? null),
-            `second opinion: ${c.opt.secondOpinion ? `on (asked ${plural(c.secondStats.asked, 'time')}, changed ${plural(c.secondStats.changed, 'pick')}${c.secondStats.failed ? `, ${c.secondStats.failed} failed` : ''})` : 'off (the secondOpinion setting in /config turns it on)'}`,
+            `reading tasks with a small model: ${readingOn(c) ? `on (asked ${plural(c.secondStats.asked, 'time')}, changed ${plural(c.secondStats.changed, 'pick')}${c.secondStats.failed ? `, ${c.secondStats.failed} failed` : ''})` : 'off (/mancer reading on turns it on)'}`,
             `learning: ${c.advice ? 'built in, plus advice from ModelMancer Pro' : 'built in'} · ${plural(c.persisted.lessons.length, 'lesson')} kept on this computer`,
             ...(c.addonGave.length ? [addonLine(c)] : []),
           ]),
@@ -2153,6 +2249,12 @@ export const register: Register = (on, options) => {
         const rework = c.persisted.lessons.filter((l) => l.rework && l.endedAt >= start).length
         const week = weekReport(c.persisted.receipts, c.persisted.learned, now(), { rework })
         return reply(c.addonGave.length ? `${week}\nAll your machines, with ModelMancer Pro: /pro week.` : week)
+      }
+      case 'reading': {
+        const v = rest[0]?.toLowerCase()
+        if (v !== undefined && v !== 'on' && v !== 'off') return reply(notOneOf(rest[0]!, 'a reading setting', ['on', 'off'], 'Use /mancer reading on or off.'))
+        if (v) return reply(await chooseReading($, c, v === 'on'))
+        return reply(`Reading tasks with a small model: ${readingOn(c) ? 'on' : 'off'}. It gets your message (up to 1,500 characters, without code blocks, quotes and marked pastes), through your own Claude connection, once per new task. ${READING_COMMAND}`)
       }
       case 'stretch': {
         const v = rest[0]?.toLowerCase()
@@ -2265,6 +2367,7 @@ export const register: Register = (on, options) => {
       // No rating to ask: in watching mode the turn-on question first, then the sharing question at a
       // good moment, while the person is not mid-work.
       if (!props.isWorking && c.turnOnRow.armed && !c.turnOnRow.done) return turnOnRow($, c, e, narrow)
+      if (!props.isWorking && readRowDue(c)) return readRow($, c, e, narrow)
       const due = !props.isWorking && c.shareRow.moment && !c.shareRow.done ? await safe($, c, 'share', null, async () => shareDue(c)) : null
       if (!due) return next(e)
       return shareRow($, c, e, due, narrow)

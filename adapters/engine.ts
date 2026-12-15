@@ -33,7 +33,7 @@ import { emptyLedger, type Rates, ratesOf, startingRates, taskPercent } from '..
 import { type Plan, PLAN_NAMES, PLANS } from '../core/plan'
 import { isoWeek } from '../core/community'
 import { effortFloorFor, type ModelMaker, policyFloors, type TeamPolicy, teamModelFor, validTeamPolicy } from '../core/policy'
-import { atUsualStart, type Forecast, type FinishedRef, LATER_REWORK_MS, mentions, REWORK_MS, soundsLikeFix, STRETCH_AT, commandSignals, reviewVerdict, contextAdvice, defaultEnv, emptyWatched, freshNudge, freshNudgeMemory, type NudgeMemory, nudgeAfterTask, fileRisk, initialState, learnWeight, observeNudge, type ObserveNudgeMemory, observeNudgeMemory, onAgentSpawn, onCommand as engineCommand, onFileChange as engineFileChange, onMainTool as engineMainTool, onPlanTool as enginePlanTool, onPrompt as engineFollowUp, applyRead, type Receipt, normaliseReceipt, teaches, type Usage, type Watched, watchTask, planTask, ranStretched, writtenTtl } from '../core/session'
+import { appHandoff, atUsualStart, type Forecast, type FinishedRef, LATER_REWORK_MS, mentions, REWORK_MS, soundsLikeFix, STRETCH_AT, commandSignals, reviewVerdict, contextAdvice, defaultEnv, emptyWatched, freshNudge, freshNudgeMemory, type NudgeMemory, nudgeAfterTask, fileRisk, initialState, learnWeight, observeNudge, type ObserveNudgeMemory, observeNudgeMemory, onAgentSpawn, onCommand as engineCommand, onFileChange as engineFileChange, onMainTool as engineMainTool, onPlanTool as enginePlanTool, onPrompt as engineFollowUp, applyRead, type Receipt, normaliseReceipt, teaches, type Usage, type Watched, watchTask, planTask, ranStretched, writtenTtl } from '../core/session'
 import { parseTeamRules, type PathRisk } from '../core/paths'
 import { planStepsFrom } from '../core/scope'
 import { type CommitReviewMode, diffId, needsReview, type ReviewDecision, reviewRequest } from '../core/review'
@@ -251,7 +251,7 @@ export interface Conversation {
   rework?: WorkRef
   /** Tasks already counted as reworked in this conversation (refKey): each is counted once. */
   reworked?: string[]
-  /** Second opinions asked in this conversation (at most 15, as per session in Claude Code). */
+  /** Second opinions asked in this conversation (at most 60, as per session in Claude Code). */
   opinions?: number
   /** Diffs already held for a review (core/review.ts diffId, last 200): each is held once, as in the plugin. */
   reviewed?: string[]
@@ -764,8 +764,8 @@ export interface OpinionAsk {
 
 /**
  * Whether this message gets a second opinion, as Claude Code decides it (core/second.ts shouldAsk):
- * turned on, on mode, a new task whose kind the rules are unsure of (below 0.4), 40 characters of
- * the person's own words or more, not pasted material, at most 15 a conversation. The adapter then
+ * turned on, on mode, a new task, enough characters of
+ * the person's own words or more, not pasted material, at most 60 a conversation. The adapter then
  * asks (adapters/opinion.ts) and hands the answer to onUserText in Settings.opinion.
  */
 export function opinionAsk(c: Conversation, text: string | null, st: Settings): OpinionAsk | null {
@@ -853,11 +853,14 @@ export function onUserText(c0: Conversation, text: string | null, st0: Settings,
         c.task = { id: c.nextId, startedAt: now, pick: pl.pick, usage: zero(), signals: noSignals(), escalations: 0, helpers: 0, files: [], startEstimate: pl.pick.estimate ?? null, startRequests: pl.pick.requests ?? null, ...(pl.kept ? { kept: pl.kept } : {}), ...(c.provider === 'anthropic' ? { features: features(words).slice(0, 400) } : {}), ...(soundsLikeFix(words) ? { fix: true } : {}) }
         c.nextId++
         newTask = true
-        // A second opinion on a task the rules were unsure of: its kind and care, raised only (core/second.ts merge).
+        // The second opinion's kind of work (core/second.ts merge).
         const op = st.opinion?.opinion
         if (op && !c.off && c.task.kept) {
-          c = carryOn(c, st, now, (s, env) => ({ state: s.task ? applyRead(s, mergeOpinion(s.task.read, op), env) : s, notes: [] }))
+          c = carryOn(c, st, now, (s, env) => ({ state: s.task ? applyRead(s, mergeOpinion(s.task.read, op, ownWords(words)), env) : s, notes: [] }))
         }
+        // Many steps in an app: a helper's job, where this tool's helpers get a model of their own.
+        const handoff = st.mode === 'on' && !c.off && allows(st, 'delegation') ? appHandoff(c.task?.kept?.task) : null
+        if (handoff) context = [...context, handoff]
         c = settleStart(c, st, now)
         // Stretch mode: told once per conversation, as the plugin tells it once per session, and only when it made this task cheaper.
         if (pl.stretchNote && !c.stretchTold && !c.off && c.task?.kept && ranStretched(c.task.kept.task)) c = { ...c, stretchTold: true, notes: [...(c.notes ?? []), pl.stretchNote].slice(-10) }

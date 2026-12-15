@@ -49,8 +49,8 @@ export interface ProxyOptions {
   /** The repository the tool works in (its name and .modelmancer.json), as for the command. */
   cwd: string
   /**
-   * The second opinion (core/second.ts), off by default as in Claude Code: a new task the rules are
-   * unsure of is classified by the provider's small model, sent where the tool's own request goes,
+   * The second opinion (core/second.ts), off by default as in Claude Code: each new task
+   * is classified by the provider's small model, sent where the tool's own request goes,
    * with that request's headers; at most 2.5 seconds, before the request is forwarded.
    */
   secondOpinion?: boolean
@@ -89,7 +89,7 @@ Options:
   --observe                   watch only: report the pick (x-modelmancer header and log); change nothing
   --receipts <file>           JSON lines of finished tasks (default ~/.modelmancer/proxy-receipts.jsonl)
   --no-receipts
-  --second-opinion            a new task the rules are unsure of is classified by the provider's small model
+  --second-opinion            each new task is classified by the provider's small model
                               (off by default: it sends those words in one more request, with your key)
   -C <dir>                    the repository, for its name and .modelmancer.json (default .)
   -v, --version               the version
@@ -486,7 +486,7 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
         const conv0 = conversations.get(key)!
         const userText = lastUserText(shape, parsed)
         const st0 = { ...settingsFor(provider), secondOpinion: !!o.secondOpinion }
-        // A second opinion on a new task the rules are unsure of (off unless --second-opinion), before the pick.
+        // A second opinion on a new task (off unless --second-opinion), before the pick.
         const ask = o.secondOpinion ? opinionAsk(conv0, userText, st0) : null
         const base = shape === 'anthropic-messages' ? o.upstream.anthropic : shape === 'gemini-generate' ? o.upstream.google : o.upstream.openai
         const wireProvider: ProviderId = shape === 'anthropic-messages' ? 'anthropic' : shape === 'gemini-generate' ? 'google' : 'openai'

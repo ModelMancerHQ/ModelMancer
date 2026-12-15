@@ -235,10 +235,10 @@ test('second opinion (when enabled) re-plans an unsure task', { options: { mode:
   let asked = 0
   on('model.complete', () => {
     asked++
-    return { value: { isAnswered: true, text: '{"category":"architecture","difficulty":2}', usage: { input_tokens: 50, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, model: 'claude-haiku-5-5' } }
+    return { value: { isAnswered: true, text: '{"kind":"architecture","sensitive":false}', usage: { input_tokens: 50, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, model: 'claude-haiku-5-5' } }
   })
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
-  await $.prompt.submit({ text: 'Please take a look at the thing we talked about yesterday and sort out what makes sense for the next steps' } as any)
+  await $.prompt.submit({ text: 'Please take a look at the thing we talked about yesterday and sort out what makes sense for the next steps', origin: { kind: 'composer' } } as any)
   await step($, 1)
   expect(asked).toBe(1)
   expect(['high', 'xhigh']).toContain(seen[0]!.effort as string)
@@ -506,4 +506,32 @@ test('a fix in a later session marks the earlier task bad once, and its start le
   expect(saved.recent.some((r: any) => r.id === 7 && r.endedAt === endedAt)).toBe(false)
   const log: any = await $.command.run({ command: 'mancer', args: 'log' } as any)
   expect(log.text).toContain('rework')
+})
+
+test('a big app job: the note to hand it over, and the helper runs at the effort its model was picked for', { options: { mode: 'on' } }, async ($, on) => {
+  const seen: Seen = []
+  const contexts: unknown[][] = []
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_: any, e: any) => (contexts.push([...(e.context ?? [])]), { text: e.text }))
+  on('turn.step', async function* (_: any, e: any) {
+    seen.push({ model: e.model, effort: e.effort })
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 800, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0, model: e.model } }
+  })
+  on('agent.spawn', (_: any, e: any) => ({ model: e.model ?? 'inherit', agentId: 'a1', prompt: e.prompt }))
+  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
+  await $.prompt.submit({ text: 'label every ticket in the Jira backlog by product area' } as any)
+  expect(contexts[0]!.some((x) => String(x).includes('App work:'))).toBe(true)
+  const h: any = await $.agent.spawn({ prompt: 'App work: in Jira, label tickets A-1 to A-40 by product area. Leave closed ones alone.', description: 'label', subagentType: 'general-purpose', tool_use_id: 'tu1' } as any)
+  expect(h.model).toContain('sonnet')
+  const helper = $.turn.step({ turnId: 'h1', index: 0, model: 'claude-sonnet-5-5', effort: 'medium', messageCount: 1, agentId: 'a1' } as any)
+  for await (const _ of helper) {
+    // drain
+  }
+  expect(seen[seen.length - 1]).toEqual({ model: 'claude-sonnet-5-5', effort: 'xhigh' })
+  // Another helper keeps the effort Claude Code gives it.
+  const other = $.turn.step({ turnId: 'h2', index: 0, model: 'claude-sonnet-5-5', effort: 'medium', messageCount: 1, agentId: 'zz' } as any)
+  for await (const _ of other) {
+    // drain
+  }
+  expect(seen[seen.length - 1]!.effort).toBe('medium')
 })

@@ -3,7 +3,8 @@
 // use. Pure: every function takes a state and returns a new one. No I/O, no clock reads (the
 // adapter passes `now`).
 
-import { agentCategory, type AgentJob, kindOf, type MessageKind, ownWords, parseOverrides, readTask, type TaskRead } from './classify'
+import { agentCategory, type AgentJob, kindOf, type MessageKind, ownWords, parseOverrides, readTask, sensitiveStep, type TaskRead } from './classify'
+import { APP_HANDOFF, bigAppJob } from './kinds'
 import { commitHashOf } from './settle'
 import { type CheckHistory, checkKey, failureFingerprint, failureKind, nextStep } from './failures'
 import { communityPrior, type CommunityDefaults, type ReviewReason, startShift } from './community'
@@ -86,6 +87,8 @@ export interface Task {
   vocab?: number
   read: TaskRead
   category: Category
+  /** Many items in an app, none seen by others or hard to undo: a helper's job, if it is app work (appHandoff). */
+  many?: true
   /** Rung shift learned for this repo and category when the task started. */
   learnedShift: number
   /** Stretch mode: -1 when routine work should run one step cheaper to make a limit last (missing: 0). */
@@ -437,7 +440,7 @@ export function rungIndex(t: Task, env: Env): number {
  */
 function aimOf(t: Task, env: Env, level: number): { rung: number; below: boolean } {
   // A floor category (after a flaky check or a second opinion) never keeps a cheaper learned start.
-  const start = NO_DOWNSHIFT.includes(t.category) ? Math.max(0, level) : level
+  const start = NO_DOWNSHIFT.includes(t.category) || t.read.sensitive ? Math.max(0, level) : level
   const shift = start + (t.vocab ?? vocabBump(env.learned, t.text))
   const raised = rungBumpFor(t.pathRisk) + t.escalations
   const rung = Math.max(0, Math.min(baseRung(t.read, shift) + raised, LADDERS[t.category].length - 1))
@@ -556,7 +559,7 @@ function pickAt(s: State, t: Task, env: Env, level: number): Picked {
 export function trialWanted(s: Pick<State, 'mode' | 'pinTier' | 'pinEffort'>, env: Pick<Env, 'trials' | 'rand' | 'learned' | 'repo'>, read: TaskRead): boolean {
   if (env.trials === 'off' || s.mode !== 'on' || typeof env.rand !== 'function' || s.pinTier || s.pinEffort) return false
   // "Think hard", or a sign that it is harder than usual work, asks for more, not less.
-  if (read.risky || read.thinkMax || read.bump > 0 || read.confidence < SECOND_OPINION_DEFAULTS.threshold) return false
+  if (read.risky || read.sensitive || read.thinkMax || read.bump > 0 || read.confidence < SECOND_OPINION_DEFAULTS.threshold) return false
   return trialDue(env.learned, env.repo, read.category) && env.rand() < TRIAL_RATE
 }
 
@@ -658,6 +661,7 @@ export function applied(s: State, env: Env): Applied | null {
     const floor = effortFloorFor(t.category, env.team.effortFloor, env.policy)
     if (floor) effort = maxEffort(effort, floor)
     if (t.pathRisk === 'critical' || t.pathRisk === 'risky' || t.read.risky) effort = maxEffort(effort, 'high')
+    if (t.read.sensitive) effort = maxEffort(effort, 'medium')
     const pf = policyFloors(env.policy, t.filesChanged)
     if (pf.effort) effort = maxEffort(effort, pf.effort)
   }
@@ -791,6 +795,11 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
     s = { ...s, task: t }
   }
   if (kind === 'progress') s = { ...s, messageEffort: 'low' }
+  // "yes, send it": the app task started as a quick step and now does something others see.
+  else if (t && kind !== 'new-task' && t.category === 'apps' && !t.read.sensitive && sensitiveStep(text, kind)) {
+    s = applyRead(s, { ...t.read, sensitive: true, bump: Math.min(2, t.read.bump + 1) }, env)
+    t = s.task!
+  }
   if (kind === 'approval' && t?.phase === 'plan') s = { ...s, task: { ...t, phase: 'build' } }
 
   const context: string[] = []
@@ -814,7 +823,7 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
     // Stretch: routine work one step cheaper while a limit would run out before it resets; never
     // below the lowest start, never for floor kinds of work or risky readings.
     const stretchWhy = stretchWanted(s, env)
-    const stretch = stretchWhy && !read.risky && !NO_DOWNSHIFT.includes(read.category) && !stretchUnsafe(env, read.category) && usualShift > -1 ? -1 : 0
+    const stretch = stretchWhy && !read.risky && !read.sensitive && !NO_DOWNSHIFT.includes(read.category) && !stretchUnsafe(env, read.category) && usualShift > -1 ? -1 : 0
     // A trial: this task alone starts one step cheaper, and its result decides about the others.
     const trial = !stretch && usualShift === 0 && size.size !== 'large' && vocabBump(env.learned, own) <= 0 && trialWanted(s, env, read)
     const learnedShift = trial ? -1 : usualShift
@@ -825,6 +834,7 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
       text: own.slice(0, 200),
       read,
       category: read.category,
+      ...(bigAppJob(own, text) ? { many: true as const } : {}),
       learnedShift,
       stretch,
       ...(trial ? { trial: true as const } : {}),
@@ -1192,6 +1202,9 @@ export function onCompact(s: State): State {
   return { ...s, justCompacted: true }
 }
 
+/** What the model is told about a big job in an app: a helper does the steps, the conversation keeps its model. Null: no such job. */
+export const appHandoff = (t: Task | null | undefined): string | null => (t?.category === 'apps' && t.many ? APP_HANDOFF : null)
+
 /** A helper agent is being started: pick its model and effort from its brief. */
 export function onAgentSpawn(s: State, prompt: string, env: Env, opts: { parentTier: Tier }): { tier: Tier; effort: Effort; job: AgentJob; category: Category; shift: number; reasons: string[]; line: string } | null {
   if (s.mode === 'off') return null
@@ -1204,7 +1217,7 @@ export function onAgentSpawn(s: State, prompt: string, env: Env, opts: { parentT
   const pick = (shift: number) => {
     const below = shift < 0 && raised === 0 && belowLowest(read, shift)
     const target = below ? rungBelow(read.category) : rungAt(read.category, baseRung(read, shift) + raised)
-    return plan(target, { category: read.category, current: null, contextTokens, floor: 'haiku', limits, cal: env.cal })
+    return plan(target, { category: read.category, current: null, contextTokens, floor: read.sensitive ? reachableTier('opus', limits) : 'haiku', limits, cal: env.cal })
   }
   // Where helpers for this job were learned to need more (or less) than the default.
   const advised = adviceHelper(env.advice, job, read.category)
@@ -1216,7 +1229,7 @@ export function onAgentSpawn(s: State, prompt: string, env: Env, opts: { parentT
   let effort = choice.effort
   if (read.risky && job === 'build') effort = maxEffort(effort, 'high')
   if (env.limits.maxEffort) effort = minEffort(effort, env.limits.maxEffort)
-  const label = job === 'read' ? 'read-only job' : job === 'review' ? 'review' : job === 'decide' ? 'decision' : job === 'terminal' ? 'terminal job' : 'building'
+  const label = job === 'read' ? 'read-only job' : job === 'review' ? 'review' : job === 'decide' ? 'decision' : job === 'terminal' ? 'terminal job' : read.category === 'apps' ? 'app work' : 'building'
   // The kind of work only when it says more than the job: not "read-only job, read-only".
   const reasons = [label, ...read.reasons.slice(0, 1).filter((r) => !label.startsWith(r))]
   if (shift > 0) reasons.push('learned: these helpers need more')

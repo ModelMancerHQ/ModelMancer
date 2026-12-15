@@ -213,10 +213,15 @@ process, so the command and your prompt never wait for it.
 
 ## Optional: second opinion
 
-Off by default (setting `secondOpinion`). When on, and only for new tasks the rules are unsure
-about, ModelMancer sends your message's own words (up to 1,500 characters, with pasted material
-removed) to a small Claude model **through your own Claude Code connection**: the same provider,
+Off until you say yes. After a few tasks whose words did not say what kind of work they are,
+ModelMancer asks once, in the row above the prompt, whether a small model may read each new task.
+**Use it** turns it on; **No thanks**, or passing it by, leaves it off, and it does not ask again.
+`/mancer reading on` and `off` change it any time, and the setting `secondOpinion` turns it on for good.
+When on, for each new task, ModelMancer sends your message (up to 1,500 characters) to a small Claude model **through your own Claude Code connection**: the same provider,
 account and data terms as the rest of your session. Nothing goes to ModelMancer or any third party.
+Code blocks, quotes, log lines and text Claude Code marks as pasted are taken out first. Other text you paste
+into a message looks the same as typed text and is sent with it. Messages from other sessions, channels,
+schedules or plugins are never sent.
 
 In OpenCode, Gemini CLI and `modelmancer route` (`MODELMANCER_SECOND_OPINION=on`, or
 `--second-opinion` for the command) the same text goes to the session's own provider (Anthropic,

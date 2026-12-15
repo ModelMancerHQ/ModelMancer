@@ -1,11 +1,11 @@
 // The second opinion's one call (core/second.ts), for OpenCode, Gemini CLI and the proxy. OFF by
 // default, as in Claude Code: on with MODELMANCER_SECOND_OPINION=on (the proxy: --second-opinion).
 //
-// For a new task the rules are unsure of (engine.ts opinionAsk), a small model of the provider the
+// For a new task (engine.ts opinionAsk), a small model of the provider the
 // person already uses is asked what kind of work it is. Sent: the person's own words of that request
 // (at most 1,500 characters) and the fixed classifying instruction; nothing else, nothing kept. At
 // most 2.5 seconds; any failure (no key, an error, a refusal, an answer that does not parse) leaves
-// the rules' answer. Its answer can only raise care (core/second.ts merge).
+// the rules' answer. What the rules found risky stays risky (core/second.ts merge).
 //
 // The key: OpenCode, Gemini CLI and modelmancer route read the provider's key from the environment
 // (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY or GOOGLE_API_KEY, XAI_API_KEY, MISTRAL_API_KEY,

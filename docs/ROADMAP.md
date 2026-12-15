@@ -6,7 +6,7 @@ Status markers: ✅ done · 🔨 in progress · ⬜ to do · 🙋 needs the main
 
 | | Task |
 |---|---|
-| ✅ | 13 task categories with evidence-based ladders, topics as a second axis, difficulty signals |
+| ✅ | 17 task categories with evidence-based ladders, topics as a second axis, difficulty signals |
 | ✅ | Planner: quality target at the lowest cost, including the cache cost of switching models |
 | ✅ | Message kinds (new task, follow-up, approval, progress, positive, negative), overrides `m:…` |
 | ✅ | File-risk routing, team rules (`.modelmancer.json`) |

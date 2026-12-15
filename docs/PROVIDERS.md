@@ -121,7 +121,7 @@ node cli/modelmancer.mjs record --provider openai --model gpt-6.2-sol --effort x
 ```
 
 Counts are kept in `~/.modelmancer/outcomes.json` (or `$MODELMANCER_HOME`), on this machine only.
-Only model ids from the tables and the 13 kinds of work are accepted, so nothing else can be
+Only model ids from the tables and the 17 kinds of work are accepted, so nothing else can be
 written. The plugin's receipts map to the same counts for Anthropic (`outcomesFromReceipts`), under
 the tool `claude-code` and the repository's codebase type.
 

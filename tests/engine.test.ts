@@ -214,17 +214,17 @@ test('confidence: clear reads are sure, empty or tied reads are not', () => {
   expect(readTask('Please take a look at the thing we talked about yesterday and sort out what makes sense for the next steps').confidence).toBeLessThan(0.4)
 })
 
-test('second opinion: off by default, only for unsure reads, never lowers care', () => {
+test('second opinion: off by default, then every new task up to a limit; risk and care stay', () => {
   const unsure = readTask('Please take a look at the thing we talked about yesterday and sort out what makes sense for the next steps')
   const own = ownWords('Please take a look at the thing we talked about yesterday and sort out what makes sense for the next steps')
   expect(shouldAsk(unsure, own, 0, SECOND_OPINION_DEFAULTS)).toBe(false)
   expect(shouldAsk(unsure, own, 0, { ...SECOND_OPINION_DEFAULTS, enabled: true })).toBe(true)
   expect(shouldAsk(unsure, own, 99, { ...SECOND_OPINION_DEFAULTS, enabled: true })).toBe(false)
-  expect(parseOpinion('{"category":"architecture","difficulty":2}')).toEqual({ category: 'architecture', difficulty: 2 })
-  expect(parseOpinion('Sure! {"category":"nonsense","difficulty":1}')).toBeNull()
+  expect(parseOpinion('{"kind": "architecture", "sensitive": false}')).toEqual({ category: 'architecture', sensitive: false })
+  expect(parseOpinion('Sure! {"kind":"nonsense","sensitive":true}')).toBeNull()
   expect(parseOpinion('no json here')).toBeNull()
   const risky = { ...readTask('write the data migration for orders'), bump: 2 }
-  expect(merge(risky, { category: 'coding', difficulty: 0 }).bump).toBe(2)
+  expect(merge(risky, { category: 'coding', sensitive: false }, 'write the data migration for orders')).toMatchObject({ category: 'coding', bump: 2, risky: true })
 })
 
 test('/clear ends the task with a receipt and starts the conversation over', () => {
@@ -270,7 +270,7 @@ test('MM-22: a one-line wording fix in docs is a small edit', () => {
 
 test('MM-22: real writing routes as before, and safety floors still win', () => {
   const bc = routed('write a business case for moving to usage-based pricing')
-  expect([bc.category, bc.tier, bc.effort]).toEqual(['architecture', 'opus', 'high'])
+  expect([bc.category, bc.tier, bc.effort]).toEqual(['writing', 'opus', 'medium'])
   const readme = routed('write the README for the new CLI')
   expect([readme.category, readme.tier, readme.effort]).toEqual(['writing', 'opus', 'medium'])
   const notes = routed('draft the release notes for 0.2')

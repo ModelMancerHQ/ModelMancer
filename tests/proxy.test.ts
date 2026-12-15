@@ -496,9 +496,9 @@ test('proxy second opinion: off by default; on, one Haiku request with the tool\
     const up = opinionUpstream(answer, delayMs)
     return p.handle(req('/v1/messages', { model: 'claude-sonnet-5-5', max_tokens: 4096, messages: [{ role: 'user', content: UNSURE }] }, { 'x-api-key': SECRET, 'anthropic-version': '2023-06-01' }), up.send, sink()).then(() => up.seen)
   }
-  const off = await ask({}, '{"category":"security","difficulty":2}')
+  const off = await ask({}, '{"kind":"security","sensitive":false}')
   expect(off.length).toBe(1)
-  const on = await ask({ secondOpinion: true }, '{"category":"security","difficulty":2}')
+  const on = await ask({ secondOpinion: true }, '{"kind":"security","sensitive":false}')
   expect(on.length).toBe(2)
   const [question, main] = on as [Seen, Seen]
   expect(question.url).toBe('https://api.anthropic.com/v1/messages')
@@ -511,16 +511,16 @@ test('proxy second opinion: off by default; on, one Haiku request with the tool\
   const ROLE = (m: string) => ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2'].indexOf(m)
   expect(ROLE((main.body as { model: string }).model)).toBeGreaterThanOrEqual(ROLE(plain))
   // Failures: an error, an answer that does not parse, a late answer: the rules stand, the request goes on.
-  for (const [answer, delay] of [[null, 0], ['no idea', 0], ['{"category":"security","difficulty":2}', 2700]] as const) {
+  for (const [answer, delay] of [[null, 0], ['no idea', 0], ['{"kind":"security","sensitive":false}', 2700]] as const) {
     const seen = await ask({ secondOpinion: true }, answer, delay)
     expect(seen.length).toBe(2)
     expect((seen[1]!.body as { model: string }).model).toBe(plain)
   }
-  // A clear request is not asked about.
+  // Every new task is asked about; what the tool sends on within it is not.
   const { p } = proxyWith({ secondOpinion: true })
-  const up = opinionUpstream('{"category":"coding","difficulty":0}')
+  const up = opinionUpstream('{"kind":"coding","sensitive":false}')
   await p.handle(req('/v1/messages', { model: 'claude-sonnet-5-5', max_tokens: 4096, messages: [{ role: 'user', content: 'add a dark mode toggle to the settings page' }] }, { 'x-api-key': SECRET }), up.send, sink())
-  expect(up.seen.length).toBe(1)
+  expect(up.seen.length).toBe(2)
   expect(parseProxyArgs(['--second-opinion'])).toMatchObject({ options: { secondOpinion: true } })
 })
 

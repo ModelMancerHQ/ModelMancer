@@ -4,6 +4,8 @@
 // for a single dependent chain, one model alone was ahead in every case measured (Anthropic cost
 // guide, Dec 2026). So: delegate selectively, never always.
 
+import { APP_BRIEF } from './kinds'
+
 const policyText = (helper: string, models: string): string => `ModelMancer delegation policy (cost-aware, quality-first):
 Delegate to a helper agent (${helper}) when the work is:
 - exploring or searching the codebase, building inventories, reading many files;
@@ -46,7 +48,7 @@ const BRIEF_SCAN_CHARS = 4000
 
 /** Checks that a brief for an agent that builds carries what it needs to work without the conversation. */
 export function checkBrief(prompt: string, job: string): BriefCheck {
-  if (job !== 'build' && job !== 'review') return { ok: true, missing: [] }
+  if ((job !== 'build' && job !== 'review') || APP_BRIEF.test(prompt)) return { ok: true, missing: [] }
   // Briefs can hold pasted blobs: look at the start only, which keeps every check linear and cheap.
   prompt = prompt.slice(0, BRIEF_SCAN_CHARS)
   const missing: string[] = []

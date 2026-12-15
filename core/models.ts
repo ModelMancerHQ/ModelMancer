@@ -30,8 +30,15 @@ export type Category =
   | 'orchestration' // long-horizon agentic work coordinating many agents
   | 'terminal' // tool and terminal work: running commands, CI, deploy scripts
   | 'long-context' // reading and answering over very long inputs
+  | 'business' // strategy, pricing, launches, sales, priorities
+  | 'finance' // money figures: forecasts, expenses, invoices, tax
+  | 'legal' // contracts, terms, privacy rules, licences
+  | 'apps' // steps in connected apps: mail, calendar, tickets, chat, files
 
-export const CATEGORIES: readonly Category[] = ['coding', 'small-edit', 'debugging', 'review', 'security', 'architecture', 'reasoning', 'research', 'writing', 'read', 'orchestration', 'terminal', 'long-context']
+export const CATEGORIES: readonly Category[] = ['coding', 'small-edit', 'debugging', 'review', 'security', 'architecture', 'reasoning', 'research', 'writing', 'read', 'orchestration', 'terminal', 'long-context', 'business', 'finance', 'legal', 'apps']
+
+/** The kinds of work version 0.5.11 and older know: they refuse a whole file that names another (community.ts, withKinds). */
+export const FIRST_KINDS: readonly Category[] = CATEGORIES.slice(0, 13)
 
 /** USD per million tokens, Anthropic API list prices. Source: platform.claude.com pricing, Dec 2026. */
 export interface Price {
@@ -113,6 +120,15 @@ const READ: Table = {
   haiku: [70, 84, 86, 86, 86],
 }
 
+// Steps in connected apps: share of tasks done right in all five of five runs, Zapier AutomationBench
+// 1.5.3 (independent; every value measured, except Opus high, measured 14 and kept at medium's 15).
+const APPS: Table = {
+  fable: [23, 28, 32, 38, 45],
+  opus: [11, 15, 15, 23, 27],
+  sonnet: [3, 3, 8, 17, 35],
+  haiku: [0, 2, 3, 6, 6],
+}
+
 /** Quality of each model and effort, per task category, on that category's own scale. */
 export const QUALITY: Record<Category, Table> = {
   coding: CODING,
@@ -128,6 +144,10 @@ export const QUALITY: Record<Category, Table> = {
   orchestration: GENERAL,
   terminal: TERMINAL,
   'long-context': LONG_CONTEXT,
+  business: WRITING, // documents and decisions from knowledge work (GDPval-AA), as writing
+  finance: WRITING,
+  legal: WRITING,
+  apps: APPS,
 }
 
 export const quality = (c: Category, t: Tier, e: Effort): number => QUALITY[c][t][EFFORTS.indexOf(e)] ?? 0
@@ -167,6 +187,12 @@ export const LADDERS: Record<Category, Rung[]> = {
   orchestration: [{ tier: 'opus', effort: 'xhigh' }, { tier: 'fable', effort: 'high' }],
   terminal: [{ tier: 'sonnet', effort: 'high' }, { tier: 'opus', effort: 'high' }],
   'long-context': [{ tier: 'sonnet', effort: 'medium' }, { tier: 'opus', effort: 'medium' }],
+  business: [{ tier: 'opus', effort: 'medium' }, { tier: 'opus', effort: 'high' }],
+  // A wrong figure or clause is found late and costs more than the effort: these start high and never lower.
+  finance: [{ tier: 'opus', effort: 'high' }, { tier: 'opus', effort: 'xhigh' }],
+  legal: [{ tier: 'opus', effort: 'high' }, { tier: 'opus', effort: 'xhigh' }],
+  // A quick step at the lowest rung; what others see or what is hard to undo starts one up (classify.ts `sensitive`).
+  apps: [{ tier: 'opus', effort: 'low' }, { tier: 'opus', effort: 'medium' }, { tier: 'opus', effort: 'high' }],
 }
 
 /** Highest effort ModelMancer picks by itself, per model. Max only when the person asks. */
@@ -202,6 +228,23 @@ export const DEFAULT_STEPS_PER_TASK = 20
  */
 const READ_PER_TASK = [341.0, 505.1, 557.6, 682.6, 856.9]
 export const effortReadFactor = (e: Effort): number => (READ_PER_TASK[EFFORTS.indexOf(e)] ?? 1) / READ_PER_TASK[1]!
+
+/**
+ * What a task in connected apps takes, measured: output and input tokens (thousands) per task and
+ * effort in the same benchmark's 657 tasks. Sonnet's xhigh takes 1.6 times its medium there, not the
+ * 4 times of the general runs, so app work is priced from these. Fable and Haiku: as Opus (est).
+ */
+const APP_OPUS = { out: [12.7, 15.7, 17.2, 21.9, 39.5], read: READ_PER_TASK }
+const APP_TASK: Record<Tier, { out: number[]; read: number[] }> = {
+  fable: APP_OPUS,
+  opus: APP_OPUS,
+  sonnet: { out: [12.2, 13.4, 15.9, 22.0, 61.7], read: [320.0, 359.9, 437.4, 575.8, 1209.8] },
+  haiku: APP_OPUS,
+}
+/** Output tokens per request for work in connected apps. */
+export const appOutput = (t: Tier, e: Effort): number => (APP_TASK[t].out[EFFORTS.indexOf(e)]! * 1000) / DEFAULT_STEPS_PER_TASK
+/** How much such a task reads, relative to Opus at medium. */
+export const appReadFactor = (t: Tier, e: Effort): number => APP_TASK[t].read[EFFORTS.indexOf(e)]! / READ_PER_TASK[1]!
 
 // ---------------------------------------------------------------------------------------------
 // Providers

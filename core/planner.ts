@@ -7,6 +7,8 @@
 // changes keep it). Quality comes from core/models.ts, per category.
 
 import {
+  appOutput,
+  appReadFactor,
   AUTO_EFFORT_CAP,
   type Category,
   DEFAULT_STEPS_PER_TASK,
@@ -114,6 +116,7 @@ export function autoTiers(category: Category, limits: Limits): Tier[] {
 export function autoEffortCap(tier: Tier, category: Category, limits: Limits): Effort {
   let cap = AUTO_EFFORT_CAP[tier]
   if (tier === 'fable' && FABLE_XHIGH_CATEGORIES.includes(category)) cap = 'xhigh'
+  if (tier === 'sonnet' && category === 'apps') cap = 'xhigh' // measured above Opus medium there, for less
   if (tier === 'sonnet' && !limits.available.includes('opus')) cap = 'xhigh' // Sonnet stands in for Opus
   if (tier === 'opus' && (limits.quotaUsed ?? 0) >= QUOTA.capOpusHigh) cap = minEffort(cap, 'high')
   if (limits.maxEffort) cap = minEffort(cap, limits.maxEffort)
@@ -170,8 +173,9 @@ export function costOf(tier: Tier, effort: Effort, s: Situation): Option {
   const steps = expectedSteps(s.cal)
   // Higher effort takes more requests, each reading the conversation again. The person's own output is
   // measured per request, so it grows with them; the built-in growth is per task and already holds it.
-  const more = effortReadFactor(effort)
-  const output = expectedOutput(tier, effort, s.cal) * (measuredOutput(tier, effort, s.cal) === null ? 1 : more)
+  const apps = s.category === 'apps'
+  const more = apps ? appReadFactor(tier, effort) : effortReadFactor(effort)
+  const output = apps ? appOutput(tier, effort) : expectedOutput(tier, effort, s.cal) * (measuredOutput(tier, effort, s.cal) === null ? 1 : more)
   const perStep = (s.contextTokens * more * p.cacheRead * jump + output * p.output * jump) / 1e6
   const write = s.cacheHour ? p.input * CACHE_WRITE_1H_FACTOR : p.cacheWrite5m
   const switchCost = s.current && s.current !== tier ? (s.contextTokens * write * jump) / 1e6 : 0

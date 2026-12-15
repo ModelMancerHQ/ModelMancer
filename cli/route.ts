@@ -48,7 +48,7 @@ export interface Options {
    * auto (default) only near a subscription limit that would run out first, which needs limit readings.
    */
   stretch?: 'auto' | 'on' | 'off'
-  /** Ask the provider's small model about the task when the rules are unsure of it (core/second.ts), with the key in the environment. Off by default. */
+  /** Ask the provider's small model what kind of work the task is (core/second.ts), with the key in the environment. Off by default. */
   secondOpinion?: boolean
   fable: FableAccess
   provider: Provider
@@ -149,7 +149,7 @@ export interface RouteMore {
 
 /**
  * Whether `modelmancer route` asks a second opinion on this task, as Claude Code decides it (core/second.ts
- * shouldAsk: the rules are unsure of the kind of work), and what it asks: the provider's small model,
+ * shouldAsk: enough words of the person's own), and what it asks: the provider's small model,
  * the fixed instruction and the person's own words. Null: not asked (off, an override, sure enough).
  */
 export function routeOpinionAsk(task: string, o: Options): { provider: ProviderId; ask: { model: string; system: string; prompt: string } } | null {
@@ -223,8 +223,8 @@ Options for route:
                                     env: its environment variables; config: its settings file
   --stretch auto|on|off             stretch mode: on starts routine work one step cheaper; auto (default)
                                     only near a weekly limit that would run out first. Also MODELMANCER_STRETCH
-  --second-opinion                  when the rules are unsure of the kind of work, ask the provider's small
-                                    model (your key: ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY,
+  --second-opinion                  ask the provider's small model what kind of work the task
+                                    is (your key: ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY,
                                     XAI_API_KEY, MISTRAL_API_KEY, DEEPSEEK_API_KEY or DASHSCOPE_API_KEY);
                                     also MODELMANCER_SECOND_OPINION=on. Off by default
   --no-repo                         do not read the repository (git) for the size of the work
@@ -664,8 +664,8 @@ export function route(task: string, o: Options, repo: RepoFacts, importers: numb
   let s: State = { ...initialState('on'), ...chatOf(o, more), baseTier: su.floor, baseEffort: o.effort }
   const r = onPrompt(s, task, su.env, { asTask: true })
   s = r.state
-  // A second opinion on a task the rules were unsure of: its kind and care, raised only (core/second.ts merge), as in Claude Code.
-  if (more.opinion && s.task) s = applyRead(s, mergeOpinion(s.task.read, more.opinion), su.env)
+  // The second opinion's kind of work (core/second.ts merge), as in Claude Code.
+  if (more.opinion && s.task) s = applyRead(s, mergeOpinion(s.task.read, more.opinion, ownWords(task)), su.env)
   if (importers !== null) s = withImporters(s, importers)
   // The plugin's risk reminders for this task (core/session.ts onPrompt), as Claude Code attaches them.
   const started = startedCheaper(s, su)

@@ -447,11 +447,11 @@ test('Haiku receipts include the long-prompt price jump', () => {
   expect(long / short).toBeGreaterThan(400)
 })
 
-test('a second opinion never moves work out of a safety-floor category', () => {
+test('a second opinion may name another kind of work, but what the words found risky stays risky', () => {
   const sec = { ...readTask('review the session token handling in the login flow for vulnerabilities'), category: 'security' as const }
-  expect(merge(sec, { category: 'small-edit', difficulty: 0 }).category).toBe('security')
+  expect(merge({ ...sec, risky: true, bump: 1 }, { category: 'small-edit', sensitive: false }, 'review the session token handling')).toMatchObject({ category: 'small-edit', risky: true, bump: 1 })
   const coding = readTask('add a dark mode toggle to the settings page')
-  expect(merge(coding, { category: 'architecture', difficulty: 1 }).category).toBe('architecture')
+  expect(merge(coding, { category: 'architecture', sensitive: false }, 'add a dark mode toggle').category).toBe('architecture')
 })
 
 test('provider: the desktop app points the base URL at Anthropic, which is not a gateway', () => {

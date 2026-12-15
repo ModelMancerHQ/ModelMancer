@@ -168,7 +168,7 @@ export interface Config {
   stretch: 'auto' | 'on' | 'off'
   /** Trials of a cheaper start for Claude picks, as in Claude Code; off with "trials": false. */
   trials: boolean
-  /** The second opinion (core/second.ts): off unless turned on; it sends an unclear request's words to the provider's small model. */
+  /** The second opinion (core/second.ts): off unless turned on; it sends each new task's words to the provider's small model. */
   secondOpinion: boolean
 }
 
@@ -466,7 +466,7 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
       }
       pick = helpers.get(sessionID) ?? null
     } else {
-      // A second opinion on a new task the rules are unsure of (off unless turned on), before the pick.
+      // A second opinion on a new task (off unless turned on), before the pick.
       const ask = io.opinion ? opinionAsk(convFor(sessionID, provider), text, st) : null
       const opinion = ask ? await io.opinion!(provider, ask).catch(() => ({ opinion: null })) : null
       const r0 = onUserText(convFor(sessionID, provider), text, opinion ? { ...st, opinion } : st, io.now())
