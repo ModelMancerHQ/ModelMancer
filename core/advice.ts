@@ -13,7 +13,7 @@
 // never moves work out of a safety-floor category. Malformed or oversized advice is refused whole.
 
 import type { AgentJob } from './classify'
-import { type FeedbackReason, features, NO_DOWNSHIFT } from './learn'
+import { type FeedbackReason, features, levelOf, NO_DOWNSHIFT, startOutcome } from './learn'
 import { type Category, CATEGORIES, EFFORTS, type Effort } from './models'
 import type { FinishedRef, Forecast, Receipt, Task } from './session'
 
@@ -46,6 +46,12 @@ export interface Advice {
   stretch?: Partial<Record<Category, boolean>>
   /** Optional, per `${repo}|${folder}`: 'always' where commit reviews often found issues, 'skip' where they never do. */
   review?: Record<string, 'always' | 'skip'>
+  /**
+   * The levels below the usual start rest on tasks that really ran cheaper (Lesson.cheaper), or on a
+   * team's budget. Without it they are not applied: a learner from before 0.5.11 learned them from
+   * tasks that ran as usual.
+   */
+  cheaper?: true
 }
 
 export const FORECAST_KEY = 'forecast|all|weekly'
@@ -59,13 +65,13 @@ const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, M
 /** The advised start shift for a new task, within the floors; null without advice. */
 export function adviceStart(a: Advice | null | undefined, repo: string, category: Category, size: string): number | null {
   const v = a?.starts[`${repo}|${category}|${size}`] ?? a?.starts[`${repo}|${category}`]
-  return typeof v === 'number' ? clamp(v, floorOf(category), 2) : null
+  return typeof v === 'number' ? clamp(v, a?.cheaper ? floorOf(category) : 0, 2) : null
 }
 
 /** The advised level shift for a helper agent, within the floors (0 without advice). */
 export function adviceHelper(a: Advice | null | undefined, job: AgentJob, category: Category): number {
   const v = a?.helpers[`${job}|${category}`]
-  return typeof v === 'number' ? clamp(v, helperFloor(job, category), 2) : 0
+  return typeof v === 'number' ? clamp(v, a?.cheaper ? helperFloor(job, category) : 0, 2) : 0
 }
 
 export const DEFAULT_MAX_AUTO = 2
@@ -164,6 +170,7 @@ export function validAdvice(x: unknown): x is Advice {
   if (!record(a.cats, 20, (k, t) => (CATEGORIES as readonly string[]).includes(k) && record(t, 3000, (f, w) => f.length <= 8 && num(w, -3, 3)))) return false
   if (a.stretch !== undefined && !record(a.stretch, 20, (k, v) => (CATEGORIES as readonly string[]).includes(k) && typeof v === 'boolean')) return false
   if (a.review !== undefined && !record(a.review, 2000, (k, v) => k.length <= 300 && (v === 'always' || v === 'skip'))) return false
+  if (a.cheaper !== undefined && a.cheaper !== true) return false
   return Array.isArray(a.explain) && a.explain.length <= 40 && a.explain.every((l) => typeof l === 'string' && l.length <= 200)
 }
 
@@ -209,7 +216,7 @@ export interface Lesson {
   /** Each automatic escalation, and whether the check behind it passed by the end of the task. */
   escalationsBy: { kind: 'effort' | 'model'; helped: boolean }[]
   /** Helper agents whose model ModelMancer chose, and how their work was judged (null: no signal). */
-  helpers: { job: AgentJob; category: Category; shift: number; verdict: 'good' | 'bad' | null }[]
+  helpers: { job: AgentJob; category: Category; shift: number; verdict: 'good' | 'bad' | null; cheaper?: true }[]
   /** Helper agents started for the task, whoever chose their model. */
   helpersUsed: number
   /** Folders of the files the task changed (two levels deep). */
@@ -226,7 +233,13 @@ export interface Lesson {
   weak?: true
   /** Ran one step cheaper in stretch mode: `startShift` is that level; the normal start is one higher. */
   stretched?: true
-  /** Explore ran it on an equally fine neighbour of its level's pick (core/session.ts): a good one teaches at half weight. */
+  /** A cheaper start (stretch mode, or learned) really made it cheaper. Lessons from before 0.5.11 never say so: theirs ran the usual model and effort. */
+  cheaper?: true
+  /** A trial of a cheaper start (core/session.ts): `startShift` is that level; the normal start is the usual one. */
+  trial?: true
+  /** What a cheaper start that was raised on the way says about that level, where it differs from `outcome` (core/learn.ts startOutcome). */
+  startOutcome?: 'bad' | 'unknown'
+  /** Before 0.5.11: the explore setting swapped its pick; a good one teaches at half weight. */
   explored?: true
   /** The person's own verdict and its fixed reason, and the commit review's, when there was one. */
   feedback?: 'up' | 'down'
@@ -241,16 +254,20 @@ export interface Lesson {
 }
 
 export function lessonOf(t: Task, r: Receipt, generation: string): Lesson {
+  const started = startOutcome(t, r.outcome)
   return {
     id: t.id,
     repo: r.repo,
     endedAt: r.endedAt,
     category: t.category,
     size: t.size.size,
-    startShift: t.learnedShift + (t.stretch ?? 0), // the level it really ran at (session.levelOf)
+    startShift: levelOf(t), // the level it really started at
+    ...(t.cheaper ? { cheaper: true as const } : {}),
     outcome: r.outcome,
     ...(r.weak ? { weak: true as const } : {}),
     ...(r.stretched ? { stretched: true as const } : {}),
+    ...(r.trial ? { trial: true as const } : {}),
+    ...(started !== r.outcome && started !== 'good' ? { startOutcome: started } : {}),
     ...(r.explored ? { explored: true as const } : {}),
     ...(r.feedback ? { feedback: r.feedback } : {}),
     ...(r.feedbackWhy ? { feedbackWhy: r.feedbackWhy } : {}),
@@ -265,7 +282,7 @@ export function lessonOf(t: Task, r: Receipt, generation: string): Lesson {
     wrongCategory: t.wrongCategory,
     escalations: t.escalations,
     escalationsBy: t.escalationsBy.map((e) => ({ kind: e.kind, helped: t.checks[e.check]?.runs.at(-1)?.passed === true })),
-    helpers: t.helpers.map((h) => ({ job: h.job, category: h.category, shift: h.shift, verdict: h.verdict })),
+    helpers: t.helpers.map((h) => ({ job: h.job, category: h.category, shift: h.shift, verdict: h.verdict, ...(h.shift < 0 ? { cheaper: true as const } : {}) })),
     helpersUsed: t.helpersUsed,
     folders: [...new Set(t.filesChanged.map(folderOf).filter((d): d is string => !!d))].slice(0, 20),
     predicted: { usd: t.fitAtStart?.usd ?? null, requests: t.fitAtStart?.requests ?? null, percent: t.fitAtStart?.percent ?? null },
@@ -287,6 +304,7 @@ export function reworkLesson(ref: FinishedRef, repo: string, now: number, genera
     category: ref.category,
     size: ref.size,
     startShift: ref.shift,
+    ...(ref.shift < 0 ? { cheaper: true as const } : {}),
     outcome: 'bad',
     usd: 0,
     helperUsd: 0,

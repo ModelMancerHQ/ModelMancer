@@ -432,9 +432,12 @@ test('an escalation floor nothing satisfies keeps the last choice', () => {
   expect(r.task!.choice).toEqual(s.task!.choice)
 })
 
-test('learning starts from the shift a task actually started at', () => {
+test('learning starts from the shift a task actually started at, but one task never makes a cheaper start the usual one', () => {
+  const up = recordOutcome(emptyLearned(), 'r', 'coding', 1, 'good', 0.1, false, 1)
+  expect(shiftFor(up, 'r', 'coding')!.shift).toBe(1)
   const l = recordOutcome(emptyLearned(), 'r', 'coding', -1, 'good', 0.1, false, 1)
-  expect(shiftFor(l, 'r', 'coding')!.shift).toBe(-1)
+  expect(shiftFor(l, 'r', 'coding')!.shift).toBe(0)
+  expect(shiftFor(l, 'r', 'coding')!.byShift['-1']!.good).toBe(1)
 })
 
 test('Haiku receipts include the long-prompt price jump', () => {

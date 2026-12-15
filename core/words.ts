@@ -39,9 +39,11 @@ export const localDate = (ms: number): string => {
 }
 
 /** Local date and time to the minute: "2026-12-14 13:23" (never UTC without saying so). */
-export const localTime = (ms: number): string => {
+export const localTime = (ms: number): string => `${localDate(ms)} ${clockTime(ms)}`
+/** The local time of day: "14:32". */
+export const clockTime = (ms: number): string => {
   const d = new Date(ms)
-  return `${localDate(ms)} ${two(d.getHours())}:${two(d.getMinutes())}`
+  return `${two(d.getHours())}:${two(d.getMinutes())}`
 }
 
 /**

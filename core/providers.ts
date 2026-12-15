@@ -46,7 +46,7 @@
 
 import { type Codebase, type OutcomeTool, parseCodebase, sliceKey, toolOf, validSliceKey } from './codebase'
 import { BAD_RATE_DOWN, BAD_RATE_UP, DECAY, MIN_TASKS_DOWN, MIN_TASKS_UP, NO_DOWNSHIFT } from './learn'
-import { AA_TOKENS, type Category, CATEGORIES, EFFORTS, type Effort, effortOutputFactor, MODEL_IDS, OUTPUT_AT_MEDIUM, PRICES, QUALITY, TIERS, type Tier } from './models'
+import { AA_TOKENS, type Category, CATEGORIES, EFFORTS, type Effort, effortOutputFactor, effortReadFactor, MODEL_IDS, OUTPUT_AT_MEDIUM, PRICES, QUALITY, TIERS, type Tier } from './models'
 
 /** When the facts in the tables below were last checked against their sources. */
 export const PROVIDERS_CHECKED = '2026-12-13'
@@ -672,10 +672,14 @@ export function outputTokens(m: ProviderModel, e: Effort): number {
   return mean((t) => OUTPUT_AT_MEDIUM[t]) * mean((t) => effortOutputFactor(t, e))
 }
 
-/** USD for one reference request at the price on that date (cached input where published, else full input). */
+/**
+ * USD for one reference request at the price on that date (cached input where published, else full
+ * input), with the share of a task's extra reading at that effort (models.ts effortReadFactor, measured
+ * on Claude; other vendors are taken to grow alike), as the planner prices Claude's.
+ */
 export function requestUsd(m: ProviderModel, e: Effort, at: number = Date.now()): number {
   const p = priceAt(m, at, REFERENCE_CONTEXT)
-  return (REFERENCE_CONTEXT * (p.cachedInput ?? p.input) + outputTokens(m, e) * p.output) / 1e6
+  return (REFERENCE_CONTEXT * effortReadFactor(e) * (p.cachedInput ?? p.input) + outputTokens(m, e) * p.output) / 1e6
 }
 
 export interface Candidate {

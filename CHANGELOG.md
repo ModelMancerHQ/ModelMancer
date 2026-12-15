@@ -3,9 +3,51 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.11] - 2026-12-15
+
+### Added
+- **How long the cache holds.** Between messages in a conversation of 100k tokens or more, the status line
+  adds `cache until 14:32`, and afterwards how many tokens the next message has to read again. A message
+  before then costs a fraction. Setting `statusCache`, on by default.
+
+### Fixed
+- **The prompt cache is known to last an hour on a subscription.** ModelMancer assumed five minutes
+  everywhere, so after a short break it took a model switch for free although the old cache was still
+  there. It now reads the cache's life from Claude's responses and Claude Code, and counts a switch at what
+  it costs. Claude picks in OpenCode and the proxy now count it too.
+- **A long conversation no longer raises the effort.** Costs within 10% counted as a tie, and a tie went
+  to the stronger option. In a long conversation the efforts of one model cost nearly the same, so
+  ordinary coding drifted from Opus medium to high and xhigh as the conversation grew. The tie now only
+  decides between models; of one model, the lowest effort that reaches the needed quality is taken.
+  Work that needs more care still starts higher, and failed checks and risky files still raise it.
+- **Higher effort is priced at what it really costs.** It takes more steps and reads the conversation
+  more often, which the comparison left out. It now follows the input tokens per task that
+  [Zapier measured](https://zapier.com/benchmarks/claude-opus5_5-report) for Opus 5.5 at each effort;
+  the other models are assumed to grow alike. Other providers' picks use the same growth.
+- **Stretch mode and learned cheaper starts now run cheaper.** They asked for one step below the usual
+  start, but ordinary work already starts on the lowest one, so nothing changed. They now take one effort
+  step less (Opus low instead of medium), on routine work only: never for security, debugging,
+  architecture, reasoning or risky work, and not once a check has failed. Where your own higher effort,
+  a pin or a team rule holds the setting, nothing changes and the task is not marked as cheaper.
+- **Cheaper starts are learned again.** Earlier good results for them came from tasks that ran at the
+  usual setting, so they are dropped once; results that ask for more care stay. Receipts and an add-on's
+  lessons say `cheaper` when a task really started cheaper. Advice from an add-on that does not know this
+  yet can still raise a start, but not lower it, and community statistics leave out what earlier versions
+  sent about cheaper starts.
+- **A long message no longer raises the effort.** More than 400 characters after a pause of three minutes
+  added one step. How much you write says nothing about how hard the work is.
 
 ### Changed
+- **Cheaper starts are tried before they become the rule.** Once a kind of work keeps going well in a
+  repository, one in five of those tasks starts one effort step lower, marked `trying a cheaper start`.
+  Only when at least three went well does that work start lower, and it goes back up once about one in
+  five goes badly; one bad trial pauses them. One you gave more effort yourself counts neither way.
+  Never for security, debugging, architecture, reasoning, orchestration, risky or large work. The new
+  setting `trials` is on by default and acts in on mode only; off also means that nothing learned
+  starts work cheaper. It replaces `explore`, which is gone.
+- **Savings count what it cost to fix cheaper work.** When a task has to fix files of an earlier task
+  that ran cheaper than your own setting, its cost comes off the saving in `/mancer week` and the weekly
+  note, and the report names it.
 - **README:** a short demo at the top, and the Evidence section names its public sources (its link
   pointed to a file that is not in this repository).
 

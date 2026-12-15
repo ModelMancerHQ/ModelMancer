@@ -274,8 +274,9 @@ export function tokensOf(u: unknown): Tokens | null {
   }
   if ('input_tokens' in u || 'output_tokens' in u) {
     // Anthropic says how many of the writes are kept for an hour (priced at 2x, not 1.25x).
-    const hour = num(isObj(u.cache_creation) ? u.cache_creation.ephemeral_1h_input_tokens : 0)
-    return { input: num(u.input_tokens), output: num(u.output_tokens), cacheRead: num(u.cache_read_input_tokens), cacheWrite: num(u.cache_creation_input_tokens), ...(hour ? { cacheWrite1h: hour } : {}) }
+    // None of them is said too: the cache then lives five minutes (core/session.ts writtenTtl).
+    const hour = isObj(u.cache_creation) && typeof u.cache_creation.ephemeral_1h_input_tokens === 'number' ? num(u.cache_creation.ephemeral_1h_input_tokens) : undefined
+    return { input: num(u.input_tokens), output: num(u.output_tokens), cacheRead: num(u.cache_read_input_tokens), cacheWrite: num(u.cache_creation_input_tokens), ...(hour !== undefined ? { cacheWrite1h: hour } : {}) }
   }
   return null
 }

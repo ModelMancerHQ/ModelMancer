@@ -16,7 +16,7 @@
 // `replayTasks` is the reusable part (also for sharing a history summary later): parsed logs in,
 // one record per task out, each with its ISO week and kind of work.
 
-import { type Category, EFFORTS, type Effort, type Tier, tierOf } from './models'
+import { type Category, EFFORTS, type Effort, effortReadFactor, type Tier, tierOf } from './models'
 import { isoWeek } from './community'
 import { type OutcomeSignals } from './learn'
 import { relativePath } from './paths'
@@ -233,13 +233,16 @@ export function directionOf(pick: ReplayPick | null, ran: ReplayPick | null): -1
 }
 
 /**
- * What one answered request would have cost on the pick: the same tokens read, with the output
- * scaled by how much the pick writes against what ran (ModelMancer's measured output per model and
- * effort; medium where the log has no effort), at API prices. An estimate.
+ * What one answered request would have cost on the pick: the same conversation, read as much more or
+ * less as a task at that effort reads (effortReadFactor), with the output scaled by how much the pick
+ * writes against what ran (ModelMancer's measured output per model and effort; medium where the log
+ * has no effort), at API prices. An estimate.
  */
 export function pickCost(pick: ReplayPick, ran: ReplayPick, u: ReplayUsage): number {
   const output = u.output * (expectedOutput(pick.tier, pick.effort ?? 'medium') / expectedOutput(ran.tier, ran.effort ?? 'medium'))
-  return requestCost(pick.tier, { ...u, output })
+  const more = effortReadFactor(pick.effort ?? 'medium') / effortReadFactor(ran.effort ?? 'medium')
+  // Scaled in dollars, not tokens: the prompt itself is as long as it was (Haiku's price depends on that).
+  return requestCost(pick.tier, { ...u, output }) + requestCost(pick.tier, { ...u, output: 0 }) * (more - 1)
 }
 
 /**
@@ -250,8 +253,8 @@ export function pickCost(pick: ReplayPick, ran: ReplayPick, u: ReplayUsage): num
  */
 export function replayTasks(log: ParsedLog, setup: ReplaySetup): ReplayTask[] {
   const base = setup.envFor(log.repo ?? 'unknown')
-  // Explore is never part of a replay: it shows what the rules pick.
-  const envAt = (now: number): Env => ({ ...base, now, explore: 'off', rand: undefined })
+  // Trials are never part of a replay: it shows what the rules pick.
+  const envAt = (now: number): Env => ({ ...base, now, rand: undefined })
   const out: ReplayTask[] = []
   let s: State = initialState('on')
   let acc: Acc | null = null

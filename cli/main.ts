@@ -237,7 +237,7 @@ export async function main(argv: string[]): Promise<number> {
   const oa = routeOpinionAsk(task, { ...options, secondOpinion: options.secondOpinion || process.env.MODELMANCER_SECOND_OPINION === 'on' })
   const auth = oa ? envAuth(oa.provider, process.env) : null
   const opinion = oa && auth ? await askOpinion(oa.provider, oa.ask, auth, fetch as unknown as OpinionFetch) : null
-  const result = route(task, options, facts, importers(root, task), nowMs, readOutcomes(), { learned, policy: holder.get(), advice: claude ? l.advice : null, community: l.defaults, opinion })
+  const result = route(task, options, facts, importers(root, task), nowMs, readOutcomes(), { learned, policy: holder.get(), advice: claude ? l.advice : null, community: l.defaults, opinion, trials: process.env.MODELMANCER_TRIALS === 'off' ? 'off' : 'on' })
   const fit = limits ? fitNote(limits, result.estimate.usd, result.tier) : null
   let out = render(result, p.options.format)
   if (stretchWhy) out = out.replace('stretch mode, turned on.', `stretch mode, ${stretchWhy}.`)

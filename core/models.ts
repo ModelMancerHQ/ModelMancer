@@ -151,6 +151,8 @@ export interface Rung {
 // lint), which a typo or wording fix in prose rarely runs, so a wrong pick shows up only as a bad
 // outcome for learn.ts. Typo and wording fixes in docs now classify as small-edit (classify.ts)
 // instead of writing, so on an Opus floor they already drop from Opus medium to Opus low.
+// Only a start that was asked to be cheaper (stretch mode, or enough good tasks here: learn.ts) goes
+// one effort step under rung 0 (planner.ts rungBelow), on routine work alone.
 export const LADDERS: Record<Category, Rung[]> = {
   coding: [{ tier: 'opus', effort: 'medium' }, { tier: 'opus', effort: 'high' }, { tier: 'opus', effort: 'xhigh' }, { tier: 'fable', effort: 'high' }],
   'small-edit': [{ tier: 'sonnet', effort: 'medium' }, { tier: 'sonnet', effort: 'high' }, { tier: 'opus', effort: 'medium' }],
@@ -190,6 +192,16 @@ export const effortOutputFactor = (t: Tier, e: Effort): number => (AA_TOKENS[t][
 
 /** Requests a task takes before calibration has the person's own number. */
 export const DEFAULT_STEPS_PER_TASK = 20
+
+/**
+ * How much a whole task reads at each effort, relative to medium. Higher effort makes more tool calls
+ * and takes more steps, and every one reads the conversation again, so in a long conversation this,
+ * not the longer answer, is most of what effort costs. Opus 5.5's input tokens per task (thousands)
+ * in Zapier's AutomationBench, 657 agent tasks (zapier.com/benchmarks/claude-opus5_5-report); the
+ * other models are taken to grow alike (est).
+ */
+const READ_PER_TASK = [341.0, 505.1, 557.6, 682.6, 856.9]
+export const effortReadFactor = (e: Effort): number => (READ_PER_TASK[EFFORTS.indexOf(e)] ?? 1) / READ_PER_TASK[1]!
 
 // ---------------------------------------------------------------------------------------------
 // Providers

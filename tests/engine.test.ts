@@ -124,7 +124,10 @@ test('self-learning: starts move up after failures, never down on risky work', (
   for (let i = 0; i < 20; i++) r = recordOutcome(r, 'demo', 'review', 0, 'good', 0.5, true, i)
   expect(r.starts['demo|review']!.shift).toBe(0)
   let ok = emptyLearned()
-  for (let i = 0; i < 20; i++) ok = recordOutcome(ok, 'demo', 'review', 0, 'good', 0.5, false, i)
+  for (let i = 0; i < 30; i++) ok = recordOutcome(ok, 'demo', 'review', 0, 'good', 0.5, false, i)
+  // Only once some tasks tried it: trials of a cheaper start (tests/trials.test.ts).
+  expect(ok.starts['demo|review']!.shift).toBe(0)
+  for (let i = 0; i < 4; i++) ok = recordOutcome(ok, 'demo', 'review', -1, 'good', 0.5, false, 30 + i, 1, 0)
   expect(ok.starts['demo|review']!.shift).toBe(-1)
 })
 

@@ -19,7 +19,7 @@ import { areaTerms, sizeOf } from '../core/scope'
 import { accuracyText, appendLog, exportLearned, fitText, forecastText, learnedText, type LogEntry, receiptText, replayText, statusText, weekNote, weekReport, weekStart, wrongIssue } from '../core/report'
 import { buildHistory, type HistoryDraft, historyPreviewText, historyShareBlock } from '../core/history'
 import { type LogFile, parseLog, projectFolderName, readPlan, replayArgs, type ReplayTask, replayTasks, summarizeReplay } from '../core/replay'
-import { emptyLearned, type FeedbackReason, learnVocab, type Learned, mergePeers, REASON_LABEL, REASON_SHORT, REASONS_FOR, reasonDirection, recordOutcome, validLearned, wrongDirection } from '../core/learn'
+import { emptyLearned, type FeedbackReason, learnVocab, type Learned, mergePeers, REASON_LABEL, REASON_SHORT, REASONS_FOR, reasonDirection, recordOutcome, validLearned, withoutUntested, wrongDirection, startOutcome } from '../core/learn'
 import { type Advice, adviceReview, correctedForecast, FORECAST_KEY, type Lesson, lessonOf, reworkLesson, validAdvice } from '../core/advice'
 import { DATA_AS_OF, type Effort, MODEL_GENERATION, MODEL_IDS, type Provider, providerFrom, type Tier, tierOf, TIERS } from '../core/models'
 import { type PathRule, parseTeamRules, relativePath, type TeamRules } from '../core/paths'
@@ -68,6 +68,12 @@ import {
   LATER_REWORK_MS,
   levelOf,
   learnWeight,
+  usualStart,
+  noteLift,
+  CACHE_SHOW_TOKENS,
+  cacheEnds,
+  cacheNote,
+  withCacheInfo,
   freshNudge,
   freshNudgeMemory,
   type NudgeMemory,
@@ -90,7 +96,7 @@ import {
   type Task,
 } from '../core/session'
 
-const VERSION = '0.5.10'
+const VERSION = '0.5.11'
 const MAX_ERRORS = 5
 const RECEIPT_LIMIT = 3000
 const LESSON_LIMIT = 300
@@ -155,8 +161,10 @@ interface Opt {
   stretch: 'auto' | 'on' | 'off'
   feedback: boolean
   versionCheck: boolean
-  /** Explore: now and then start on an equally fine neighbour of the pick (on mode only; core/session.ts). */
-  explore: 'on' | 'off'
+  /** Trials of a cheaper start, and with them learned cheaper starts (on mode only; core/session.ts). */
+  trials: 'on' | 'off'
+  /** Say in the status line until when a long conversation's cache holds. */
+  statusCache: boolean
 }
 
 interface Ctx {
@@ -220,6 +228,10 @@ interface Ctx {
   rates: { ledger: Ledger; at: number; rates: Rates } | null
   /** This session's spend at our prices, unscaled, and where the comparison with Claude Code's estimate starts. */
   costRun: { key: string; ours: number; base: { theirs: number; ours: number } | null; requests: number }
+  /** The turn ended and the person has not written since: the status line may say how long the cache holds. */
+  idle: boolean
+  /** Redraws the status line when the cache runs out while the person is away. */
+  cacheTimer: { cancel: () => void } | null
   /**
    * Where the delegation policy reaches the model in this conversation: not yet; in the system
    * prompt (ModelMancer's prompt.compose hook added it to a prompt the engine sends); or once as
@@ -792,7 +804,7 @@ function available(c: Ctx): Tier[] {
 
 function env(c: Ctx): Env {
   const limits: Limits = { available: available(c), fable: c.fable, interactive: c.interactive, quotaUsed: c.quotaUsed, maxEffort: c.maxEffortCap, billing: c.billing, limitReached: c.limitReached }
-  return { now: now(), repo: c.repo, limits, cal: c.persisted.cal, learned: c.peers.length ? mergePeers(c.persisted.learned, c.peers) : c.persisted.learned, team: c.team, teamPaths: c.teamPaths, policy: c.teamPolicy, community: c.defaults ?? COMMUNITY_DEFAULTS, files: c.files ?? undefined, advice: c.advice, history: c.persisted.receipts, provider: c.provider, recent: c.persisted.recent.filter((r) => r.repo === c.repo), stretch: c.stretchOverride ?? c.opt.stretch, explore: c.opt.explore, rand: Math.random, ledger: c.persisted.ledger, rates: ratesNow(c), costScale: costScaleOf(c.persisted.costCheck), ranges: c.persisted.ranges }
+  return { now: now(), repo: c.repo, limits, cal: c.persisted.cal, learned: c.peers.length ? mergePeers(c.persisted.learned, c.peers) : c.persisted.learned, team: c.team, teamPaths: c.teamPaths, policy: c.teamPolicy, community: c.defaults ?? COMMUNITY_DEFAULTS, files: c.files ?? undefined, advice: c.advice, history: c.persisted.receipts, provider: c.provider, recent: c.persisted.recent.filter((r) => r.repo === c.repo), stretch: c.stretchOverride ?? c.opt.stretch, trials: c.opt.trials, rand: Math.random, ledger: c.persisted.ledger, rates: ratesNow(c), costScale: costScaleOf(c.persisted.costCheck), ranges: c.persisted.ranges }
 }
 
 /** The limit rates of the spend log, worked out again when the log changed or 5 minutes passed. */
@@ -850,7 +862,7 @@ async function readRange($: any, path: string, offset: number, length: number): 
 function replayEnv(c: Ctx, repo: string): Env {
   const e = env(c)
   const here = repo === c.repo
-  return { ...e, repo, limits: { ...e.limits, interactive: true, quotaUsed: null, limitReached: false }, team: here ? e.team : {}, teamPaths: here ? e.teamPaths : [], policy: here ? e.policy : null, files: here ? e.files : undefined, history: [], recent: [], stretch: 'off', explore: 'off', rand: undefined }
+  return { ...e, repo, limits: { ...e.limits, interactive: true, quotaUsed: null, limitReached: false }, team: here ? e.team : {}, teamPaths: here ? e.teamPaths : [], policy: here ? e.policy : null, files: here ? e.files : undefined, history: [], recent: [], stretch: 'off', rand: undefined }
 }
 
 /** What a replay run read and replayed. `tasks` carry whether they ran in this repository (for sharing history). */
@@ -1067,7 +1079,7 @@ function storedLearned(x: unknown): Learned | null {
   // Entry by entry: one broken start or word weight is dropped, not the whole record.
   const starts = Object.fromEntries(Object.entries(x.starts).filter(([, s]) => isObject(s) && finiteNumber(s.shift) && isObject(s.byShift)))
   const vocab = Object.fromEntries(Object.entries(x.vocab).filter(([, w]) => finiteNumber(w)))
-  return { ...(x as Learned), starts, vocab, vocabUpdates: finiteNumber(x.vocabUpdates) ? x.vocabUpdates : 0 }
+  return withoutUntested({ ...(x as Learned), starts, vocab, vocabUpdates: finiteNumber(x.vocabUpdates) ? x.vocabUpdates : 0 })
 }
 
 /** A finished-task reference as stored: numbers, a category and repository-relative file paths. */
@@ -1212,16 +1224,15 @@ function recordFinished(c: Ctx, f: { task: Task; receipt: Receipt }) {
   const lesson = watching ? null : lessonOf(task, receipt, MODEL_GENERATION)
   // A short turn keeps its receipt (and lesson, flagged) but teaches nothing: not the start level,
   // not the work estimate, not the step calibration (see SHORT_TURN_REQUESTS).
-  const taught = teaches(receipt)
+  const started = startOutcome(task, receipt.outcome)
+  const taught = teaches({ ...receipt, outcome: started })
   const learnOutcome = taught.outcome && !watching
   const learn = taught.work && !watching
   change(c, (p) => ({
     ...p,
-    // Evidence goes to the level the task really ran at (stretch: one lower); the normal start seeds.
-    // An explored task ran on an equally fine neighbour of that level's pick: its outcome is valid
-    // evidence for the level, but a good one counts half (as a weak one does), so exploring never
-    // moves the start down faster than normal tasks would; a bad one counts exactly as a normal bad.
-    learned: !learnOutcome ? p.learned : recordOutcome(p.learned, repo, task.category, levelOf(task), receipt.outcome, receipt.usage.usd, task.read.risky || task.pathRisk !== 'normal', at, learnWeight(receipt), task.learnedShift),
+    // Evidence goes to the level the task really ran at (stretch mode and a trial: one lower); the
+    // normal start seeds. A cheaper start that a failed check had to raise counts as not enough (startOutcome).
+    learned: !learnOutcome ? p.learned : recordOutcome(p.learned, repo, task.category, levelOf(task), started, receipt.usage.usd, task.read.risky || task.pathRisk !== 'normal', at, learnWeight(receipt), usualStart(task)),
     features: featuresOf(p.features, task, receipt),
     watched: c.s.mode === 'observe' ? watchTask(p.watched, receipt) : p.watched,
     recent: watching ? keptRecent(p.recent, at) : keptRecent([...p.recent, { ...finishedRef(task, { ...env(c), now: receipt.endedAt }), repo }], at),
@@ -1262,7 +1273,7 @@ function learnRework(c: Ctx) {
     ...p,
     lessons: [...p.lessons, lesson].slice(-LESSON_LIMIT),
     // Its start level hears of it too: the good it was first counted as stays, a bad is added (quality first).
-    learned: recordOutcome(p.learned, repo, ref.category, ref.shift, 'bad', 0, ref.risky, at),
+    learned: recordOutcome(p.learned, repo, ref.category, ref.shift, 'bad', 0, ref.risky, at, 1, Math.max(0, ref.shift)),
     receipts: p.receipts.map((r) => (same(r) && r.repo === repo ? { ...r, outcome: 'bad' as const, weak: undefined } : r)),
     // Counted once: it cannot be marked again.
     recent: p.recent.filter((r) => !(same(r) && r.repo === repo)),
@@ -1411,7 +1422,36 @@ function toast($: any, c: Ctx, text: string, important = false) {
 function show($: any, c: Ctx) {
   if (!c.opt.statusLine) return
   const a = applied(c.s, env(c))
-  $.ui.status(a ? a.line + (c.opt.statusCost ? costSuffix(c.s) : '') : 'off')
+  const cache = c.idle && c.opt.statusCache && c.interactive ? cacheNote(c.s, now(), c) : null
+  $.ui.status(a ? a.line + (c.opt.statusCost ? costSuffix(c.s) : '') + (cache ? ` · ${cache}` : '') : 'off')
+}
+
+/**
+ * The turn ended: in a long conversation the status line says until when its cache holds, and once
+ * it has run out, that. One timer, only while the person is away; the next message stops it.
+ */
+async function atRest($: any, c: Ctx, last: number | null = null) {
+  c.cacheTimer?.cancel()
+  c.cacheTimer = null
+  c.idle = true
+  // Requests between turns move it too, so Claude Code's own figure is read again.
+  c.s = withCacheInfo(c.s, (await $.session.usage().catch(() => null))?.promptCache)
+  if (!c.idle) return
+  show($, c)
+  const end = cacheEnds(c.s, c)
+  // `last`: the timer for this very moment fired already.
+  if (!c.opt.statusLine || !c.opt.statusCache || !c.interactive || end === null || end === last || end <= now() || c.s.contextTokens < CACHE_SHOW_TOKENS) return
+  c.cacheTimer = $.clock.after(end - now() + 1000, () => {
+    c.cacheTimer = null
+    if (c.idle) void atRest($, c, end).catch(() => {})
+  })
+}
+
+/** The person wrote, or a turn runs: the cache is in use, so nothing is said about it. */
+function working(c: Ctx) {
+  c.idle = false
+  c.cacheTimer?.cancel()
+  c.cacheTimer = null
 }
 
 /** Off by default: asks a small model about a new task the rules are unsure of. */
@@ -1593,7 +1633,8 @@ export const register: Register = (on, options) => {
     stretch: options.stretch === 'on' || options.stretch === 'off' ? options.stretch : 'auto',
     feedback: options.feedback !== false,
     versionCheck: options.versionCheck !== false,
-    explore: options.explore === 'on' ? 'on' : 'off',
+    trials: options.trials === false ? 'off' : 'on',
+    statusCache: options.statusCache !== false,
   }
   const c: Ctx = {
     peers: [],
@@ -1642,6 +1683,8 @@ export const register: Register = (on, options) => {
     lastWrongIssue: null,
     rates: null,
     costRun: { key: String(Date.now()), ours: 0, base: null, requests: 0 },
+    idle: false,
+    cacheTimer: null,
   }
   current = c
 
@@ -1733,6 +1776,7 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => {
     if (e.command || e.isMeta) return next(e)
+    working(c)
     const result = await safe($, c, 'prompt', null, async () => {
       const r = onPrompt(c.s, e.text, env(c))
       c.s = r.state
@@ -1825,12 +1869,14 @@ export const register: Register = (on, options) => {
   on('turn.step', async function* ($, e, next) {
     let input = e
     let requested: Tier | null = null
+    if (!e.agentId) working(c)
     if (!e.agentId && c.s.mode !== 'off' && c.errors < MAX_ERRORS) {
       try {
         const own = tierOf(e.model)
         if (own) {
           c.s = { ...c.s, baseTier: own, baseEffort: typeof e.effort === 'string' ? e.effort : null }
           const a = applied(c.s, env(c))
+          if (a && c.s.mode === 'on') c.s = noteLift(c.s, env(c), { tier: a.tier, effort: typeof e.effort === 'number' ? 'max' : a.effort })
           requested = own
           if (a && c.s.mode === 'on' && typeof e.effort !== 'number') {
             // The team's exact model where it chose one (on the Anthropic API; clouds take the tier's alias).
@@ -1870,6 +1916,7 @@ export const register: Register = (on, options) => {
         c.s = { ...c.s, notes: [] }
         const u = await $.session.usage().catch(() => null)
         checkCost(c, (u as any)?.cost)
+        c.s = withCacheInfo(c.s, (u as any)?.promptCache)
         if (u?.rateLimits?.length) {
           c.s = recordQuota(c.s, now(), u.rateLimits)
           logReading(c, u.rateLimits)
@@ -1887,6 +1934,12 @@ export const register: Register = (on, options) => {
         show($, c)
       })
     }
+    return r
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const r = await next(e)
+    if (!e.agentId) await safe($, c, 'turn end', undefined, () => atRest($, c))
     return r
   })
 

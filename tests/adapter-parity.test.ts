@@ -8,7 +8,7 @@ import { createAdapter, type IO } from '../adapters/opencode/adapter'
 import { createProxy, DEFAULT_PROXY } from '../proxy/handler'
 import { emptyLearned, type Learned, recordOutcome, shiftFor } from '../core/learn'
 import { EFFORTS, TIERS } from '../core/models'
-import { PROVIDER_TABLES, type ProviderId } from '../core/providers'
+import { PROVIDER_IDS, PROVIDER_TABLES, type ProviderId } from '../core/providers'
 
 const NOW = Date.parse('2026-12-14T12:00:00Z')
 const REPO = { name: 'app', files: null, teamRules: null }
@@ -504,7 +504,7 @@ const PLANNED: [string, number][] = [
   ['now add a test for the loader that covers a plugin failing to load, a plugin with a missing manifest, and two plugins registering the same command; make sure each case reports a clear error to the person instead of crashing, and keep the existing tests passing. Use the fixtures folder for the sample plugins.', 60 * MIN],
 ]
 
-test('effort per message as in Claude Code: planning one level up until the plan is approved, progress questions low, the pace one step', () => {
+test('effort per message as in Claude Code: planning one level up until the plan is approved, progress questions low, quick replies one step lower', () => {
   const want = pluginTurns(PLANNED)
   // The plugin's sequence moves: planning above building, a quick reply below.
   expect(new Set(want).size).toBeGreaterThan(1)
@@ -519,7 +519,7 @@ test('effort per message as in Claude Code: planning one level up until the plan
     // A message's own effort is for that message: the task keeps the build level.
     expect(c.task!.pick.need).toBe(want[1]!)
   }
-  // The pace rule on the message that starts a task: a long message after a long pause runs one step higher, for that message only.
+  // A long message after a long pause runs at the task's own effort: its length says nothing about how hard the work is.
   const LONG = 'write a loader test that covers a plugin failing to load, a plugin with a missing manifest, a manifest with an unknown field, and two plugins registering the same command. Make sure each case reports a clear error to the person instead of crashing the host, that the error names the plugin and the file, and that the other plugins still load. Keep the existing tests passing, use the fixtures folder for the sample plugins, and keep each case in its own test so a failure points at one cause.'
   expect(LONG.length).toBeGreaterThan(400)
   const paced = pluginTurns([['what does the retry helper in the queue module do', 0], [LONG, 60 * MIN], ['ok', 61 * MIN]])
@@ -528,7 +528,7 @@ test('effort per message as in Claude Code: planning one level up until the plan
   p = onUserText(p, LONG, sp, NOW + 60 * MIN).conversation
   expect(currentPick(p, sp)!.need).toBe(paced[1]!)
   const quiet = pluginTurns([[LONG, 0]])
-  expect(paced[1]).not.toBe(quiet[0])
+  expect(paced[1]).toBe(quiet[0]!)
   expect(p.task!.pick.need).toBe(quiet[0]!)
   // Risky work keeps its floor: a progress question on a migration stays at high.
   const risky = pluginTurns([[MIGRATION, 0], ['any update?', 5 * MIN]])
@@ -967,6 +967,33 @@ test('stretch mode, turned on: the plugin\'s routine work one step cheaper, in e
   expect(onUserText(newConversation('openai'), CODING, base('openai'), NOW).pick!.need).toBe(pluginStretch(CODING, 'off').need)
 })
 
+test('a trial the person raised, or one a failed check rescued, teaches as in Claude Code', () => {
+  let learned = emptyLearned()
+  for (let i = 0; i < 12; i++) learned = recordOutcome(learned, 'app', 'coding', 0, 'good', 0.1, false, NOW - 1000)
+  const st = base('anthropic', { learned, rand: () => 0 })
+  const start = () => onUserText(newConversation('anthropic'), CODING, st, NOW).conversation
+  const use = (c: ReturnType<typeof start>, n: number) => {
+    for (let i = 0; i < n; i++) c = onUsage(c, null, { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0 })
+    return c
+  }
+  const teaches = (c: ReturnType<typeof start>) => {
+    const f = finishOpen(onCommand(c, 'npm test', false)).finished!
+    expect(f.task.kept!.task.trial).toBe(true)
+    return learnFinished(f, finishedRecords(f, st, NOW + 2).receipt, st, learned, NOW + 2)?.starts['app|coding']?.byShift['-1'] ?? null
+  }
+  expect(teaches(use(start(), 9))).toMatchObject({ n: 1, good: 1, bad: 0 })
+  // Raised with a pin, it did not run cheaper throughout: nothing is learned about the cheaper start.
+  expect(teaches(use(onUserText(use(start(), 2), 'm:high continue', st, NOW + 1).conversation, 9))).toBeNull()
+  // A pin no higher than the pick changes nothing.
+  expect(teaches(use(onUserText(use(start(), 2), 'm:low continue', st, NOW + 1).conversation, 9))).toMatchObject({ good: 1 })
+  // Rescued by a failed check it counts as not enough, also when it was short.
+  for (const n of [2, 9]) {
+    const c = use(start(), n)
+    const kept = { ...c.task!.kept!, task: { ...c.task!.kept!.task, escalations: 1 } }
+    expect(teaches({ ...c, task: { ...c.task!, escalations: 1, kept } })).toMatchObject({ good: 0, bad: 1 })
+  }
+})
+
 test('stretch mode: the plugin\'s note once per conversation, in each tool\'s terms; the receipt says it ran stretched', () => {
   const plugin = pluginStretch(CODING, 'on').notes.find((n) => n.startsWith('ModelMancer: stretch mode'))!
   for (const [tool, off] of [['opencode', '"stretch": "off"'], ['gemini-cli', 'MODELMANCER_STRETCH=off'], ['proxy', '--stretch off']] as const) {
@@ -990,10 +1017,47 @@ test('stretch mode: the plugin\'s note once per conversation, in each tool\'s te
   expect(notesFor(o.conversation, o.pick).notes[0]).toContain('Routine work would run one step cheaper')
 })
 
+test('a cheaper start counts as cheaper only where this tool really ran a cheaper model or effort, as in Claude Code', () => {
+  const learned: Learned = { ...emptyLearned(), starts: { 'app|coding': { shift: -1, byShift: { '-1': { n: 20, good: 20, bad: 0, usd: 1 } }, changedAt: 0, why: '' } } }
+  let cheaper = 0
+  let same = 0
+  for (const provider of PROVIDER_IDS) {
+    for (const [tool, over] of [['opencode', {}], ['proxy', {}], ['gemini-cli', { fixedEffort: 'high' }], ['opencode', { effort: 'high' }]] as [Settings['tool'], Partial<Settings>][]) {
+      const st = base(provider, { tool, ...over, stretch: 'on' })
+      const a = onUserText(newConversation(provider), CODING, st, NOW)
+      const b = onUserText(newConversation(provider), CODING, { ...st, stretch: 'off' }, NOW)
+      if (!a.pick || !b.pick) continue
+      const changed = `${a.pick.model} ${a.pick.effort}` !== `${b.pick.model} ${b.pick.effort}`
+      if (changed) cheaper++
+      else same++
+      const used = onUsage(onUsage(onUsage(a.conversation, a.pick.model, { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 }), a.pick.model, null), a.pick.model, null)
+      const f = finishOpen(used).finished!
+      expect(finishedRecords(f, st, NOW).receipt!.stretched === true).toBe(changed)
+      expect((notesFor(a.conversation, a.pick).notes.join(' ').includes('stretch mode'))).toBe(changed)
+      if (provider === 'anthropic') expect(a.pick.learn!.level).toBe(changed ? -1 : 0)
+    }
+  }
+  // Both happen: some providers have a cheaper setting that still fits, others do not.
+  expect(cheaper).toBeGreaterThan(0)
+  expect(same).toBeGreaterThan(0)
+  // A learned cheaper start is the same, and the person's own pin cancels it.
+  const st = base('anthropic', { learned })
+  expect(onUserText(newConversation('anthropic'), CODING, st, NOW).pick!.learn!.level).toBe(-1)
+  const pinnedHigh = onUserText({ ...newConversation('anthropic'), pinEffort: 'high' }, CODING, st, NOW)
+  expect(pinnedHigh.pick!.effort).toBe('high')
+  expect(pinnedHigh.conversation.task!.pick.learn!.level).toBe(0)
+  // The command: its receipt says stretch only when the pick changed.
+  for (const vendor of ['claude', 'openai', 'google'] as const) {
+    const on = routeCommand(CODING, { ...DEFAULT_OPTIONS, vendor, repo: false, stretch: 'on' }, REPO, null, NOW, null, { keep: true })
+    const off = routeCommand(CODING, { ...DEFAULT_OPTIONS, vendor, repo: false, stretch: 'off' }, REPO, null, NOW, null, { keep: true })
+    expect(routeReceipt(on, NOW)?.stretch).toBe(`${on.model} ${on.effort}` !== `${off.model} ${off.effort}`)
+  }
+})
+
 // ---------------------------------------------------------------------------------------------
 // modelmancer route (Antigravity, Kiro): the plugin's risk reminders and an add-on's team rules.
 
-import { DEFAULT_OPTIONS, render as renderRoute, route as routeCommand } from '../cli/route'
+import { DEFAULT_OPTIONS, render as renderRoute, route as routeCommand, routeReceipt } from '../cli/route'
 import type { TeamPolicy } from '../core/policy'
 
 test('route: the plugin\'s risk reminders for the task, in the text and JSON output (never in the flags a tool is started with)', () => {

@@ -58,6 +58,8 @@ export function receiptText(r: Receipt, costs = true): string {
     costs ? `  ${plural(u.requests, 'request')} · ${k(u.input + u.cacheRead + u.cacheWrite)} tokens read, ${k(u.output)} written · ≈ ${usd(u.usd)} at API prices` : `  ${plural(u.requests, 'request')} · tokens and cost not known here`,
   ]
   if (r.observed) lines.push(`  ModelMancer only watched: its pick, ${claudeLabel(r.chosen)}, would have cost ≈ ${usd((r.pickUsd ?? u.usd) + (r.helperUsd ?? 0))} ${AT_API_PRICES}`)
+  if (r.trial) lines.push('  a trial: started one step cheaper than usual, to see whether that is enough')
+  if (r.redoes) lines.push(`  fixed files of task ${r.redoes.id}`)
   if (r.short) lines.push('  short turn: kept here, not used for learning or estimates')
   if (r.helperUsd) lines.push(`  helper agents: ≈ ${usd(r.helperUsd)} more at API prices`)
   if (r.rival) lines.push(`  alternative considered: ${r.rival}`)
@@ -215,6 +217,14 @@ export interface WeekSums {
    * count in usd and baselineUsd alike; pickUsd is what its picks would have cost.
    */
   observed: { n: number; usd: number; pickUsd: number }
+  /**
+   * Work done again: tasks that fixed the files of an earlier task that ran cheaper than the person's
+   * own setting. The setting might not have needed them, so they count as spent and get no baseline:
+   * a saving is what is left after them. Fixes after other tasks count as ordinary work.
+   */
+  redone: { n: number; usd: number }
+  /** Trials of a cheaper start, and how many of them went well or badly. */
+  trials: { n: number; good: number; bad: number }
 }
 
 /** "5 went well · 1 went badly · 3 no clear outcome (1 found later) · 2 rated by you". */
@@ -234,13 +244,16 @@ export function costLine(s: WeekSums): string[] {
   if (!applied) return [`${plural(s.tasks, 'task')} · ${usd(s.usd)} ${AT_API_PRICES}`, watched!]
   const base = s.baselineUsd - s.observed.usd
   const spent = s.usd - s.observed.usd
-  const main = `${plural(s.observed.n ? applied : s.tasks, 'task')}${s.observed.n ? ' with its picks' : ''} · ${usd(spent)} ${AT_API_PRICES} · ${than(spent, base)} your own setting (≈ ${usd(base)})`
+  const against = !s.redone.n ? `${than(spent, base)} your own setting (≈ ${usd(base)})`
+    : base < 0.005 ? `all for fixing earlier cheaper work, so it comes off what that saved`
+    : `${than(spent, base)} your own setting (≈ ${usd(base)}), with ${usd(s.redone.usd)} for fixing earlier cheaper work counted against it`
+  const main = `${plural(s.observed.n ? applied : s.tasks, 'task')}${s.observed.n ? ' with its picks' : ''} · ${usd(spent)} ${AT_API_PRICES} · ${against}`
   return watched ? [main, watched] : [main]
 }
 
 /** Sums of the receipts that ended in [from, to). Short turns count for cost, not for outcomes. */
 export function weekSums(receipts: readonly Receipt[], from: number, to: number): WeekSums {
-  const s: WeekSums = { tasks: 0, usd: 0, baselineUsd: 0, raised: { n: 0, usd: 0, by: {} }, lowered: { n: 0, usd: 0 }, good: 0, bad: 0, unknown: 0, helperUsd: 0, cacheRead: 0, tokens: 0, stretched: 0, feedback: 0, observed: { n: 0, usd: 0, pickUsd: 0 } }
+  const s: WeekSums = { tasks: 0, usd: 0, baselineUsd: 0, raised: { n: 0, usd: 0, by: {} }, lowered: { n: 0, usd: 0 }, good: 0, bad: 0, unknown: 0, helperUsd: 0, cacheRead: 0, tokens: 0, stretched: 0, feedback: 0, observed: { n: 0, usd: 0, pickUsd: 0 }, redone: { n: 0, usd: 0 }, trials: { n: 0, good: 0, bad: 0 } }
   for (const r of receipts) {
     if (r.endedAt < from || r.endedAt >= to) continue
     const cost = r.usage.usd + (r.helperUsd ?? 0)
@@ -250,13 +263,18 @@ export function weekSums(receipts: readonly Receipt[], from: number, to: number)
     // Watched (observe mode): it ran on the person's own setting, so that is the baseline, whatever an
     // older receipt stored (before 0.5.6 a watched task's baseline was scaled the wrong way).
     const base = r.observed ? cost : (Number.isFinite(r.baselineUsd) && r.baselineUsd > 0 ? r.baselineUsd : r.usage.usd) + (r.helperUsd ?? 0)
-    s.baselineUsd += base
+    const redone = !r.observed && !!r.redoes && ranCheaper(receipts, r)
+    s.baselineUsd += redone ? 0 : base
+    if (redone) {
+      s.redone.n += 1
+      s.redone.usd += cost
+    }
     if (r.observed) {
       s.observed.n += 1
       s.observed.usd += cost
       s.observed.pickUsd += (Number.isFinite(r.pickUsd) ? r.pickUsd! : r.usage.usd) + (r.helperUsd ?? 0)
     }
-    const diff = r.observed ? 0 : cost - base
+    const diff = r.observed || redone ? 0 : cost - base
     if (diff > 0.005) {
       s.raised.n += 1
       s.raised.usd += diff
@@ -270,9 +288,19 @@ export function weekSums(receipts: readonly Receipt[], from: number, to: number)
     s.cacheRead += r.usage.cacheRead
     s.tokens += r.usage.input + r.usage.output + r.usage.cacheRead + r.usage.cacheWrite
     if (r.stretched) s.stretched += 1
+    if (r.trial) {
+      s.trials.n += 1
+      if (r.outcome !== 'unknown') s.trials[r.outcome] += 1
+    }
     if (r.feedback) s.feedback += 1
   }
   return s
+}
+
+/** Whether the task that `r` had to fix ran cheaper than the person's own setting would have. Not known any more: no. */
+function ranCheaper(receipts: readonly Receipt[], r: Receipt): boolean {
+  const e = receipts.find((x) => x.id === r.redoes!.id && x.endedAt === r.redoes!.endedAt && x.repo === r.repo)
+  return !!e && !e.observed && Number.isFinite(e.baselineUsd) && e.baselineUsd - e.usage.usd > 0.005
 }
 
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0)
@@ -312,6 +340,8 @@ export function weekReport(receipts: readonly Receipt[], learned: Learned, now: 
       out.push(`Raised for quality: ${plural(week.raised.n, 'task')} (+${usd(week.raised.usd)}): ${top}`)
     }
     if (week.lowered.n) out.push(`Run cheaper: ${plural(week.lowered.n, 'task')} (−${usd(week.lowered.usd)})${week.stretched ? `, ${week.stretched} in stretch mode` : ''}`)
+    if (week.redone.n) out.push(`Done again: ${plural(week.redone.n, 'task')} (${usd(week.redone.usd)}) fixed files of earlier tasks that had run cheaper`)
+    if (week.trials.n) out.push(`Tried a cheaper start: ${plural(week.trials.n, 'task')} (${week.trials.good} ${OUTCOME_WORDS.good}, ${week.trials.bad} ${OUTCOME_WORDS.bad})`)
     out.push(`Outcomes: ${outcomeLine(week, opts.rework)}`)
     const changes = learnedLines(learned, start)
     if (changes.length) out.push('Learned this week:', ...changes.slice(0, 5).map((l) => `  ${l}`))

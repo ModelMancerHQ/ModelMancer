@@ -561,7 +561,9 @@ export function tallyReceipts(receipts: readonly Receipt[], now: number): Eviden
     if (!fresh && !undone) continue
     // Start-level cells (categories): outcome known, and not a short turn that went well; never a
     // watched task, which ran on the person's own setting and not at the pick's start level.
-    if (r.observed !== true && r.outcome !== 'unknown' && (r.short !== true || r.outcome === 'bad') && typeof r.shift === 'number' && SHIFTS.includes(r.shift as never) && CATEGORIES.includes(r.category)) {
+    // Nor one from before 0.5.11 at the cheaper level: it ran the usual model and effort (learn.ts withoutUntested).
+    const tested = typeof r.shift === 'number' && (r.shift >= 0 || r.cheaper === true)
+    if (r.observed !== true && r.outcome !== 'unknown' && (r.short !== true || r.outcome === 'bad') && tested && SHIFTS.includes(r.shift as never) && CATEGORIES.includes(r.category)) {
       const cat = ((out.cats[r.category] ??= {})[String(r.shift)] ??= emptyTally())
       bump(cat, r, fresh, undone, r.outcome === 'bad')
     }
@@ -1098,6 +1100,17 @@ export function publishable(parent: ReadonlySet<string>, children: ReadonlyMap<s
   return shown.map((x) => x.k).sort()
 }
 
+/**
+ * The first release whose cheaper starts (a learned one, or stretch mode) really run cheaper. What
+ * earlier installs send about the cheaper level comes from tasks at the usual one, so it is left out.
+ */
+const CHEAPER_SINCE = [0, 5, 11]
+export function ranCheaper(version: string): boolean {
+  const v = version.split('.').map(Number)
+  for (let i = 0; i < CHEAPER_SINCE.length; i++) if ((v[i] ?? 0) !== CHEAPER_SINCE[i]) return (v[i] ?? 0) > CHEAPER_SINCE[i]!
+  return true
+}
+
 /** Categories whose default start is already the safety floor: the community never lowers them. */
 const FLOOR_CATEGORIES: readonly Category[] = ['security', 'debugging', 'architecture', 'reasoning', 'orchestration']
 
@@ -1132,7 +1145,7 @@ export function aggregate(contribs: Contribution[], generated: string, opts = { 
   const cats: CommunityDefaults['cats'] = {}
   for (const category of CATEGORIES) {
     const cell = (shift: number) => {
-      const rows = list.map((c) => rowOf(c.cats[category]?.[String(shift)])).filter((x): x is Cell => !!x)
+      const rows = list.filter((c) => shift >= 0 || ranCheaper(c.version)).map((c) => rowOf(c.cats[category]?.[String(shift)])).filter((x): x is Cell => !!x)
       rows.sort((a, b) => a.bad / a.n - b.bad / b.n)
       const trim = Math.floor(rows.length * 0.1)
       const kept = rows.slice(trim, rows.length - trim)
@@ -1206,7 +1219,7 @@ export function aggregate(contribs: Contribution[], generated: string, opts = { 
   const stretchUnsafe: Category[] = []
   const insights: Insights = { stretch: {}, review: {}, feedback: {}, nudge: { shown: 0, followed: 0, installs: 0 } }
   for (const category of CATEGORIES) {
-    const rows = list.map((c) => rowOf(c.features?.stretch?.[category])).filter((x): x is Cell => !!x)
+    const rows = list.filter((c) => ranCheaper(c.version)).map((c) => rowOf(c.features?.stretch?.[category])).filter((x): x is Cell => !!x)
     if (!rows.length) continue
     rows.sort((a, b) => a.bad / a.n - b.bad / b.n)
     const trim = Math.floor(rows.length * 0.1)

@@ -18,6 +18,8 @@ import {
   defaultChanges,
   emptyFeatureCounts,
   hasCounts,
+  ranCheaper,
+  tallyReceipts,
   validContribution,
   validDefaults,
   validFeatureCounts,
@@ -378,7 +380,7 @@ test('community: feature cells are added with noise, validated strictly, and sto
 })
 
 test('community: pooled stretch outcomes mark a kind of work unsafe for stretch, and that is a proposal', () => {
-  const list = Array.from({ length: 30 }, (_, i) => ({ ...buildContribution(emptyLearned(), meta(i), noNoise), features: { stretch: { coding: { n: 10, good: 6, bad: 4 }, writing: { n: 10, good: 10, bad: 0 } }, review: { cheaper: { n: 2, issues: 1 } }, feedback: { 'good|up': 3, 'good|down': 1 }, why: { coding: { 'too-weak': 1 } }, nudge: { shown: 2, followed: 1 } } }))
+  const list = Array.from({ length: 30 }, (_, i) => ({ ...buildContribution(emptyLearned(), { ...meta(i), version: '0.5.11' }, noNoise), features: { stretch: { coding: { n: 10, good: 6, bad: 4 }, writing: { n: 10, good: 10, bad: 0 } }, review: { cheaper: { n: 2, issues: 1 } }, feedback: { 'good|up': 3, 'good|down': 1 }, why: { coding: { 'too-weak': 1 } }, nudge: { shown: 2, followed: 1 } } }))
   const d = aggregate(list, '2026-12-10')
   expect(d.stretchUnsafe).toEqual(['coding'])
   expect(d.insights?.stretch.writing?.bad).toBe(0)
@@ -399,6 +401,20 @@ test('community: pooled stretch outcomes mark a kind of work unsafe for stretch,
   expect(lines).toContain('fresh-session nudge: shown 60 times, followed 50%')
   // Too few installs: nothing unsafe yet.
   expect(aggregate(list.slice(0, 10), '2026-12-10').stretchUnsafe).toBeUndefined()
+  // Versions before 0.5.11 ran stretched tasks at the usual model and effort: theirs says nothing.
+  expect(aggregate(list.map((c) => ({ ...c, version: '0.5.10' })), '2026-12-10').stretchUnsafe).toBeUndefined()
+})
+
+test('community: what older versions send about the cheaper level is left out, and the rest counts', () => {
+  const from = (version: string) => (i: number) => ({ ...buildContribution(emptyLearned(), { ...meta(i), version }, noNoise), cats: { coding: { '0': { n: 20, good: 20, bad: 0 }, '-1': { n: 20, good: 8, bad: 12 } } } })
+  // From 0.5.11 on the cheaper level really ran cheaper, and went wrong: the start stays.
+  expect(aggregate(Array.from({ length: 30 }, (_, i) => from('0.5.11')(i)), '2026-12-10').cats.coding).toMatchObject({ shift: 0, tasks: 480 })
+  // Before, the same cells came from tasks at the usual level.
+  expect(aggregate(Array.from({ length: 30 }, (_, i) => from('0.5.10')(i)), '2026-12-10').cats.coding).toMatchObject({ shift: -1, tasks: 480 })
+  for (const [v, yes] of [['0.5.10', false], ['0.5.11', true], ['0.5.12', true], ['0.6.0', true], ['1.0.0', true], ['0.4.99', false]] as const) expect(ranCheaper(v)).toBe(yes)
+  const old = { id: 1, category: 'coding', outcome: 'good', startedAt: NOW - HOUR, endedAt: NOW - 1000, repo: 'demo', chosen: 'opus medium', shift: -1, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, usd: 1, requests: 5 } } as unknown as Receipt
+  expect(tallyReceipts([old], NOW).cats.coding?.['-1']).toBeUndefined()
+  expect(tallyReceipts([{ ...old, cheaper: true }], NOW).cats.coding?.['-1']?.tasks).toBe(1)
 })
 
 // --- 6. The observe-mode nudge ----------------------------------------------------------------

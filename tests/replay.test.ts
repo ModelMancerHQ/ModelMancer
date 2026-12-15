@@ -336,7 +336,7 @@ test('/mancer replay: an internal error is reported and changes nothing', async 
   expect(s.text).toContain('mode: watching')
 })
 
-test('explore setting: observe mode with explore on changes nothing', { options: { explore: 'on' } }, async ($, on) => {
+test('an old setting that is gone (explore) and trials change nothing while watching', { options: { explore: 'on', trials: true } }, async ($, on) => {
   const seen: { model: string; effort: unknown }[] = []
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('prompt.submit', (_: any, e: any) => ({ text: e.text }))

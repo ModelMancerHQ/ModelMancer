@@ -38,18 +38,33 @@ export interface StartStats {
 
 export interface Learned {
   version: 1
+  /**
+   * 1: gathered since a cheaper start really runs cheaper (0.5.11). Missing: from before, when the
+   * level below the usual start ran the same model and effort; see withoutUntested.
+   */
+  tested?: 1
   starts: Record<string, StartStats> // key: `${repo}|${category}`
   vocab: Record<string, number> // hashed feature -> weight (positive: harder)
   vocabUpdates: number
 }
 
-export const emptyLearned = (): Learned => ({ version: 1, starts: {}, vocab: {}, vocabUpdates: 0 })
+export const emptyLearned = (): Learned => ({ version: 1, tested: 1, starts: {}, vocab: {}, vocabUpdates: 0 })
 
 export const DECAY = 0.97 // per task recorded in the same bucket: about half weight after 23 tasks
 export const MIN_TASKS_UP = 8
 export const MIN_TASKS_DOWN = 15
 export const BAD_RATE_UP = 0.35
 export const BAD_RATE_DOWN = 0.05
+/** Below the usual start, work goes back up sooner: quality comes first. */
+export const BAD_RATE_BACK = 0.2
+
+/** How often a task that may try a cheaper start does. */
+export const TRIAL_RATE = 0.2
+/** Trials that must have been judged before the start moves down, and the most of them that may have gone badly. */
+export const TRIAL_MIN = 3
+export const TRIAL_BAD_RATE = 0.1
+/** A trial that went badly pauses them until its weight has decayed below this: about a dozen tasks of that kind. */
+export const TRIAL_PAUSE_BAD = 0.7
 
 export const startKey = (repo: string, category: Category) => `${repo}|${category}`
 
@@ -62,6 +77,78 @@ export function shiftFor(l: Learned, repo: string, category: Category): StartSta
   return l.starts[startKey(repo, category)] ?? null
 }
 
+/** Whether the cheaper level held up where it was tried: in trials, or in stretch mode. */
+export const trialsHeld = (e: Pick<Evidence, 'n' | 'bad'> | undefined): boolean => !!e && e.n >= TRIAL_MIN && e.bad / e.n <= TRIAL_BAD_RATE
+
+/**
+ * Whether a kind of work that starts as usual may try a cheaper start now: the usual start has gone
+ * well, and no cheaper one went badly lately. A start already lower passes too: an add-on may hold one
+ * size of the work at the usual start, and only trials can show that size that less is enough.
+ */
+export function trialDue(l: Learned, repo: string, category: Category): boolean {
+  if (NO_DOWNSHIFT.includes(category)) return false
+  const st = shiftFor(l, repo, category)
+  const here = st?.byShift['0']
+  if (!st || st.shift > 0 || !here || here.n < MIN_TASKS_UP || here.bad / here.n > BAD_RATE_DOWN) return false
+  return (st.byShift['-1']?.bad ?? 0) < TRIAL_PAUSE_BAD
+}
+
+type CheaperTask = { cheaper?: boolean; escalations: number; pathRisk: string; pathLabels: readonly string[]; lifted?: boolean }
+
+/** Whether something raised a task after its start: a failed check, a risky file, a change larger than it looked, or the person (a pin, their own higher effort). */
+export const raisedSince = (t: CheaperTask): boolean => t.escalations > 0 || t.pathRisk !== 'normal' || t.pathLabels.includes('large scope') || !!t.lifted
+
+/**
+ * What a finished task says about the level it started at. For one that started cheaper (a trial,
+ * stretch mode, a learned start), a check that had to raise it says the start was not enough, whatever
+ * came of it; raised by its files or the person, it did not run cheaper for long enough to say
+ * anything good.
+ */
+export function startOutcome(t: CheaperTask, outcome: Outcome): Outcome {
+  if (!t.cheaper || outcome === 'bad') return outcome
+  return t.escalations > 0 ? 'bad' : raisedSince(t) ? 'unknown' : outcome
+}
+
+/** What a task's start asked for, and whether it made a difference (core/session.ts Task). */
+export interface StartLevel {
+  learnedShift: number
+  stretch?: number
+  cheaper?: boolean
+}
+
+/** Whether a start one step cheaper was asked for: stretch mode, or a learned cheaper start. */
+export const asksCheaper = (t: StartLevel): boolean => (t.stretch ?? 0) < 0 || t.learnedShift < 0
+
+/** The level asked for: the learned start, one step lower in stretch mode. */
+export const askedLevel = (t: StartLevel): number => t.learnedShift + (t.stretch ?? 0)
+
+/**
+ * The level a task really started at. A cheaper step that changed nothing (the person's own higher
+ * effort, a floor or a pin held it, or there was nothing lower) counts as the level above: it is no
+ * evidence that less is enough, and its work was not done cheaper.
+ */
+export const levelOf = (t: StartLevel): number => askedLevel(t) + (asksCheaper(t) && !t.cheaper ? 1 : 0)
+
+/** Whether stretch mode really made the task cheaper. */
+export const ranStretched = (t: StartLevel): boolean => (t.stretch ?? 0) < 0 && t.cheaper === true
+
+/**
+ * Learning from before a cheaper start really ran cheaper, without what it does not show. Those tasks
+ * ran at the usual model and effort or above, so their good results say nothing about less: the
+ * cheaper starts go back to the usual one, and they and the good record behind them start again.
+ * Results that argue for more care stay.
+ */
+export function withoutUntested(l: Learned): Learned {
+  if (l.tested) return l
+  const starts = Object.fromEntries(
+    Object.entries(l.starts).map(([key, s]) => {
+      const byShift = Object.fromEntries(Object.entries(s.byShift).filter(([k, e]) => Number(k) > 0 || (Number(k) === 0 && e.n > 0 && e.bad / e.n > BAD_RATE_DOWN)))
+      return [key, s.shift < 0 ? { ...s, shift: 0, byShift, why: '' } : { ...s, byShift }]
+    }),
+  )
+  return { ...l, tested: 1, starts }
+}
+
 /**
  * Records a finished task: which shift it started with, whether it went well, what it cost.
  * `risky` work (risky files, risky signals) never teaches a downshift.
@@ -71,8 +158,9 @@ export function recordOutcome(l: Learned, repo: string, category: Category, star
   const key = startKey(repo, category)
   // The first outcome seeds the local start from the shift the task normally starts at (which may
   // be a community default). A stretched task's evidence goes to the level it really ran at, but
-  // never seeds the start: stretch is temporary.
-  const cur: StartStats = l.starts[key] ?? { shift: seedShift, byShift: {}, changedAt: 0, why: '' }
+  // never seeds the start: stretch is temporary. Nor does one task ever seed a cheaper start (a team's
+  // budget or a community default asked for it): that takes trials.
+  const cur: StartStats = l.starts[key] ?? { shift: Math.max(0, seedShift), byShift: {}, changedAt: 0, why: '' }
   const by: Record<string, Evidence> = {}
   for (const [k, e] of Object.entries(cur.byShift)) by[k] = { n: e.n * DECAY, good: e.good * DECAY, bad: e.bad * DECAY, usd: e.usd * DECAY }
   const k = String(startShift)
@@ -85,16 +173,17 @@ export function recordOutcome(l: Learned, repo: string, category: Category, star
   let why = cur.why
   let changedAt = cur.changedAt
   const here = by[String(shift)]
-  if (here && here.n >= MIN_TASKS_UP && here.bad / here.n >= BAD_RATE_UP && shift < 2) {
+  if (here && here.n >= MIN_TASKS_UP && here.bad / here.n >= (shift < 0 ? BAD_RATE_BACK : BAD_RATE_UP) && shift < 2) {
     shift += 1
     why = `${Math.round(here.bad)} of ${Math.round(here.n)} recent ${category} tasks went wrong at the previous start`
     changedAt = now
   } else if (here && here.n >= MIN_TASKS_DOWN && here.bad / here.n <= BAD_RATE_DOWN && shift > (NO_DOWNSHIFT.includes(category) ? 0 : -1) && !risky) {
     // Only step down when the level below has not already proven worse.
     const below = by[String(shift - 1)]
-    if (!below || below.n < MIN_TASKS_UP || below.bad / below.n < BAD_RATE_UP) {
+    // Below the usual start, only where some tasks tried it first and it was enough.
+    if (shift === 0 ? trialsHeld(below) : !below || below.n < MIN_TASKS_UP || below.bad / below.n < BAD_RATE_UP) {
+      why = shift === 0 ? `${Math.round(here.n)} recent ${category} tasks went well, and so did cheaper ones` : `${Math.round(here.n)} recent ${category} tasks went well; trying one level lower`
       shift -= 1
-      why = `${Math.round(here.n)} recent ${category} tasks went well; trying one level lower`
       changedAt = now
     }
   }
@@ -300,7 +389,8 @@ export function validLearned(x: unknown): x is Learned {
  * learned.
  */
 export function mergePeers(own: Learned, peers: readonly Learned[]): Learned {
-  const list = peers.filter(validLearned).slice(0, MAX_PEERS)
+  // A machine on an older version cannot bring back cheaper starts that never ran cheaper.
+  const list = peers.filter(validLearned).slice(0, MAX_PEERS).map(withoutUntested)
   if (!list.length) return own
   const all = [own, ...list]
   const starts: Record<string, StartStats> = {}
@@ -325,5 +415,5 @@ export function mergePeers(own: Learned, peers: readonly Learned[]): Learned {
     const w = Math.max(1, l.vocabUpdates) / weight
     for (const [k, v] of Object.entries(l.vocab)) vocab[k] = Math.max(-3, Math.min(3, (vocab[k] ?? 0) + v * w))
   }
-  return { version: 1, starts, vocab, vocabUpdates: all.reduce((n, l) => n + l.vocabUpdates, 0) }
+  return { version: 1, tested: 1, starts, vocab, vocabUpdates: all.reduce((n, l) => n + l.vocabUpdates, 0) }
 }

@@ -22,7 +22,7 @@
 import { kindOf, ownWords, parseOverrides, readTask } from '../core/classify'
 import { merge as mergeOpinion, type Opinion, opinionModel, promptFor as opinionPrompt, SECOND_OPINION_DEFAULTS, shouldAsk, SYSTEM as OPINION_SYSTEM } from '../core/second'
 import { learnRange, type RangeCals, SHORT_TURN_REQUESTS } from '../core/estimate'
-import { emptyLearned, features, judgeOutcome, type Learned, learnVocabFrom, mergePeers, type OutcomeSignals, outcomeWeight, reasonDirection, recordOutcome, wrongDirection } from '../core/learn'
+import { emptyLearned, features, judgeOutcome, type Learned, learnVocabFrom, mergePeers, type OutcomeSignals, outcomeWeight, reasonDirection, recordOutcome, wrongDirection, startOutcome } from '../core/learn'
 import { type Advice, adviceReview, type Lesson, lessonOf, reworkLesson } from '../core/advice'
 import type { CommunityDefaults } from '../core/community'
 import { EFFORTS, type Effort, MODEL_GENERATION, MODEL_IDS, quality, type Tier, tierOf, TIERS } from '../core/models'
@@ -33,13 +33,13 @@ import { emptyLedger, type Rates, ratesOf, startingRates, taskPercent } from '..
 import { type Plan, PLAN_NAMES, PLANS } from '../core/plan'
 import { isoWeek } from '../core/community'
 import { effortFloorFor, type ModelMaker, policyFloors, type TeamPolicy, teamModelFor, validTeamPolicy } from '../core/policy'
-import { type Forecast, type FinishedRef, LATER_REWORK_MS, mentions, REWORK_MS, soundsLikeFix, STRETCH_AT, commandSignals, reviewVerdict, contextAdvice, defaultEnv, emptyWatched, freshNudge, freshNudgeMemory, type NudgeMemory, nudgeAfterTask, fileRisk, initialState, learnWeight, observeNudge, type ObserveNudgeMemory, observeNudgeMemory, onAgentSpawn, onCommand as engineCommand, onFileChange as engineFileChange, onMainTool as engineMainTool, onPlanTool as enginePlanTool, onPrompt as engineFollowUp, applyRead, type Receipt, normaliseReceipt, teaches, type Usage, type Watched, watchTask } from '../core/session'
+import { atUsualStart, type Forecast, type FinishedRef, LATER_REWORK_MS, mentions, REWORK_MS, soundsLikeFix, STRETCH_AT, commandSignals, reviewVerdict, contextAdvice, defaultEnv, emptyWatched, freshNudge, freshNudgeMemory, type NudgeMemory, nudgeAfterTask, fileRisk, initialState, learnWeight, observeNudge, type ObserveNudgeMemory, observeNudgeMemory, onAgentSpawn, onCommand as engineCommand, onFileChange as engineFileChange, onMainTool as engineMainTool, onPlanTool as enginePlanTool, onPrompt as engineFollowUp, applyRead, type Receipt, normaliseReceipt, teaches, type Usage, type Watched, watchTask, planTask, ranStretched, writtenTtl } from '../core/session'
 import { parseTeamRules, type PathRisk } from '../core/paths'
 import { planStepsFrom } from '../core/scope'
 import { type CommitReviewMode, diffId, needsReview, type ReviewDecision, reviewRequest } from '../core/review'
 import { COMMUNITY_DEFAULTS } from '../core/community-defaults'
 import { currentPicks, modelVerdict, newModels, tableModels, verdictText } from '../core/verdict'
-import { DEFAULT_OPTIONS, type KeptTask, type Options, replan, type RepoFacts, route, type RouteResult, workLabel } from '../cli/route'
+import { type Chat, DEFAULT_OPTIONS, type KeptTask, type Options, replan, type RepoFacts, route, type RouteResult, STRETCH_NOTE, workLabel } from '../cli/route'
 import { AT_API_PRICES, pickLabel, plural, range } from '../core/words'
 import type { ToolId } from '../cli/tools'
 
@@ -62,6 +62,10 @@ export interface Settings {
    * person stated a Claude plan and a pooled rate for it exists, else not.
    */
   stretch?: 'auto' | 'on' | 'off'
+  /** Trials of a cheaper start for Claude picks, as in Claude Code (core/session.ts trialWanted); off: nothing learned starts work cheaper. Default on. */
+  trials?: 'on' | 'off'
+  /** Their random source (tests pass their own). */
+  rand?: () => number
   /** The weekly limit estimated from the stated plan and the receipts (planEstimate); null without a plan or pooled rate. */
   limits?: PlanEstimate | null
   /**
@@ -198,6 +202,8 @@ export interface Task {
    * failing checks go through the plugin's handlers and re-plan the pick (carryOn).
    */
   kept?: KeptTask
+  /** It fixes files of an earlier task, which had to be done again (core/session.ts Receipt.redoes). */
+  redoes?: { id: number; endedAt: number }
   /** The team's model and effort the task's last request ran on (for the receipt and the outcome record). */
   team?: { model: string; effort: Effort }
   /** Older conversations: a check kept failing on the team's model, which is over for this task. */
@@ -223,7 +229,7 @@ export interface Conversation {
   nextId: number
   /** The plugin's notes on Claude's scale, waiting for the adapter to show them (notesFor). */
   notes?: string[]
-  /** When the person last wrote (for the plugin's pace rule: quick replies lower effort, a long pause before a long message raises it). */
+  /** When the person last wrote (for the plugin's pace rule: quick replies lower effort). */
   lastPromptAt?: number
   /**
    * What the plugin attaches for the model mid-task (a risk reminder when a risky file is first
@@ -233,6 +239,10 @@ export interface Conversation {
   context?: string[]
   /** The last request's prompt size in tokens (input, cache reads and writes): what each request re-reads. */
   contextTokens?: number
+  /** When the last main request was answered, by which model, and how long what it cached is kept (Claude): what a switch costs. */
+  lastRequestAt?: number
+  served?: string
+  cacheTtlMs?: number
   /** The fresh-session advice's memory (core/session.ts NudgeMemory): its quiet hour and quiet week, per conversation. */
   nudge?: NudgeMemory
   /** The last task finished in this conversation, with its files: the same files fixed soon after mean rework. */
@@ -297,31 +307,37 @@ export function learningOf(read: (() => { peers: readonly Learned[]; advice: Adv
 /** This machine's learned starts for Claude picks, merged with the peers' (core/learn.ts mergePeers) for decisions only. */
 const learnedFor = (st: Settings) => (st.provider !== 'anthropic' ? null : st.peers?.length ? mergePeers(st.learned ?? emptyLearned(), st.peers) : st.learned ?? null)
 
+/** The conversation's size and its warm cache, for pricing a switch as Claude Code does. Without a known request (Gemini CLI, a new one): none. */
+function chatOf(c: Conversation): Chat | null {
+  if (c.provider !== 'anthropic' || !c.lastRequestAt || !c.contextTokens) return null
+  const role = c.served ? providerModel('anthropic', c.served)?.role ?? null : null
+  return role ? { contextTokens: c.contextTokens, currentTier: role, lastMainRequestAt: c.lastRequestAt, cacheTtlMs: c.cacheTtlMs ?? null } : null
+}
+
 /** What the planner takes besides the task, as Claude Code gives it (core/session.ts Env). */
-const moreFor = (st: Settings) => ({ learned: learnedFor(st), ranges: st.ranges ?? null, advice: st.provider === 'anthropic' ? st.advice ?? null : null, community: st.defaults ?? null })
+const moreFor = (st: Settings, c?: Conversation) => ({ trials: st.trials ?? ('on' as const), rand: st.provider === 'anthropic' ? st.rand ?? Math.random : undefined, chat: c ? chatOf(c) : null, learned: learnedFor(st), ranges: st.ranges ?? null, advice: st.provider === 'anthropic' ? st.advice ?? null : null, community: st.defaults ?? null })
 
 /** The engine's pick for a task, from the provider's own table. Null when it has nothing to offer. */
 export function pickTask(text: string, st: Settings, now: number): TurnPick | null {
-  return planned(text, st, now)?.taskPick ?? null
+  return planned(text, st, now)?.pick ?? null
 }
 
 /**
- * The pick for the message that starts a task, the task's own pick (without this message's pace
- * step), the plugin's task to keep for it (without the text) and what it attaches for the model.
+ * The pick for the message that starts a task, the plugin's task to keep for it (without the text)
+ * and what it attaches for the model.
  */
-function planned(text: string, st: Settings, now: number, previous: number | null = null): { pick: TurnPick; taskPick: TurnPick; kept: KeptTask | null; context: string[]; stretchNote: string | null } | null {
-  const r = route(text, optionsFor(st), st.repo, null, now, st.outcomes, { ...moreFor(st), keep: true, lastPromptAt: previous ?? 0 })
+function planned(text: string, st: Settings, now: number, c?: Conversation): { pick: TurnPick; kept: KeptTask | null; context: string[]; stretchNote: string | null } | null {
+  const r = route(text, optionsFor(st), st.repo, null, now, st.outcomes, { ...moreFor(st, c), keep: true })
   const pick = toPick(r, st)
   if (!pick) return null
-  const taskPick = (r.forTask && toPick(r.forTask, st)) || pick
   const context = [...(allows(st, 'reminders') ? r.context?.reminders ?? [] : []), ...(allows(st, 'delegation') && r.context?.split ? [r.context.split] : [])]
   // The plugin's stretch note, in this tool's terms (route reads the task as on mode does).
-  const said0 = (r.startNotes ?? []).find((n) => n.startsWith('ModelMancer: stretch mode'))
+  const said0 = (r.startNotes ?? []).find((n) => n.startsWith(STRETCH_NOTE))
   // Turned on by the limit estimate: the note says why, as the plugin's says it from a forecast.
   const why = stretchFor(st).why
   const said = said0 && why ? said0.replace('stretch mode, turned on.', `stretch mode, ${why}.`) : said0
   const stretchNote = said ? inTool(st.mode === 'on' ? said : said.replace('Routine work runs', 'Routine work would run'), st.tool) : null
-  return { pick, taskPick, kept: r.kept ?? null, context, stretchNote }
+  return { pick, kept: r.kept ?? null, context, stretchNote }
 }
 
 /** Whether text for the model of this kind is sent: on mode, and not turned off (as the plugin's options). */
@@ -336,7 +352,7 @@ function carryOn(c: Conversation, st: Settings, now: number, f: Parameters<typeo
   const t = c.task
   if (!t?.kept) return c
   const s = { ...st, provider: c.provider }
-  const r = replan(t.kept, optionsFor(s), s.repo, now, s.outcomes, moreFor(s), f)
+  const r = replan(t.kept, optionsFor(s), s.repo, now, s.outcomes, moreFor(s, c), f)
   if (!r) return c
   const notes = [...(c.notes ?? []), ...r.notes].slice(-10)
   const context = [...(c.context ?? []), ...r.context].slice(-5)
@@ -822,7 +838,7 @@ export function onUserText(c0: Conversation, text: string | null, st0: Settings,
     }
     c.task = task
     if (words && (!c.pick || kind === 'new-task')) {
-      const pl = planned(words, { ...st, provider: c.provider }, now, previous)
+      const pl = planned(words, { ...st, provider: c.provider }, now, c)
       if (pl) {
         context = pl.context
         const previousTask = c.task
@@ -834,7 +850,7 @@ export function onUserText(c0: Conversation, text: string | null, st0: Settings,
           else delete c.lastFinished
         }
         c.pick = pl.pick
-        c.task = { id: c.nextId, startedAt: now, pick: pl.taskPick, usage: zero(), signals: noSignals(), escalations: 0, helpers: 0, files: [], startEstimate: pl.taskPick.estimate ?? null, startRequests: pl.taskPick.requests ?? null, ...(pl.kept ? { kept: pl.kept } : {}), ...(c.provider === 'anthropic' ? { features: features(words).slice(0, 400) } : {}), ...(soundsLikeFix(words) ? { fix: true } : {}) }
+        c.task = { id: c.nextId, startedAt: now, pick: pl.pick, usage: zero(), signals: noSignals(), escalations: 0, helpers: 0, files: [], startEstimate: pl.pick.estimate ?? null, startRequests: pl.pick.requests ?? null, ...(pl.kept ? { kept: pl.kept } : {}), ...(c.provider === 'anthropic' ? { features: features(words).slice(0, 400) } : {}), ...(soundsLikeFix(words) ? { fix: true } : {}) }
         c.nextId++
         newTask = true
         // A second opinion on a task the rules were unsure of: its kind and care, raised only (core/second.ts merge).
@@ -842,18 +858,41 @@ export function onUserText(c0: Conversation, text: string | null, st0: Settings,
         if (op && !c.off && c.task.kept) {
           c = carryOn(c, st, now, (s, env) => ({ state: s.task ? applyRead(s, mergeOpinion(s.task.read, op), env) : s, notes: [] }))
         }
-        // Stretch mode: told once per conversation, as the plugin tells it once per session.
-        if (pl.stretchNote && !c.stretchTold && !c.off) c = { ...c, stretchTold: true, notes: [...(c.notes ?? []), pl.stretchNote].slice(-10) }
+        c = settleStart(c, st, now)
+        // Stretch mode: told once per conversation, as the plugin tells it once per session, and only when it made this task cheaper.
+        if (pl.stretchNote && !c.stretchTold && !c.off && c.task?.kept && ranStretched(c.task.kept.task)) c = { ...c, stretchTold: true, notes: [...(c.notes ?? []), pl.stretchNote].slice(-10) }
         if (!c.off) {
-          c = advise(c, previousTask, words, pl.taskPick.category, st, now)
+          c = advise(c, previousTask, words, pl.pick.category, st, now)
           if (c.nudge && !sameNudge(c.nudge, st.freshMemory)) nudge = { ...c.nudge, pending: false }
         }
       }
     } else if (words && c.task?.kept) c = followUp(c, words, st, now, previous)
   }
   const pick = currentPick(c, st)
-  if (c.task) c = { ...c, task: ranOn(c.task, pick) }
+  if (c.task) c = { ...c, task: liftedBy(ranOn(c.task, pick), c, pick, st) }
   return { conversation: c, pick, newTask, finished, context, ...(teach ? { teach } : {}), ...(nudge ? { nudge } : {}) }
+}
+
+/**
+ * A new task's cheaper step (stretch mode, or a learned start), settled against what this conversation
+ * really runs: the person's pins, the team's model and rules and the models this tool offers may give the
+ * same model and effort as without it. Then the task did not start cheaper: it is not marked or
+ * learned from as such, and its commits are no "cheaper work" (core/learn.ts levelOf).
+ */
+function settleStart(c: Conversation, st: Settings, now: number): Conversation {
+  const t = c.task
+  if (!t?.kept?.task.cheaper) return c
+  const s = { ...st, provider: c.provider }
+  const r = replan(t.kept, optionsFor(s), s.repo, now, s.outcomes, moreFor(s, c), (state, env) => ({ state: planTask({ ...state, task: atUsualStart(state.task!) }, env), notes: [] }))
+  const usual = r ? toPick(r.result, s) : null
+  if (!usual) return c
+  const runs = (pick: TurnPick) => {
+    const p = currentPick({ ...c, pick }, st)
+    return p ? `${p.model} ${p.effort}` : ''
+  }
+  if (runs(t.pick) !== runs(usual)) return c
+  const level = (p: TurnPick): TurnPick => (p.learn ? { ...p, learn: { ...p.learn, level: p.learn.level + 1 } } : p)
+  return { ...c, pick: c.pick && level(c.pick), task: { ...t, pick: level(t.pick), kept: { ...t.kept, task: { ...t.kept.task, cheaper: false } } } }
 }
 
 const sameNudge = (a: NudgeMemory, b: NudgeMemory | null | undefined) => !!b && a.lastAt === b.lastAt && a.ignored === b.ignored && a.snoozeUntil === b.snoozeUntil
@@ -904,8 +943,7 @@ export function inTool(text: string, tool: AdapterTool): string {
 /**
  * A message that continues the task, read by the plugin itself (core/session.ts onPrompt) on the kept
  * task: an approval after a plan moves the task to building (one effort level lower from then on);
- * a progress question runs low, and the pace (quick replies, or a long pause before a long message)
- * moves effort by one step, for this message only. The plugin's floors for risky work hold.
+ * a progress question runs low, and quick replies run one effort step lower, for this message only. The plugin's floors for risky work hold.
  */
 function followUp(c: Conversation, words: string, st: Settings, now: number, previous: number | null): Conversation {
   const t = c.task!
@@ -937,6 +975,15 @@ function ranOn(t: Task, pick: TurnPick | null): Task {
   if (!t.team) return t
   const { team: _, ...rest } = t
   return rest
+}
+
+/** A cheaper start raised by a pin, or by a team rule for a changed file, did not run cheaper throughout (core/session.ts noteLift). */
+function liftedBy(t: Task, c: Conversation, pick: TurnPick | null, st: Settings): Task {
+  if (!pick || !t.kept?.task.cheaper || t.kept.task.lifted) return t
+  const own = currentPick({ ...c, pinTier: null, pinEffort: null, task: { ...t, files: [] } }, st)
+  const role = (p: TurnPick) => RANK(providerModel(c.provider, p.model)?.role ?? 'haiku')
+  if (!own || (role(pick) <= role(own) && EFFORTS.indexOf(pick.effort) <= EFFORTS.indexOf(own.effort))) return t
+  return { ...t, kept: { ...t.kept, task: { ...t.kept.task, lifted: true } } }
 }
 
 /**
@@ -1117,7 +1164,7 @@ export function takeRework(c: Conversation, now: number): { conversation: Conver
 
 /** A Claude task that needed rework: its start level hears a bad outcome (the good it was first counted as stays), as in Claude Code. */
 export function learnRework(ref: WorkRef, learned: Learned, now: number): Learned | null {
-  return ref.provider === 'anthropic' ? recordOutcome(learned, ref.repo, ref.category, ref.shift, 'bad', 0, ref.risky, now) : null
+  return ref.provider === 'anthropic' ? recordOutcome(learned, ref.repo, ref.category, ref.shift, 'bad', 0, ref.risky, now, 1, Math.max(0, ref.shift)) : null
 }
 
 export function onFileChanged(c: Conversation, path: string, root = '', st?: Settings, now?: number): Conversation {
@@ -1138,6 +1185,8 @@ export function onFileChanged(c: Conversation, path: string, root = '', st?: Set
       const { lastFinished: _, ...rest } = next
       next = { ...rest, rework: soon }
     } else if (later) next = { ...next, rework: later }
+    const fixes = soon ?? later
+    if (fixes && next.task && !next.task.redoes) next = { ...next, task: { ...next.task, redoes: { id: fixes.id, endedAt: fixes.endedAt } } }
   }
   const risk = fileRisk(rel, parseTeamRules(st.repo.teamRules ?? '{}').pathRules, st.policy)
   return carryOn(next, st, now ?? c.task.startedAt, (s, env) => {
@@ -1224,11 +1273,12 @@ export function costAt(provider: ProviderId, model: string, t: Tokens, at: numbe
 /**
  * One model request finished: its tokens count toward the current task. `scale`: where the tool's own
  * cost and ours drift apart, ours scaled to match (core/ledger.ts costScaleOf), as the plugin scales
- * its own to Claude Code's.
+ * its own to Claude Code's. `at`: when it was answered, from which its cache is warm.
  */
-export function onUsage(c0: Conversation, served: string | null, t: Tokens | null, main = true, scale = 1): Conversation {
+export function onUsage(c0: Conversation, served: string | null, t: Tokens | null, main = true, scale = 1, at?: number): Conversation {
   // The conversation's size is its own requests' prompt; a helper's request (main false) has its own context.
-  const c = t && main ? { ...c0, contextTokens: t.input + t.cacheRead + t.cacheWrite } : c0
+  const ttl = t ? writtenTtl({ cache_creation_input_tokens: t.cacheWrite, ephemeral_1h_input_tokens: t.cacheWrite1h }) : null
+  const c = t && main ? { ...c0, contextTokens: t.input + t.cacheRead + t.cacheWrite, ...(at && served ? { lastRequestAt: at, served } : {}), ...(ttl ? { cacheTtlMs: ttl } : {}) } : c0
   if (!c.task) return c
   const u = c.task.usage
   const usd = t ? costAt(c.provider, served ?? c.task.pick.model, t) * (Number.isFinite(scale) && scale > 0 ? scale : 1) : 0
@@ -1273,7 +1323,8 @@ export function onManualModel(c: Conversation, model: string): Conversation {
   const now = providerModel(c.provider, model)
   const was = providerModel(c.provider, c.pick.model)
   if (!now || !was || RANK(now.role) <= RANK(was.role)) return c
-  return { ...c, task: { ...c.task, escalations: c.task.escalations + 1 } }
+  const kept = c.task.kept
+  return { ...c, task: { ...c.task, escalations: c.task.escalations + 1, ...(kept?.task.cheaper ? { kept: { ...kept, task: { ...kept.task, lifted: true } } } : {}) } }
 }
 
 /** A helper agent (subagent) was started for the current task. */
@@ -1380,13 +1431,15 @@ export function finishedRecords(f: Finished, st: Settings, endedAt: number): { r
         predictedRequests: t.startRequests !== undefined ? t.startRequests : p.requests ?? null,
         // As the plugin's receipts: a good result backed only by a commit, the person's verdict and why, the commit review's.
         ...(f.outcome === 'good' && outcomeWeight(t.signals) < 1 ? { weak: true as const } : {}),
-        ...(t.kept?.task.stretch ? { stretched: true as const } : {}),
+        ...(t.kept && ranStretched(t.kept.task) ? { stretched: true as const } : {}),
+        ...(t.kept?.task.cheaper ? { cheaper: true as const } : {}),
+        ...(t.kept?.task.trial && t.kept.task.cheaper ? { trial: true as const } : {}),
+        ...(t.redoes ? { redoes: t.redoes } : {}),
         ...(t.signals.feedback ? { feedback: t.signals.feedback, guessed: judgeOutcome({ ...t.signals, feedback: null, feedbackWhy: null }), ...(t.signals.feedbackWhy ? { feedbackWhy: t.signals.feedbackWhy } : {}) } : {}),
         ...(t.signals.review ? { review: t.signals.review } : {}),
         ...(t.estimated ? { estimated: true as const } : {}),
         helperUsd: 0,
         ...(short ? { short: true } : {}),
-        ...(t.kept?.task.stretch ? { stretched: true as const } : {}),
         provider: p.provider,
         tool: st.tool,
         model: p.model,
@@ -1412,10 +1465,11 @@ export function learnFinished(f: Finished, receipt: AdapterReceipt | null, st: S
   let out = learned
   const l = f.task.pick.learn
   // The team's model ran: the own start was not tested.
-  if (l && f.outcome !== 'unknown' && teaches(receipt).outcome && !f.task.pick.teamModel && !f.task.team) {
+  const started = f.task.kept ? startOutcome(f.task.kept.task, f.outcome) : f.outcome
+  if (l && started !== 'unknown' && teaches({ ...receipt, outcome: started }).outcome && !f.task.pick.teamModel && !f.task.team) {
     // A good result backed only by a commit is weak and counts half (core/session.ts sets `weak` the same way).
     const weak = f.outcome === 'good' && outcomeWeight(f.task.signals) < 1
-    out = recordOutcome(out, st.repo.name, receipt.category, l.level, f.outcome, receipt.usage.usd, l.risky, endedAt, learnWeight(weak ? { weak: true } : {}), l.seed)
+    out = recordOutcome(out, st.repo.name, receipt.category, l.level, started, receipt.usage.usd, l.risky, endedAt, learnWeight(weak ? { weak: true } : {}), l.seed)
   }
   // "Quality too low" / "cost more than needed" (m:bad too weak, m:bad too costly): which way the pick
   // was off teaches the vocabulary, as Claude Code's finished tasks do.

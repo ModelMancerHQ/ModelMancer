@@ -7,7 +7,7 @@ import { agentCategory, type AgentJob, kindOf, type MessageKind, ownWords, parse
 import { commitHashOf } from './settle'
 import { type CheckHistory, checkKey, failureFingerprint, failureKind, nextStep } from './failures'
 import { communityPrior, type CommunityDefaults, type ReviewReason, startShift } from './community'
-import { type FeedbackReason, type Learned, emptyLearned, judgeOutcome, NO_DOWNSHIFT, outcomeWeight, type OutcomeSignals, REASON_LABEL, REASONS_FOR, shiftFor, vocabBump } from './learn'
+import { askedLevel, asksCheaper, type FeedbackReason, type Learned, emptyLearned, judgeOutcome, levelOf, NO_DOWNSHIFT, outcomeWeight, type OutcomeSignals, ranStretched, REASON_LABEL, REASONS_FOR, shiftFor, TRIAL_RATE, raisedSince, trialDue, vocabBump } from './learn'
 import { type Advice, adviceEscalation, adviceHelper, adviceRisk, adviceSplit, adviceStart, applyCorrection, categoryHint, categoryInNote, predictKey } from './advice'
 import { HUGE_LOG, hugeLogNudge, proposeSplit, READ_STREAK, readStreakNudge, type SplitPlan } from './split'
 import { type Category, type Effort, EFFORTS, LADDERS, PRICES, type Tier, tierOf } from './models'
@@ -17,9 +17,9 @@ import { calibrated, emptyWork, estimate, isShortTurn, quantile, type RangeCals,
 import { blendRange, similarTasks } from './similar'
 import { areaTerms, filesInArea, planStepsFrom, type Size, type SizeRead, sizeOf } from './scope'
 import { activeHours, activeShare, type Ledger, rateFor, type Rates, taskPercent } from './ledger'
-import { autoTiers, type Calibration, costOf, DEFAULT_LIMITS, describe, effortRank, emptyCalibration, equallyFine, type Limits, maxEffort, maxTier, minEffort, neighbourIn, type Option, plan, requestCost, rival, rungAt, type Situation, tierRank } from './planner'
+import { autoTiers, type Calibration, costOf, DEFAULT_LIMITS, describe, effortRank, emptyCalibration, type Limits, maxEffort, maxTier, minEffort, type Option, plan, requestCost, rival, rungAt, rungBelow, type Situation, tierRank } from './planner'
 import { SECOND_OPINION_DEFAULTS } from './second'
-import { pickLabel } from './words'
+import { clockTime, pickLabel } from './words'
 
 export type Mode = 'observe' | 'on' | 'off'
 
@@ -48,9 +48,9 @@ export interface Env {
   recent?: readonly FinishedRef[]
   /** Stretch mode: auto (near a limit that would run out before it resets), on, or off. */
   stretch?: 'auto' | 'on' | 'off'
-  /** Explore (opt-in, on mode only): now and then start on an equally fine neighbour of the pick (see exploreWanted). */
-  explore?: 'on' | 'off'
-  /** The random source for explore, 0 to 1; injected so tests are deterministic. Without one, nothing is explored. */
+  /** Trials of a cheaper start (on mode only, see trialWanted). off: nothing learned starts work cheaper either. */
+  trials?: 'on' | 'off'
+  /** The random source for trials, 0 to 1; injected so tests are deterministic. Without one, there are none. */
   rand?: () => number
   /** The spend log of this computer (core/ledger.ts): every session's spend next to the limit readings. */
   ledger?: Ledger
@@ -88,8 +88,10 @@ export interface Task {
   category: Category
   /** Rung shift learned for this repo and category when the task started. */
   learnedShift: number
-  /** Stretch mode: -1 when routine work runs one step cheaper to make a limit last (missing: 0). */
+  /** Stretch mode: -1 when routine work should run one step cheaper to make a limit last (missing: 0). */
   stretch?: number
+  /** Whether the cheaper step asked for (stretch mode, or a learned cheaper start) really made what ran cheaper (learn.ts levelOf). Settled when the task starts. */
+  cheaper?: boolean
   /** A commit review was asked for; the reviewer's last line (REVIEW: CLEAN or ISSUES) is its verdict. */
   reviewPending?: boolean
   /** Why it was asked for (for learning where reviews pay off). */
@@ -102,12 +104,12 @@ export interface Task {
   minTier: Tier | null
   /** The exact model the team chose for this kind of work, while it is the task's model (core/policy.ts modelFor). */
   teamModel?: string
-  /** Explore drew this task (at its start): plan it on an equally fine neighbour while that stays safe. */
-  exploreDrawn?: boolean
-  /** The neighbour the task runs on now in place of the pick (explore), or null once the swap no longer holds. */
-  explore?: { tier: Tier; effort: Effort } | null
-  /** The task ran on an explored neighbour (at least at its start): its outcome is marked as explored. */
-  explored?: boolean
+  /** A trial of a cheaper start: this task alone starts one step below the usual one (learnedShift -1), to see whether that is enough. */
+  trial?: true
+  /** The person raised a cheaper start on the way (a pin, their own higher effort): it did not run cheaper throughout (noteLift). */
+  lifted?: boolean
+  /** It fixes files of an earlier task, which had to be done again (Receipt.redoes). */
+  redoes?: { id: number; endedAt: number }
   phase: 'plan' | 'build'
   choice: Option | null
   rival: Option | null
@@ -227,6 +229,8 @@ export interface Receipt {
   weak?: true
   /** Ran one step cheaper in stretch mode (its level is in `chosen`; learning keeps it apart from the normal start). */
   stretched?: true
+  /** A cheaper start (stretch mode, or learned) really made it cheaper. Receipts from before 0.5.11 never say so. */
+  cheaper?: true
   /** The person's own verdict, when given (👍/👎, m:good, m:bad), and the fixed reason they picked. */
   feedback?: 'up' | 'down'
   feedbackWhy?: FeedbackReason
@@ -246,7 +250,11 @@ export interface Receipt {
   committed?: true
   /** The level shift it ran at (levelOf): a label for community data. */
   shift?: number
-  /** The explore setting swapped the pick for this task (absent: no). */
+  /** A trial of a cheaper start that really ran cheaper (absent: no). */
+  trial?: true
+  /** The earlier task whose files this one had to fix: its cost counts against what that task saved (core/report.ts weekSums). */
+  redoes?: { id: number; endedAt: number }
+  /** Before 0.5.11: the explore setting, since replaced by trials, swapped the pick for an equally rated one. */
   explored?: boolean
   /**
    * Commit hashes, only in this local receipt and never sent: on a later session start they are
@@ -299,6 +307,10 @@ export interface State {
   /** The model the main conversation actually ran on last. */
   currentTier: Tier | null
   lastMainRequestAt: number
+  /** How long the main conversation's cache lives, once a cache write (or Claude Code) said so. */
+  cacheTtlMs?: number | null
+  /** When it runs out, where Claude Code said so; holds until the next request. */
+  cacheUntil?: number | null
   justCompacted: boolean
   contextTokens: number
   /** Effort change for this message only (progress question, pace). */
@@ -356,10 +368,16 @@ const FIX_WORDS = /\b(fix(es|ed)?|broken|does ?n[o']?t work|not working|bug|regr
 /** Whether a request sounds like a fix (for rework: the same files again soon after a task). */
 export const soundsLikeFix = (text: string): boolean => FIX_WORDS.test(text)
 
-/** The prompt cache lives five minutes: after that the next request rewrites it anyway. */
-export const CACHE_TTL_MS = 5 * 60 * 1000
+/**
+ * How long the prompt cache lives after a request: an hour in the main conversation on a subscription
+ * within its plan, five minutes on usage credits, an API key or a cloud provider, unless the person
+ * chose otherwise (https://code.claude.com/docs/en/prompt-caching#cache-lifetime).
+ */
+export const CACHE_5M_MS = 5 * 60_000
+export const CACHE_1H_MS = 60 * 60_000
+/** From this many tokens the status line says until when the cache holds: below it a cold start costs little. */
+export const CACHE_SHOW_TOKENS = 100_000
 const RAPID_MS = 20_000
-const DELIBERATE_MS = 3 * 60 * 1000
 
 const stepEffort = (e: Effort, by: number): Effort => EFFORTS[Math.max(0, Math.min(EFFORTS.length - 1, effortRank(e) + by))]!
 
@@ -368,40 +386,123 @@ function limitsFor(s: State, env: Env): Limits {
   return { ...env.limits, available: env.limits.available.filter((t) => !s.unavailable.includes(t) && !never.includes(t)) }
 }
 
-/** Is the prompt cache cold (so a model switch costs nothing extra)? */
-export function cacheCold(s: State, now: number): boolean {
-  return s.justCompacted || !s.lastMainRequestAt || now - s.lastMainRequestAt > CACHE_TTL_MS
+type CacheState = Pick<State, 'justCompacted' | 'lastMainRequestAt' | 'cacheTtlMs' | 'cacheUntil'>
+type Paying = Pick<Limits, 'billing' | 'limitReached'>
+
+/** How long this conversation's cache lives: what its last cache write said, else what the way of paying gives. */
+export const cacheTtl = (s: Pick<State, 'cacheTtlMs'>, pay?: Paying): number => s.cacheTtlMs ?? (pay?.billing === 'subscription' && !pay.limitReached ? CACHE_1H_MS : CACHE_5M_MS)
+
+/** When the cache runs out (ms), or null when nothing is cached. */
+export function cacheEnds(s: CacheState, pay?: Paying): number | null {
+  if (s.justCompacted || !s.lastMainRequestAt) return null
+  return s.cacheUntil ?? s.lastMainRequestAt + cacheTtl(s, pay)
 }
 
-/** The rung index the task aims at right now. */
-/** The level a task really starts at: its learned start, one step lower in stretch mode. */
-export const levelOf = (t: Pick<Task, 'learnedShift' | 'stretch'>): number => t.learnedShift + (t.stretch ?? 0)
+/** Is the prompt cache cold? Then the next request writes it again whatever runs, and a model switch costs nothing extra. */
+export function cacheCold(s: CacheState, now: number, pay?: Paying): boolean {
+  const end = cacheEnds(s, pay)
+  return end === null || now > end
+}
 
+/** What Claude Code says of the cache (`$.session.usage()` promptCache), in place of our own reckoning until the next request. */
+export function withCacheInfo(s: State, info: { ttl?: unknown; expiresAt?: unknown } | null | undefined): State {
+  if (!info) return s
+  const ttl = info.ttl === '1h' ? CACHE_1H_MS : info.ttl === '5m' ? CACHE_5M_MS : null
+  const until = typeof info.expiresAt === 'number' && Number.isFinite(info.expiresAt) && info.expiresAt > 0 ? info.expiresAt : null
+  return { ...s, ...(ttl ? { cacheTtlMs: ttl } : {}), ...(until ? { cacheUntil: until } : {}) }
+}
+
+/**
+ * The status line's word on the cache while the person is away: until when a long conversation is
+ * cheap to continue, or that it ran out. Null for a short one, or when nothing is cached.
+ */
+export function cacheNote(s: State, now: number, pay?: Paying): string | null {
+  if (s.mode === 'off' || s.contextTokens < CACHE_SHOW_TOKENS) return null
+  const end = cacheEnds(s, pay)
+  if (end === null) return null
+  return now <= end ? `cache until ${clockTime(end)}` : `cache expired, next message re-reads ${Math.round(s.contextTokens / 1000)}k tokens`
+}
+
+export { levelOf, ranStretched }
+
+/** The rung index the task aims at right now (0: the lowest of its kind of work's ladder). */
 export function rungIndex(t: Task, env: Env): number {
+  return aimOf(t, env, askedLevel(t)).rung
+}
+
+/**
+ * Where a task aims at a start level: a rung of its ladder, or one step below the lowest (`below`).
+ * Below only when a cheaper start was asked for on routine work that nothing raises: never for the
+ * floor kinds of work, risky readings or files, or once a check failed.
+ */
+function aimOf(t: Task, env: Env, level: number): { rung: number; below: boolean } {
   // A floor category (after a flaky check or a second opinion) never keeps a cheaper learned start.
-  const learned = NO_DOWNSHIFT.includes(t.category) ? Math.max(0, levelOf(t)) : levelOf(t)
-  const idx = baseRung(t.read, learned + (t.vocab ?? vocabBump(env.learned, t.text))) + rungBumpFor(t.pathRisk) + t.escalations
-  return Math.max(0, Math.min(idx, LADDERS[t.category].length - 1))
+  const start = NO_DOWNSHIFT.includes(t.category) ? Math.max(0, level) : level
+  const shift = start + (t.vocab ?? vocabBump(env.learned, t.text))
+  const raised = rungBumpFor(t.pathRisk) + t.escalations
+  const rung = Math.max(0, Math.min(baseRung(t.read, shift) + raised, LADDERS[t.category].length - 1))
+  return { rung, below: start < 0 && belowLowest(t.read, shift) && raised === 0 && !t.minTier }
 }
 
 /**
  * The reading's rung after a learned, vocabulary or advised shift. A cheaper shift lowers only the
- * base, never below rung 0 and never on risky work; safety steps (risky paths, escalations) go on top.
+ * base, never below rung 0 (see belowLowest) and never on risky work; safety steps (risky paths,
+ * escalations) go on top.
  */
 function baseRung(read: TaskRead, shift: number): number {
   return shift < 0 && read.risky ? read.bump : Math.max(0, read.bump + shift)
 }
 
+/** Whether a shift asks for less than the lowest rung. Normal work starts on that rung, so this is where a cheaper start has to act. */
+const belowLowest = (read: TaskRead, shift: number): boolean => !read.risky && !read.thinkMax && read.bump + shift < 0
+
 /** Plans (or re-plans) the main conversation's model and effort for the current task. */
 export function planTask(s: State, env: Env): State {
   const t = s.task
   if (!t) return s
+  const asked = askedLevel(t)
+  const low = pickAt(s, t, env, asked)
+  // A cheaper step counts only when what runs costs less than it would have without it: the person's
+  // own higher effort, a floor or a pin may hold it, and there may be nothing lower. Settled once, at
+  // the task's start: what raises the task later does not change how it started, and one that did not
+  // start cheaper keeps the usual pick, also when the person lowers their own effort on the way.
+  const usual = asksCheaper(t) && !t.cheaper ? pickAt(s, t, env, asked + 1) : null
+  const cheaper = asksCheaper(t) && (t.cheaper ?? costsLess(s, t, env, low, usual!, low.situation))
+  const { chosen, teamModel, target, situation } = usual && !cheaper ? usual : low
+  const alt = chosen ? rival(chosen, target, situation) : null
+  const switches = t.choice && chosen && chosen.tier !== t.choice.tier ? t.switches + 1 : t.switches
+  return { ...s, task: { ...t, choice: chosen, rival: alt, switches, teamModel, ...(asksCheaper(t) ? { cheaper } : {}) } }
+}
+
+/** The task as it would start without the cheaper step it asked for: what a tool compares its own pick with (cli/route.ts, adapters/engine.ts). */
+export const atUsualStart = (t: Task): Task => ({ ...t, learnedShift: t.learnedShift + (t.stretch ? 0 : 1), stretch: 0, trial: undefined, cheaper: undefined, choice: null, switches: 0 })
+
+/** Whether one pick, as it would really run (applied: with the person's effort, the floors and the pins), costs less than another. */
+function costsLess(s: State, t: Task, env: Env, pick: Pick<Picked, 'chosen' | 'teamModel'>, than: Pick<Picked, 'chosen' | 'teamModel'>, situation: Situation): boolean {
+  const cost = (p: Pick<Picked, 'chosen' | 'teamModel'>) => {
+    const a = applied({ ...s, messageEffort: null, messageEffortDelta: 0, task: { ...t, choice: p.chosen, teamModel: p.teamModel } }, env)
+    return a ? costOf(a.tier, a.effort, situation).cost : 0
+  }
+  return cost(pick) < cost(than) - 1e-12
+}
+
+interface Picked {
+  chosen: Option | null
+  teamModel?: string
+  target: { tier: Tier; effort: Effort }
+  situation: Situation
+}
+
+/** The model and effort for the task at a start level, within the limits, the floors and the team's rules. */
+function pickAt(s: State, t: Task, env: Env, level: number): Picked {
   const limits = limitsFor(s, env)
-  const target = rungAt(t.category, rungIndex(t, env))
+  const { rung, below } = aimOf(t, env, level)
+  const target = below ? rungBelow(t.category) : rungAt(t.category, rung)
   const floor = maxTier(s.baseTier, t.minTier ?? s.baseTier)
   const situation = {
     category: t.category,
-    current: cacheCold(s, env.now) ? null : s.currentTier ?? s.baseTier,
+    current: cacheCold(s, env.now, limits) ? null : s.currentTier ?? s.baseTier,
+    cacheHour: cacheTtl(s, limits) === CACHE_1H_MS,
     contextTokens: s.contextTokens,
     floor,
     limits,
@@ -434,74 +535,54 @@ export function planTask(s: State, env: Env): State {
       teamModel = teamId
     }
   }
-  // Explore (opt-in): a task explore drew at its start runs on an equally fine neighbour of the
-  // pick for as long as that stays within every safety rule (exploreSwap); otherwise as usual.
-  const swap = t.exploreDrawn && chosen && !teamModel ? exploreSwap(s, t, chosen, target, situation, env) : null
-  if (swap) chosen = swap
-  const alt = chosen ? rival(chosen, target, situation) : null
-  const switches = t.choice && chosen && chosen.tier !== t.choice.tier ? t.switches + 1 : t.switches
-  const explore = swap ? { tier: swap.tier, effort: swap.effort } : null
-  return { ...s, task: { ...t, choice: chosen, rival: alt, switches, teamModel, ...(t.exploreDrawn ? { explore, explored: !!t.explored || !!swap } : {}) } }
+  return { chosen, teamModel, target, situation }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Explore (the `explore` setting, off by default)
+// Trials of a cheaper start (the `trials` setting, on by default)
 //
-// So that shared outcomes do not only confirm the rules, explore now and then starts a task on a
-// different pick that the rules rate equally fine. "Equally fine" is the planner's own tie band
-// (planner.equallyFine): every option that reaches the task's quality target and costs within 10%
-// of the cheapest that does; `plan` takes the best of the band. The alternative is the neighbour of
-// the pick inside that band (planner.neighbourIn): the same model one effort step away, or the next
-// model at the same effort. It never applies:
-//   - outside on mode (observe and off change nothing), or with a pinned model or effort;
-//   - to the safety kinds of work (NO_DOWNSHIFT: security, debugging, architecture, reasoning,
-//     orchestration), risky readings or risky files, or a "think as hard as you can" request;
-//   - when the rules are unsure of the kind of work (confidence below the second opinion's threshold);
-//   - after an escalation (a failing check steps up as usual, and the swap ends there);
-//   - where the team's model for the kind of work applies;
-//   - above the cost of the person's own setting, below their model (the planner's floor), below
-//     their explicit higher effort, or below any effort floor or team-rule floor.
+// Good results at the usual start do not say that less would do. So before a kind of work starts
+// cheaper in a repository, some of its tasks try it first (core/learn.ts trialDue): one in five, one
+// effort step lower, once the usual start has gone well for a while. The start moves down only when
+// the trials hold up, and one that goes badly pauses them. Never:
+//   - outside on mode, or with a pinned model or effort;
+//   - for the safety kinds of work (NO_DOWNSHIFT), risky readings, large tasks, or a request to think
+//     hard or that reads as harder than usual;
+//   - when the rules are unsure of the kind of work;
+//   - where the start is already raised or lowered (learned, advised or stretch mode).
+// Everything that raises a task raises a trial too, and its commit is reviewed as cheaper work.
 
-/** How often a task that may be explored is: one in ten. */
-export const EXPLORE_RATE = 0.1
-
-/** Whether a new task may be explored at all: its reading and the setting, before any draw. */
-export function explorable(s: Pick<State, 'mode' | 'pinTier' | 'pinEffort'>, env: Pick<Env, 'explore' | 'rand'>, read: TaskRead): boolean {
-  if (env.explore !== 'on' || s.mode !== 'on' || typeof env.rand !== 'function' || s.pinTier || s.pinEffort) return false
-  return !NO_DOWNSHIFT.includes(read.category) && !read.risky && !read.thinkMax && read.confidence >= SECOND_OPINION_DEFAULTS.threshold
+/** Whether a new task starts as a trial; the random source is asked last. */
+export function trialWanted(s: Pick<State, 'mode' | 'pinTier' | 'pinEffort'>, env: Pick<Env, 'trials' | 'rand' | 'learned' | 'repo'>, read: TaskRead): boolean {
+  if (env.trials === 'off' || s.mode !== 'on' || typeof env.rand !== 'function' || s.pinTier || s.pinEffort) return false
+  // "Think hard", or a sign that it is harder than usual work, asks for more, not less.
+  if (read.risky || read.thinkMax || read.bump > 0 || read.confidence < SECOND_OPINION_DEFAULTS.threshold) return false
+  return trialDue(env.learned, env.repo, read.category) && env.rand() < TRIAL_RATE
 }
 
 /**
+ * What a request is about to run on. Above what the pick alone gives, the person raised it (a pin,
+ * their own higher model or effort) or a team rule for a changed file did: a cheaper start then did
+ * not run cheaper throughout. Floors that held from the start are no such raise.
+ */
+export function noteLift(s: State, env: Env, ran: { tier: Tier; effort: Effort }): State {
+  const t = s.task
+  if (!t?.cheaper || t.lifted || !t.choice) return s
+  const own = applied({ ...s, baseTier: t.choice.tier, baseEffort: null, pinTier: null, pinEffort: null, messageEffort: null, messageEffortDelta: 0, task: { ...t, filesChanged: [] } }, env)
+  const above = !!own && (tierRank(ran.tier) > tierRank(own.tier) || effortRank(ran.effort) > effortRank(own.effort))
+  return above ? { ...s, task: { ...t, lifted: true } } : s
+}
+
+/** The start a task's kind of work normally has: a trial, like stretch mode, is no change of it. */
+export const usualStart = (t: Pick<Task, 'learnedShift' | 'trial'>): number => (t.trial ? 0 : t.learnedShift)
+
+/**
  * How much a finished task's good outcome counts towards a cheaper start: half when it is weak
- * (backed only by a commit) or explored (it ran on a neighbour of its level's pick, so it must not
- * move the start down faster than a normal task would). A bad outcome always counts fully.
+ * (backed only by a commit), or from before 0.5.11 with the explore setting (another pick than its
+ * level's). A bad outcome always counts fully.
  */
 export function learnWeight(r: Pick<Receipt, 'weak' | 'explored'>): number {
   return r.weak || r.explored ? 0.5 : 1
-}
-
-/** The draw for a new task: explorable, and the random source falls under EXPLORE_RATE. */
-export function exploreWanted(s: Pick<State, 'mode' | 'pinTier' | 'pinEffort'>, env: Pick<Env, 'explore' | 'rand'>, read: TaskRead): boolean {
-  return explorable(s, env, read) && env.rand!() < EXPLORE_RATE
-}
-
-/** The neighbour a drawn task runs on now, or null when any rule above says no (then the pick stands). */
-export function exploreSwap(s: State, t: Task, chosen: Option, target: { tier: Tier; effort: Effort }, situation: Situation, env: Env): Option | null {
-  if (s.mode !== 'on' || s.pinTier || s.pinEffort) return null
-  if (NO_DOWNSHIFT.includes(t.category) || t.read.risky || t.read.thinkMax || t.pathRisk === 'risky' || t.pathRisk === 'critical') return null
-  if (t.read.confidence < SECOND_OPINION_DEFAULTS.threshold || t.escalations > 0 || t.minTier) return null
-  const alt = neighbourIn(chosen, equallyFine(target, situation))
-  if (!alt) return null
-  // Never above the cost of the person's own setting, priced the same way.
-  if (alt.cost > costOf(s.baseTier, s.baseEffort ?? 'medium', situation).cost + 1e-12) return null
-  if (tierRank(alt.tier) < tierRank(situation.floor)) return null
-  if (s.baseEffort && effortRank(s.baseEffort) > effortRank('medium') && effortRank(alt.effort) < effortRank(s.baseEffort)) return null
-  const floor = effortFloorFor(t.category, env.team.effortFloor, env.policy)
-  if (floor && effortRank(alt.effort) < effortRank(floor)) return null
-  const pf = policyFloors(env.policy, t.filesChanged)
-  if (pf.tier && tierRank(alt.tier) < tierRank(reachableTier(pf.tier, env.limits))) return null
-  if (pf.effort && effortRank(alt.effort) < effortRank(pf.effort)) return null
-  return alt
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -534,6 +615,8 @@ export function applied(s: State, env: Env): Applied | null {
   const t = s.task
   let tier: Tier = s.baseTier
   let effort: Effort = s.baseEffort ?? 'medium'
+  /** The effort the pick alone gives, before this message and the person's own setting. */
+  let planned: Effort = effort
   const reasons: string[] = []
   // The team's model, while the policy in force still names it (an admin may turn it off mid-task).
   const teamModel = t?.teamModel && teamModelFor(env.policy, t.category) === t.teamModel ? t.teamModel : null
@@ -560,6 +643,7 @@ export function applied(s: State, env: Env): Applied | null {
       if (tierRank(floorTier) > tierRank(tier)) tier = floorTier
     }
     if (pf.tier || pf.effort) reasons.push(`team rule ${pf.matched[0]}`)
+    planned = effort
   }
   // Per message: progress questions go low; pace nudges by one step, never under risky floors.
   if (s.messageEffort) effort = s.messageEffort
@@ -591,11 +675,10 @@ export function applied(s: State, env: Env): Applied | null {
   const idle = !reasons.length
   if (idle) reasons.push('no task yet')
   const modelId = teamModel && !s.pinTier && tierOf(teamModel) === tier ? teamModel : undefined
-  // Explore swapped the pick for an equally fine neighbour, and it is what runs now (a floor that
-  // raised this request, such as a team rule on a file just changed, means it is not).
-  const exploring = s.mode === 'on' && !s.pinTier && !s.pinEffort && !!t?.explore && t.choice?.tier === t.explore.tier && t.choice?.effort === t.explore.effort && tier === t.explore.tier && effort === t.explore.effort
+  // While the trial runs as it started: a failed check or a risky file raises it, and then it is none.
+  const trying = s.mode === 'on' && !s.pinTier && !s.pinEffort && !!t?.trial && !!t.cheaper && !raisedSince(t) && tier === t.choice?.tier && effortRank(effort) <= effortRank(planned)
   // Before a task there is no pick to show yet, only the mode.
-  const line = idle ? `${s.mode === 'on' ? 'on' : 'watching'} · no task yet` : `${pickLine(s, tier, effort)} · ${reasons.slice(0, 2).join(', ')}${exploring ? ' · explore' : ''}`
+  const line = idle ? `${s.mode === 'on' ? 'on' : 'watching'} · no task yet` : `${pickLine(s, tier, effort)} · ${reasons.slice(0, 2).join(', ')}${trying ? ' · trying a cheaper start' : ''}`
   return { tier, effort, reasons, line, ...(modelId ? { modelId } : {}) }
 }
 
@@ -684,14 +767,13 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
   const read0 = kindOf(text)
   const kind: MessageKind = opts.asTask && read0 === 'follow-up' ? 'new-task' : read0
   const now = env.now
-  // Pace: quick back-and-forth lowers effort for this message, a long pause before a long
-  // message raises it.
+  // Pace: quick back-and-forth lowers effort for this message. A message's length says nothing
+  // about how hard the work is, so a long one never raises it.
   const gap = s.lastPromptAt ? now - s.lastPromptAt : Infinity
   const previousPrompt = s.lastPromptAt
   s = { ...s, lastPromptAt: now }
   const own = ownWords(text)
   if (gap < RAPID_MS && own.length < 200 && kind !== 'new-task') s = { ...s, messageEffortDelta: -1 }
-  if (gap > DELIBERATE_MS && gap !== Infinity && own.length > 400) s = { ...s, messageEffortDelta: 1 }
 
   let finished: PromptResult['finished']
   let split: SplitPlan | undefined
@@ -726,15 +808,17 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
     const size = sizeOf(own, read.category, { areaFiles, importers: null })
     const learned = shiftFor(env.learned, env.repo, read.category)
     const advised = adviceStart(env.advice, env.repo, read.category, size.size)
-    const learnedShift = advised ?? startShift(learned ? learned.shift : null, learned ? Object.values(learned.byShift).reduce((n, e) => n + e.n, 0) : 0, env.community ?? null, read.category)
+    const usual = advised ?? startShift(learned ? learned.shift : null, learned ? Object.values(learned.byShift).reduce((n, e) => n + e.n, 0) : 0, env.community ?? null, read.category)
+    // Trials off: nothing learned starts work cheaper.
+    const usualShift = env.trials === 'off' ? Math.max(0, usual) : usual
     // Stretch: routine work one step cheaper while a limit would run out before it resets; never
     // below the lowest start, never for floor kinds of work or risky readings.
     const stretchWhy = stretchWanted(s, env)
-    const stretch = stretchWhy && !read.risky && !NO_DOWNSHIFT.includes(read.category) && !stretchUnsafe(env, read.category) && learnedShift > -1 ? -1 : 0
-    if (stretch && !s.stretchTold) {
-      notes.push(`ModelMancer: stretch mode, ${stretchWhy}. ${s.mode === 'on' ? 'Routine work runs' : 'Routine work would run'} one step cheaper; debugging, security, architecture, risky files and escalations keep their level. /mancer stretch off turns it off.`)
-      s = { ...s, stretchTold: true }
-    } else if (!stretchWhy && s.stretchTold) s = { ...s, stretchTold: false }
+    const stretch = stretchWhy && !read.risky && !NO_DOWNSHIFT.includes(read.category) && !stretchUnsafe(env, read.category) && usualShift > -1 ? -1 : 0
+    // A trial: this task alone starts one step cheaper, and its result decides about the others.
+    const trial = !stretch && usualShift === 0 && size.size !== 'large' && vocabBump(env.learned, own) <= 0 && trialWanted(s, env, read)
+    const learnedShift = trial ? -1 : usualShift
+    if (!stretchWhy && s.stretchTold) s = { ...s, stretchTold: false }
     const task: Task = {
       id: s.nextTaskId,
       startedAt: now,
@@ -743,7 +827,7 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
       category: read.category,
       learnedShift,
       stretch,
-      ...(exploreWanted(s, env, read) ? { exploreDrawn: true } : {}),
+      ...(trial ? { trial: true as const } : {}),
       reviewPending: false,
       pathRisk: 'normal',
       pathLabels: [],
@@ -776,6 +860,11 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
     }
     s = planTask({ ...s, task, nextTaskId: s.nextTaskId + 1, receipts: finished ? [...s.receipts, finished.receipt].slice(-50) : s.receipts }, env)
     const c = s.task!.choice
+    // Said once, and only when it really makes something cheaper.
+    if (ranStretched(s.task!) && !s.stretchTold) {
+      notes.push(`ModelMancer: stretch mode, ${stretchWhy}. ${s.mode === 'on' ? 'Routine work runs' : 'Routine work would run'} one step cheaper; debugging, security, architecture, risky files and escalations keep their level. /mancer stretch off turns it off.`)
+      s = { ...s, stretchTold: true }
+    }
     // Once a session: the hint names a choice, it is not news at every task.
     if (c && env.limits.fable === 'credits' && !s.fableHinted && wouldWantFable(s, env)) {
       notes.push(`ModelMancer: this looks like Fable work (${read.reasons.join(', ')}). Fable uses credits on your plan; ${s.mode === 'on' ? 'type m:fable to use it' : '/mancer on, then m:fable, uses it'}.`)
@@ -816,8 +905,9 @@ function finish(s: State, t: Task, env: Env): { task: Task; receipt: Receipt } {
     escalations: t.escalations,
     outcome,
     ...(outcome === 'good' && outcomeWeight(t.signals) < 1 ? { weak: true as const } : {}),
-    ...(t.stretch ? { stretched: true as const } : {}),
-    ...(t.explored ? { explored: true } : {}),
+    ...(ranStretched(t) ? { stretched: true as const } : {}),
+    ...(t.trial && t.cheaper ? { trial: true as const } : {}),
+    ...(t.redoes ? { redoes: t.redoes } : {}),
     ...(t.signals.feedback ? { feedback: t.signals.feedback, guessed: judgeOutcome({ ...t.signals, feedback: null, feedbackWhy: null }), ...(t.signals.feedbackWhy ? { feedbackWhy: t.signals.feedbackWhy } : {}) } : {}),
     ...(t.signals.review ? { review: t.signals.review } : {}),
     quotaUsed: t.quotaAtStart !== null && env.limits.quotaUsed !== null ? Math.max(0, env.limits.quotaUsed - t.quotaAtStart) : null,
@@ -840,6 +930,7 @@ function finish(s: State, t: Task, env: Env): { task: Task; receipt: Receipt } {
     ...(t.signals.committed ? { committed: true as const } : {}),
     ...(t.commits?.length ? { commits: t.commits } : {}),
     shift: levelOf(t),
+    ...(t.cheaper ? { cheaper: true as const } : {}),
     short: isShortTurn(t.usage.requests),
     // The team's exact model, when the task ran on it (otherwise the tier's model is filled in later).
     ...(t.teamModel && !s.pinTier && t.choice && tierOf(t.teamModel) === t.choice.tier ? { model: t.teamModel } : {}),
@@ -951,7 +1042,8 @@ export function onFileChange(s: State, path: string, env: Env, risk?: { risk: Pa
   const scopeBump = up.read.bump !== t.read.bump
   // The note names the file's label, not the scope step.
   const pathLabels = scopeBump ? up.pathLabels.slice(0, -1) : up.pathLabels
-  const next: Task = { ...up, filesChanged, checks, newAreas }
+  const fixes = soon ?? later
+  const next: Task = { ...up, filesChanged, checks, newAreas, ...(fixes && !t.redoes ? { redoes: { id: fixes.id, endedAt: fixes.endedAt } } : {}) }
   const raised = up.pathRisk !== t.pathRisk || scopeBump
   let state: State = { ...s, task: next, touchedDirs }
   const notes: string[] = []
@@ -1037,10 +1129,18 @@ export function onCommand(s: State, command: string, failed: boolean, output: st
   return { state, notes }
 }
 
+/** How long what a response wrote to the cache is kept, where it wrote something and said for how long. */
+export function writtenTtl(u: { cache_creation_input_tokens?: number; ephemeral_1h_input_tokens?: number }): number | null {
+  if (!(Number(u.cache_creation_input_tokens) > 0) || typeof u.ephemeral_1h_input_tokens !== 'number') return null
+  return u.ephemeral_1h_input_tokens > 0 ? CACHE_1H_MS : CACHE_5M_MS
+}
+
 /** A main-conversation model response arrived. */
 export function onMainResponse(s: State, requested: Tier, usage: { model?: string; input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; ephemeral_1h_input_tokens?: number } | null, env: Env, answeredTier: Tier | null): State {
-  let state: State = { ...s, lastMainRequestAt: env.now, justCompacted: false }
+  let state: State = { ...s, lastMainRequestAt: env.now, justCompacted: false, cacheUntil: null }
   if (!usage) return state
+  const ttl = writtenTtl(usage)
+  if (ttl) state.cacheTtlMs = ttl
   const input = usage.input_tokens ?? 0
   const read = usage.cache_read_input_tokens ?? 0
   const write = usage.cache_creation_input_tokens ?? 0
@@ -1072,7 +1172,8 @@ export function applyRead(s: State, read: TaskRead, env: Env): State {
   if (!s.task) return s
   const scope = s.task.pathLabels.includes('large scope') ? 1 : 0
   const merged = { ...read, bump: Math.min(2, read.bump + scope) }
-  return planTask({ ...s, task: { ...s.task, read: merged, category: read.category, phase: read.planFirst ? 'plan' : s.task.phase } }, env)
+  // A cheaper step is judged again: the new reading may be one that never runs cheaper.
+  return planTask({ ...s, task: { ...s.task, read: merged, category: read.category, cheaper: undefined, phase: read.planFirst ? 'plan' : s.task.phase } }, env)
 }
 
 /**
@@ -1098,15 +1199,20 @@ export function onAgentSpawn(s: State, prompt: string, env: Env, opts: { parentT
   const limits = limitsFor(s, env)
   // Agents start with a fresh context: no switch cost, and the brief is all they read at first.
   const contextTokens = 15_000 + Math.ceil(prompt.length / 4)
-  // Where helpers for this job were learned to need more (or less) than the default.
-  const shift = adviceHelper(env.advice, job, read.category)
-  let idx = baseRung(read, shift)
   // The parent's task risk carries over to agents that write.
-  const t = s.task
-  if (t && job === 'build') idx += rungBumpFor(t.pathRisk)
-  const target = rungAt(read.category, Math.max(0, Math.min(idx, LADDERS[read.category].length - 1)))
-  const choice = plan(target, { category: read.category, current: null, contextTokens, floor: 'haiku', limits, cal: env.cal })
+  const raised = s.task && job === 'build' ? rungBumpFor(s.task.pathRisk) : 0
+  const pick = (shift: number) => {
+    const below = shift < 0 && raised === 0 && belowLowest(read, shift)
+    const target = below ? rungBelow(read.category) : rungAt(read.category, baseRung(read, shift) + raised)
+    return plan(target, { category: read.category, current: null, contextTokens, floor: 'haiku', limits, cal: env.cal })
+  }
+  // Where helpers for this job were learned to need more (or less) than the default.
+  const advised = adviceHelper(env.advice, job, read.category)
+  const choice = pick(advised)
   if (!choice) return null
+  // Less counts only when it really is (as levelOf for the main conversation).
+  const usual = advised < 0 ? pick(advised + 1) : null
+  const shift = usual && choice.cost >= usual.cost - 1e-12 ? advised + 1 : advised
   let effort = choice.effort
   if (read.risky && job === 'build') effort = maxEffort(effort, 'high')
   if (env.limits.maxEffort) effort = minEffort(effort, env.limits.maxEffort)

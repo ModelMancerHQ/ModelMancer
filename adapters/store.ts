@@ -27,7 +27,7 @@ import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { emptyOutcomes, type ProviderOutcomes, recordProviderOutcome, validOutcomes } from '../core/providers'
-import { emptyLearned, type Learned, validLearned } from '../core/learn'
+import { emptyLearned, type Learned, validLearned, withoutUntested } from '../core/learn'
 import { type RangeCals, validRanges } from '../core/estimate'
 import type { Lesson } from '../core/advice'
 import type { RepoFacts } from '../cli/route'
@@ -74,7 +74,7 @@ export function writeRecord(r: OutcomeRecord, dir = home()): void {
 export function readLearned(dir = home()): Learned | null {
   try {
     const x = JSON.parse(readFileSync(join(dir, 'learned.json'), 'utf8'))
-    return validLearned(x) ? x : null
+    return validLearned(x) ? withoutUntested(x) : null
   } catch {
     return null
   }

@@ -1,9 +1,10 @@
 // ModelMancer's planner: given a quality target for a task category, picks the model and effort
 // that reach it at the lowest expected cost, counting the price of switching models.
 //
-// Cost per request = conversation read from cache + output at the model's price. A model switch
-// adds one cache write of the whole conversation at the new model's price (each model keeps its
-// own prompt cache; effort changes keep it). Quality comes from core/models.ts, per category.
+// Cost per request = conversation read from cache + output at the model's price, and a task at higher
+// effort reads the conversation more often (effortReadFactor). A model switch adds one cache write of
+// the whole conversation at the new model's price (each model keeps its own prompt cache; effort
+// changes keep it). Quality comes from core/models.ts, per category.
 
 import {
   AUTO_EFFORT_CAP,
@@ -21,6 +22,7 @@ import {
   TIERS,
   type Tier,
   effortOutputFactor,
+  effortReadFactor,
 } from './models'
 
 export const tierRank = (t: Tier) => TIERS.indexOf(t)
@@ -53,10 +55,13 @@ export function learnSteps(cal: Calibration, steps: number): Calibration {
   return { ...cal, steps: runningMean(cal.steps.n ? cal.steps : { mean: 0, n: 0 }, steps, 200) }
 }
 
-export function expectedOutput(tier: Tier, effort: Effort, cal?: Calibration): number {
+const measuredOutput = (tier: Tier, effort: Effort, cal?: Calibration): number | null => {
   const learned = cal?.output[`${tier}:${effort}`]
-  if (learned && learned.n >= MIN_SAMPLES) return learned.mean
-  return OUTPUT_AT_MEDIUM[tier] * effortOutputFactor(tier, effort)
+  return learned && learned.n >= MIN_SAMPLES ? learned.mean : null
+}
+
+export function expectedOutput(tier: Tier, effort: Effort, cal?: Calibration): number {
+  return measuredOutput(tier, effort, cal) ?? OUTPUT_AT_MEDIUM[tier] * effortOutputFactor(tier, effort)
 }
 
 export function expectedSteps(cal?: Calibration): number {
@@ -130,6 +135,8 @@ export interface Situation {
   cal?: Calibration
   /** The person asked for max effort. */
   allowMax?: boolean
+  /** The conversation's cache is written for an hour, which costs more than five minutes (a switch writes all of it). */
+  cacheHour?: boolean
 }
 
 export interface Option {
@@ -161,8 +168,13 @@ export function costOf(tier: Tier, effort: Effort, s: Situation): Option {
   const p = PRICES[tier]
   const jump = tier === 'haiku' && s.contextTokens > HAIKU_PRICE_JUMP_TOKENS ? 5 : 1
   const steps = expectedSteps(s.cal)
-  const perStep = (s.contextTokens * p.cacheRead * jump + expectedOutput(tier, effort, s.cal) * p.output * jump) / 1e6
-  const switchCost = s.current && s.current !== tier ? (s.contextTokens * p.cacheWrite5m * jump) / 1e6 : 0
+  // Higher effort takes more requests, each reading the conversation again. The person's own output is
+  // measured per request, so it grows with them; the built-in growth is per task and already holds it.
+  const more = effortReadFactor(effort)
+  const output = expectedOutput(tier, effort, s.cal) * (measuredOutput(tier, effort, s.cal) === null ? 1 : more)
+  const perStep = (s.contextTokens * more * p.cacheRead * jump + output * p.output * jump) / 1e6
+  const write = s.cacheHour ? p.input * CACHE_WRITE_1H_FACTOR : p.cacheWrite5m
+  const switchCost = s.current && s.current !== tier ? (s.contextTokens * write * jump) / 1e6 : 0
   return { tier, effort, quality: quality(s.category, tier, effort), cost: perStep * steps + switchCost, switchCost }
 }
 
@@ -181,54 +193,55 @@ export function allOptions(s: Situation): Option[] {
   return out.sort((a, b) => a.cost - b.cost)
 }
 
-/** Costs within this share of the cheapest count as a tie; a tie goes to quality, then the stronger model. */
+/**
+ * Between models, costs within this share of the cheapest count as a tie; a tie goes to quality, then
+ * the stronger model. Within one model there is no tie: the lowest effort that reaches the target wins.
+ */
 const TIE = 0.1
 
 /**
- * Picks the best-value option that meets the quality of `target`. If nothing allowed reaches it
- * (Fable not available, say), takes the highest quality allowed.
+ * Picks the best-value option that meets the quality of `target`: of each model the lowest effort that
+ * reaches it, and of those the best within the tie band. If nothing allowed reaches it (Fable not
+ * available, say), takes the highest quality allowed.
  */
 export function plan(target: Rung, s: Situation): Option | null {
-  const near = equallyFine(target, s)
-  if (near.length) return near[0]!
+  // In a long conversation the efforts of one model can cost nearly the same. Counting that as a tie
+  // would raise every task to the highest of them, without anything asking for it.
+  const lowest = new Map<Tier, Option>()
+  for (const o of reaching(target, s)) {
+    const cur = lowest.get(o.tier)
+    if (!cur || effortRank(o.effort) < effortRank(cur.effort)) lowest.set(o.tier, o)
+  }
+  const best = tied([...lowest.values()])[0]
+  if (best) return best
   const all = allOptions(s)
   if (!all.length) return null
   all.sort((a, b) => b.quality - a.quality || a.cost - b.cost)
   return all[0] ?? null
 }
 
-/**
- * The options the rules rate equally fine for a target, best first (the order `plan` picks in):
- * every allowed model and effort that reaches the target's quality and costs within TIE (10%) of
- * the cheapest one that does. `plan` takes the first; explore (core/session.ts) may take a
- * neighbour of it. Empty when nothing allowed reaches the target.
- */
-export function equallyFine(target: Rung, s: Situation): Option[] {
+/** Every allowed option that reaches the target's quality. */
+function reaching(target: Rung, s: Situation): Option[] {
   const goal = quality(s.category, target.tier, target.effort)
-  const meeting = allOptions(s).filter((o) => o.quality >= goal - 1e-9)
-  if (!meeting.length) return []
-  const cheapest = meeting[0]!.cost
-  const near = meeting.filter((o) => o.cost <= cheapest * (1 + TIE))
-  return near.sort((a, b) => b.quality - a.quality || tierRank(b.tier) - tierRank(a.tier) || a.cost - b.cost)
+  return allOptions(s).filter((o) => o.quality >= goal - 1e-9)
 }
 
-/**
- * The equally fine option next to `chosen`, for explore: the same model one effort step away, or
- * the next model up or down at the same effort; of those, the closest in cost (then the cheaper).
- * Null when the band holds no such neighbour.
- */
-export function neighbourIn(chosen: Option, band: readonly Option[]): Option | null {
-  const step = (o: Option) =>
-    o.tier === chosen.tier ? Math.abs(effortRank(o.effort) - effortRank(chosen.effort)) : o.effort === chosen.effort ? Math.abs(tierRank(o.tier) - tierRank(chosen.tier)) : 0
-  const next = band.filter((o) => step(o) === 1)
-  next.sort((a, b) => Math.abs(a.cost - chosen.cost) - Math.abs(b.cost - chosen.cost) || a.cost - b.cost)
-  return next[0] ?? null
+/** The options within TIE of the cheapest, the highest quality first, then the stronger model. */
+function tied(options: readonly Option[]): Option[] {
+  const cheapest = Math.min(...options.map((o) => o.cost))
+  return options.filter((o) => o.cost <= cheapest * (1 + TIE)).sort((a, b) => b.quality - a.quality || tierRank(b.tier) - tierRank(a.tier) || a.cost - b.cost)
 }
 
 /** The ladder rung for a category at a given step (0 = default), clamped to the ladder. */
 export function rungAt(category: Category, step: number): Rung {
   const ladder = LADDERS[category]
   return ladder[Math.max(0, Math.min(step, ladder.length - 1))]!
+}
+
+/** One step below a category's lowest rung: the same model one effort lower. Only where a cheaper start was asked for. */
+export function rungBelow(category: Category): Rung {
+  const { tier, effort } = LADDERS[category][0]!
+  return { tier, effort: EFFORTS[Math.max(0, effortRank(effort) - 1)]! }
 }
 
 /** The cheapest option on another model, for explanations ("vs Fable high ≈ $6.00"). */

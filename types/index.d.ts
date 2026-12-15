@@ -36,7 +36,13 @@ export type MancerReceipt = {
   billing?: 'plan' | 'credits' | 'api'
   /** Ran one step cheaper in stretch mode. */
   stretched?: true
-  /** Explore (opt-in) ran it on an equally fine neighbour of the pick: an explored outcome. */
+  /** Since 0.5.11: a cheaper start (stretch mode, or learned) really made it cheaper. */
+  cheaper?: true
+  /** Since 0.5.11: a trial of a cheaper start, one step below the usual one. */
+  trial?: true
+  /** Since 0.5.11: the earlier task whose files this one had to fix. */
+  redoes?: { id: number; endedAt: number }
+  /** Before 0.5.11: the explore setting swapped its pick for an equally rated one. */
   explored?: boolean
   /** The person's 👍/👎 and its fixed reason, the commit review's verdict, and the outcome ModelMancer had guessed. */
   feedback?: 'up' | 'down'
@@ -98,7 +104,7 @@ export type MancerLesson = {
   wrongCategory: string | null
   escalations: number
   escalationsBy: { kind: 'effort' | 'model'; helped: boolean }[]
-  helpers: { job: 'read' | 'review' | 'decide' | 'build' | 'terminal'; category: string; shift: number; verdict: 'good' | 'bad' | null }[]
+  helpers: { job: 'read' | 'review' | 'decide' | 'build' | 'terminal'; category: string; shift: number; verdict: 'good' | 'bad' | null; cheaper?: true }[]
   helpersUsed: number
   folders: string[]
   predicted: { usd: [number, number] | null; requests: [number, number] | null; percent: [number, number] | null }
@@ -111,7 +117,13 @@ export type MancerLesson = {
   weak?: true
   /** Ran one step cheaper in stretch mode: `startShift` is that level; the normal start is one higher. */
   stretched?: true
-  /** Explore ran it on an equally fine neighbour of its level's pick: a good one teaches at half weight. */
+  /** Since 0.5.11: a cheaper start (stretch mode, or learned) really made it cheaper. Without it, a `startShift` below the usual start ran at the usual one. */
+  cheaper?: true
+  /** Since 0.5.11: a trial of a cheaper start: `startShift` is that level, the normal start is 0. */
+  trial?: true
+  /** What a cheaper start that was raised on the way says about that level, where it differs from `outcome`: a failed check says it was not enough, a risky file or a larger change says nothing. */
+  startOutcome?: 'bad' | 'unknown'
+  /** Before 0.5.11: the explore setting swapped its pick: a good one teaches at half weight. */
   explored?: true
   /** The person's own verdict and its fixed reason, and the commit review's, when there was one. */
   feedback?: 'up' | 'down'
@@ -171,6 +183,8 @@ export type MancerAdvice = {
   stretch?: Record<string, boolean>
   /** Per `${repo}|${folder}`: 'always' where commit reviews often found issues, 'skip' where they never do. */
   review?: Record<string, 'always' | 'skip'>
+  /** Since 0.5.11: levels below the usual start rest on lessons with `cheaper`, or on a team's budget. Without it they are not applied. */
+  cheaper?: true
 }
 
 export type MancerQuotaSample = { at: number; weekly: number | null; fiveHour: number | null; weeklyResetsAt?: string; fiveHourResetsAt?: string }

@@ -45,7 +45,7 @@ import {
 const env = (over: Partial<ReturnType<typeof defaultEnv>> = {}) => ({ ...defaultEnv(1_000_000), repo: 'demo', ...over })
 const all = ['haiku', 'sonnet', 'opus', 'fable'] as const
 
-const advice = (over: Partial<Advice> = {}): Advice => ({ version: 1, starts: {}, helpers: {}, escalation: {}, split: {}, predict: {}, risky: {}, cats: {}, explain: [], ...over })
+const advice = (over: Partial<Advice> = {}): Advice => ({ version: 1, starts: {}, helpers: {}, escalation: {}, split: {}, predict: {}, risky: {}, cats: {}, explain: [], cheaper: true, ...over })
 
 const SEARCH_THEN_BUILD = 'Find every place that reads the RETRY_LIMIT setting across the whole repo, then refactor the retry logic across the services to use the new config module and update the tests'
 

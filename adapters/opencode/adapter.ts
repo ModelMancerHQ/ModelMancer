@@ -166,6 +166,8 @@ export interface Config {
   commitReview: 'risky' | 'always' | 'off'
   /** Stretch mode, as in Claude Code: on starts routine work one step cheaper; auto (default) needs limit readings OpenCode does not give. */
   stretch: 'auto' | 'on' | 'off'
+  /** Trials of a cheaper start for Claude picks, as in Claude Code; off with "trials": false. */
+  trials: boolean
   /** The second opinion (core/second.ts): off unless turned on; it sends an unclear request's words to the provider's small model. */
   secondOpinion: boolean
 }
@@ -184,6 +186,7 @@ export function configFrom(options: Record<string, unknown> | undefined, env: Re
     reminders: typeof o.reminders === 'boolean' ? o.reminders : env.MODELMANCER_REMINDERS !== 'off',
     commitReview: pickOne(o.commitReview, ['risky', 'always', 'off'] as const) ?? pickOne(env.MODELMANCER_COMMIT_REVIEW, ['risky', 'always', 'off'] as const) ?? 'risky',
     stretch: pickOne(o.stretch, ['auto', 'on', 'off'] as const) ?? pickOne(env.MODELMANCER_STRETCH, ['auto', 'on', 'off'] as const) ?? 'auto',
+    trials: typeof o.trials === 'boolean' ? o.trials : env.MODELMANCER_TRIALS !== 'off',
     // Off by default, as in Claude Code: it sends the person's words of an unclear request to one more call.
     secondOpinion: typeof o.secondOpinion === 'boolean' ? o.secondOpinion : env.MODELMANCER_SECOND_OPINION === 'on',
   }
@@ -309,7 +312,7 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
         ranges.set(provider, null)
       }
     }
-    return { recent, freshMemory, tool: 'opencode', provider, mode: cfg.mode === 'on' ? 'on' : 'observe', floor: cfg.floor, effort: cfg.effort, fable: 'credits', repo: io.repo, outcomes, only, policy: io.policy?.() ?? null, learned, ranges: ranges.get(provider) ?? null, ...learningOf(io.learning), limits: provider === 'anthropic' ? limitsNow() : null, reminders: cfg.reminders, delegation: cfg.delegation, commitReview: cfg.commitReview, stretch: cfg.stretch, secondOpinion: cfg.secondOpinion }
+    return { recent, freshMemory, tool: 'opencode', provider, mode: cfg.mode === 'on' ? 'on' : 'observe', floor: cfg.floor, effort: cfg.effort, fable: 'credits', repo: io.repo, outcomes, only, policy: io.policy?.() ?? null, learned, ranges: ranges.get(provider) ?? null, ...learningOf(io.learning), limits: provider === 'anthropic' ? limitsNow() : null, reminders: cfg.reminders, delegation: cfg.delegation, commitReview: cfg.commitReview, stretch: cfg.stretch, trials: cfg.trials ? 'on' : 'off', secondOpinion: cfg.secondOpinion }
   }
 
   // The weekly limit estimated from the stated plan and the last 7 days of receipts (engine planEstimate), read at most every 5 minutes.
@@ -669,7 +672,7 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
           }
         }
       }
-      convs.set(id, onUsage(c, model, tokens, id === sessionID, scaleFor(c.provider)))
+      convs.set(id, onUsage(c, model, tokens, id === sessionID, scaleFor(c.provider), io.now()))
     } else if (e?.type === 'session.model.selected' && sessionID && typeof d.model?.id === 'string') {
       // The person chose a model in OpenCode: theirs for the rest of this task; a stronger one is an escalation.
       const c = convs.get(sessionID)

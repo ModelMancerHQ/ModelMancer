@@ -1,7 +1,7 @@
 {
   "name": "modelmancer",
   "displayName": "ModelMancer",
-  "version": "0.5.10",
+  "version": "0.5.11",
   "description": "Picks the right Claude model and effort for every task and helper agent: best quality at the lowest cost, learning from your outcomes.",
   "license": "MIT",
   "userConfig": {
@@ -74,6 +74,12 @@
       "description": "Add the task's estimated cost at API prices (~$0.40) to the status line, when there is an estimate.",
       "default": false
     },
+    "statusCache": {
+      "type": "boolean",
+      "title": "Cache time in status line",
+      "description": "In a conversation of 100k tokens or more, show between messages until when the prompt cache holds (cache until 14:32). After that the next message has to read the whole conversation again, which costs much more.",
+      "default": true
+    },
     "feedback": {
       "type": "boolean",
       "title": "👍/👎 row",
@@ -103,15 +109,11 @@
       "description": "Once a day, ask modelmancer.dev for the latest version and tell you when an update is out. Sends only the version number and whether it is the first check of the week and month: no id, account, code or prompts. Also off with DO_NOT_TRACK=1.",
       "default": true
     },
-    "explore": {
-      "type": "string",
-      "title": "Explore",
-      "description": "on: now and then (1 task in 10) start on a different pick the rules rate equally fine, never pricier than your own setting and never for security, debugging, architecture, reasoning, orchestration or risky work, so shared results do not just confirm the rules. On mode only. off: never.",
-      "options": [
-        "off",
-        "on"
-      ],
-      "default": "off"
+    "trials": {
+      "type": "boolean",
+      "title": "Trials of cheaper starts",
+      "description": "When a kind of work keeps going well in a repository, let 1 task in 5 start one effort step lower, and start that work lower only if those went well too. Never for security, debugging, architecture, reasoning, orchestration, risky or large work. On mode only. Off: work never starts cheaper because of past results or an add-on's advice.",
+      "default": true
     }
   },
   "author": {

@@ -40,6 +40,8 @@ export interface ProxyOptions {
   fable: Options['fable']
   /** Stretch mode, as in Claude Code: on starts routine work one step cheaper; auto needs limit readings, which API keys do not have. */
   stretch?: 'auto' | 'on' | 'off'
+  /** Trials of a cheaper start for Claude picks, as in Claude Code (default on). */
+  trials?: 'on' | 'off'
   /** observe: work out and report the pick (x-modelmancer header, log) without changing requests. */
   mode: 'on' | 'observe'
   /** Where finished tasks are appended as receipts (JSON lines), or null for none. Null: the default file. */
@@ -82,6 +84,8 @@ Options:
   --fable included|credits|off
   --stretch auto|on|off       stretch mode: on starts routine work one step cheaper; auto (default) only near a
                               weekly limit that would run out first (with API keys there is none, so it stays off)
+  --trials on|off             Claude picks: when a kind of work keeps going well, 1 task in 5 tries one effort step
+                              less, and that work starts lower only if those went well too (default on)
   --observe                   watch only: report the pick (x-modelmancer header and log); change nothing
   --receipts <file>           JSON lines of finished tasks (default ~/.modelmancer/proxy-receipts.jsonl)
   --no-receipts
@@ -101,7 +105,7 @@ Prompts and keys are never logged or stored. See docs/MIDSESSION.md.`
 export const isLoopback = (host: string) => LOOPBACK.includes(host)
 
 /** Parses the proxy's command line. */
-const PROXY_FLAGS = ['--port', '--host', '--openai-upstream', '--anthropic-upstream', '--google-upstream', '--floor', '--effort', '--fable', '--stretch', '--observe', '--receipts', '--no-receipts', '--second-opinion', '-C', '--version', '--help']
+const PROXY_FLAGS = ['--port', '--host', '--openai-upstream', '--anthropic-upstream', '--google-upstream', '--floor', '--effort', '--fable', '--stretch', '--trials', '--observe', '--receipts', '--no-receipts', '--second-opinion', '-C', '--version', '--help']
 
 export function parseProxyArgs(argv: readonly string[], base: ProxyOptions = DEFAULT_PROXY): { options: ProxyOptions } | { help: true } | { version: true } | { error: string } {
   const o: ProxyOptions = { ...base, upstream: { ...base.upstream } }
@@ -135,6 +139,10 @@ export function parseProxyArgs(argv: readonly string[], base: ProxyOptions = DEF
       const f = v() ?? ''
       if (!['included', 'credits', 'off'].includes(f)) return { error: '--fable needs one of included, credits, off' }
       o.fable = f as Options['fable']
+    } else if (a === '--trials') {
+      const f = v()
+      if (f !== 'on' && f !== 'off') return { error: '--trials needs one of on, off' }
+      o.trials = f
     } else if (a === '--stretch') {
       const f = v() ?? ''
       if (!['auto', 'on', 'off'].includes(f)) return { error: '--stretch needs one of on, off, auto' }
@@ -285,7 +293,7 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
   const claudeProvider = providerFrom({ baseUrl: o.upstream.anthropic })
   // Team rules from an add-on: effort floors, the team's model per kind of work, and path rules on the files the tool changes (read from its tool calls).
   const policy = policyHolder({ shareAnswer: hooks.shareAnswer })
-  const settingsFor = (provider: ProviderId): Settings => ({ tool: 'proxy', provider, mode: o.mode, floor: o.floor, effort: o.effort, fable: o.fable, repo, outcomes: safeOutcomes(), only: null, policy: policy.get(), ...learningOf(policy.learning), learned: provider === 'anthropic' ? safeLearned() : null, ranges: safeRanges(provider), stretch: o.stretch ?? 'auto', recent: safeRecent() })
+  const settingsFor = (provider: ProviderId): Settings => ({ tool: 'proxy', provider, mode: o.mode, floor: o.floor, effort: o.effort, fable: o.fable, repo, outcomes: safeOutcomes(), only: null, policy: policy.get(), ...learningOf(policy.learning), learned: provider === 'anthropic' ? safeLearned() : null, ranges: safeRanges(provider), stretch: o.stretch ?? 'auto', trials: o.trials ?? 'on', recent: safeRecent() })
   const safeRecent = () => {
     try {
       return hooks.recent?.() ?? null
@@ -585,7 +593,7 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
       const named = answered && latest ? answeredModel(latest.provider, answered) : null
       const served = named ?? (!observing && pick ? pick.model : null) ?? servedModel(family, requested) ?? latest.task.pick.model
       // A helper's usage counts to the parent's task, not to its conversation's size.
-      conversations.set(conv.key, onUsage(latest, served, tokens, !conv.helper))
+      conversations.set(conv.key, onUsage(latest, served, tokens, !conv.helper, 1, now()))
     }
     hooks.log(logLine({ shape, requested, pick: pick ? { ...pick, model: wire ?? pick.model, category: workLabel(pick.category, pick.reasons) } : null, observe: observing, newTask, status, ms: now() - started, tokens }))
   }

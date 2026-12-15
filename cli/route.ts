@@ -24,7 +24,7 @@ import type { Advice } from '../core/advice'
 import type { CommunityDefaults } from '../core/community'
 import { type RoutePick, validPick } from '../core/picks'
 import { areaTerms } from '../core/scope'
-import { applied, applyRead, emptyFitHistory, type Env, fitCheck, initialState, levelOf, onPrompt, type State, type Task, withImporters } from '../core/session'
+import { applied, applyRead, atUsualStart, emptyFitHistory, type Env, fitCheck, initialState, levelOf, onPrompt, planTask, ranStretched, type State, type Task, usualStart, withImporters } from '../core/session'
 import { merge as mergeOpinion, type Opinion, opinionModel, promptFor as opinionPrompt, SECOND_OPINION_DEFAULTS, shouldAsk, SYSTEM as OPINION_SYSTEM } from '../core/second'
 import { ownWords, parseOverrides, readTask } from '../core/classify'
 import { type Tool, TOOL_IDS, type ToolId, toolModelId, TOOLS } from './tools'
@@ -105,11 +105,6 @@ export interface RouteResult {
    * task's words: for the model, never stored).
    */
   context?: { reminders: string[]; split: string | null }
-  /**
-   * With RouteMore.keep, when this message's own effort (the pace rule) moved the pick: the task's
-   * pick without it, for the task's later messages.
-   */
-  forTask?: RouteResult
   /** With RouteMore.keep: the plugin's notes on starting this task (core/session.ts planTask), as it words them. */
   startNotes?: string[]
   /** The plugin's risk reminders for the task (a migration, security-sensitive code, money logic, infrastructure, the repository's checklist). */
@@ -122,14 +117,15 @@ export interface RouteResult {
   learn?: { level: number; seed: number; risky: boolean }
 }
 
+/** What the planner knows of a running conversation in Claude Code, for the tools that see their requests (core/session.ts State). */
+export type Chat = Partial<Pick<State, 'contextTokens' | 'currentTier' | 'lastMainRequestAt' | 'cacheTtlMs'>>
+
 /** What else route() takes: the adapters' learned starts and whether to plan the raised picks too. */
 export interface RouteMore {
   /** Start shifts learned on this machine (core/learn.ts), as the Claude Code plugin keeps them. */
   learned?: Learned | null
   /** Also return the engine's task without its text (RouteResult.kept), so replan() can carry it on. */
   keep?: boolean
-  /** When the person wrote before (ms), for the plugin's pace rule on this message. */
-  lastPromptAt?: number
   /** How this tool's estimate ranges are calibrated (core/estimate.ts learnRange), as the plugin keeps them. */
   ranges?: RangeCals | null
   /**
@@ -140,6 +136,11 @@ export interface RouteMore {
   policy?: TeamPolicy | null
   /** A learner's advice an add-on handed over (core/advice.ts), as Claude Code passes it (Env.advice). */
   advice?: Advice | null
+  /** Trials of a cheaper start (core/session.ts trialWanted), and their random source: without one there are none, so a command answers the same each time. */
+  trials?: 'on' | 'off'
+  rand?: () => number
+  /** The conversation as it stands (Claude picks): its size, and the model its cache is warm for, so a switch is priced. */
+  chat?: Chat | null
   /** Fresher community defaults an add-on handed over; otherwise the ones this release shipped. */
   community?: CommunityDefaults | null
   /** The second opinion on this task (routeOpinionAsk, asked by the command), as the plugin applies it. */
@@ -545,7 +546,7 @@ const RANK = (e: Effort) => EFFORTS.indexOf(e)
  * What route() and replan() share: the engine's environment for this setup (the tool's models, the
  * floor, team rules, learned starts) and how a planned task is told as a pick.
  */
-function setupFor(o: Options, repo: RepoFacts, now: number, outcomes: ProviderOutcomes | null, learned: Learned | null, ranges: RangeCals | null = null, policy: TeamPolicy | null = null, advice: Advice | null = null, community: CommunityDefaults | null = null) {
+function setupFor(o: Options, repo: RepoFacts, now: number, outcomes: ProviderOutcomes | null, learned: Learned | null, ranges: RangeCals | null = null, policy: TeamPolicy | null = null, advice: Advice | null = null, community: CommunityDefaults | null = null, more: Pick<RouteMore, 'trials' | 'rand'> = {}) {
   const warnings: string[] = []
   const team = repo.teamRules !== null ? parseTeamRules(repo.teamRules) : { rules: {}, pathRules: [], warnings: [] }
   warnings.push(...team.warnings)
@@ -563,7 +564,7 @@ function setupFor(o: Options, repo: RepoFacts, now: number, outcomes: ProviderOu
   const available = claude ? TIERS.filter((t) => offered(t) && (t !== 'fable' || o.fable !== 'off')) : TIERS.filter((t) => t !== 'fable')
   const fable = claude ? o.fable : 'off'
   const limits: Limits = { available, fable, interactive: false, quotaUsed: null, maxEffort: null }
-  const env: Env = { now, repo: repo.name, limits, cal: emptyCalibration(), learned: learned ?? emptyLearned(), team: team.rules, teamPaths: team.pathRules, community: community ?? COMMUNITY_DEFAULTS, files: repo.files ?? undefined, ...(ranges ? { ranges } : {}), ...(o.stretch ? { stretch: o.stretch } : {}), ...(policy ? { policy } : {}), ...(advice ? { advice } : {}) }
+  const env: Env = { now, repo: repo.name, limits, cal: emptyCalibration(), learned: learned ?? emptyLearned(), team: team.rules, teamPaths: team.pathRules, community: community ?? COMMUNITY_DEFAULTS, files: repo.files ?? undefined, ...(ranges ? { ranges } : {}), ...(o.stretch ? { stretch: o.stretch } : {}), ...(policy ? { policy } : {}), ...(advice ? { advice } : {}), ...(more.trials ? { trials: more.trials } : {}), ...(more.rand ? { rand: more.rand } : {}) }
   // The floor must be a model this setup offers; otherwise the lowest one it does.
   const floor = available.includes(o.floor) ? o.floor : (available.find((t) => TIERS.indexOf(t) >= TIERS.indexOf(o.floor)) ?? available[available.length - 1] ?? o.floor)
   if (claude && floor !== o.floor) warnings.push(`${o.floor} is not offered on ${toolId === 'claude' ? o.provider : tool.name}; using ${floor} as the floor`)
@@ -591,7 +592,7 @@ function setupFor(o: Options, repo: RepoFacts, now: number, outcomes: ProviderOu
       planFirst: t?.phase === 'plan',
       warnings,
       ...(t && (t.read.risky || t.pathRisk === 'risky' || t.pathRisk === 'critical') ? { risky: true as const } : {}),
-      ...(t ? { learn: { level: levelOf(t), seed: t.learnedShift, risky: t.read.risky || t.pathRisk !== 'normal' } } : {}),
+      ...(t ? { learn: { level: levelOf(t), seed: usualStart(t), risky: t.read.risky || t.pathRisk !== 'normal' } } : {}),
     }
     const reasons = (a?.reasons ?? []).filter((x) => x !== 'no task yet' && x !== t?.category)
     // Planning first: the effort it builds at once the plan is approved (one level lower, as the plugin plans).
@@ -659,20 +660,41 @@ function setupFor(o: Options, repo: RepoFacts, now: number, outcomes: ProviderOu
  * RouteMore.
  */
 export function route(task: string, o: Options, repo: RepoFacts, importers: number | null = null, now = Date.now(), outcomes: ProviderOutcomes | null = null, more: RouteMore = {}): RouteResult {
-  const su = setupFor(o, repo, now, outcomes, more.learned ?? null, more.ranges ?? null, more.policy ?? null, more.advice ?? null, more.community ?? null)
-  let s = { ...initialState('on'), baseTier: su.floor, baseEffort: o.effort, lastPromptAt: more.lastPromptAt ?? 0 }
+  const su = setupFor(o, repo, now, outcomes, more.learned ?? null, more.ranges ?? null, more.policy ?? null, more.advice ?? null, more.community ?? null, more)
+  let s: State = { ...initialState('on'), ...chatOf(o, more), baseTier: su.floor, baseEffort: o.effort }
   const r = onPrompt(s, task, su.env, { asTask: true })
   s = r.state
   // A second opinion on a task the rules were unsure of: its kind and care, raised only (core/second.ts merge), as in Claude Code.
   if (more.opinion && s.task) s = applyRead(s, mergeOpinion(s.task.read, more.opinion), su.env)
   if (importers !== null) s = withImporters(s, importers)
   // The plugin's risk reminders for this task (core/session.ts onPrompt), as Claude Code attaches them.
-  const main = { ...su.resultFor(s, su.warnings, r.notes), ...(r.context.length ? { reminders: [...r.context] } : {}) }
+  const started = startedCheaper(s, su)
+  const notes = started === s ? r.notes : r.notes.filter((n) => !n.startsWith(STRETCH_NOTE))
+  s = started
+  const main = { ...su.resultFor(s, su.warnings, notes), ...(r.context.length ? { reminders: [...r.context] } : {}) }
   if (!more.keep || !s.task) return main
   // The task without the person's words: its text and the split suggestion (which quotes it) are
   // dropped; the vocabulary's reading of the text is kept as a number instead.
-  const forTask = s.messageEffort || s.messageEffortDelta ? su.resultFor({ ...s, messageEffort: null, messageEffortDelta: 0 }, [], []) : null
-  return { ...main, kept: { task: { ...s.task, text: '', split: null, vocab: vocabBump(su.env.learned, s.task.text) }, dirs: s.touchedDirs }, context: { reminders: r.context, split: r.split?.note ?? null }, ...(forTask ? { forTask } : {}), ...(r.notes.length ? { startNotes: [...r.notes] } : {}) }
+  return { ...main, kept: { task: { ...s.task, text: '', split: null, vocab: vocabBump(su.env.learned, s.task.text) }, dirs: s.touchedDirs }, context: { reminders: r.context, split: r.split?.note ?? null }, ...(r.notes.length ? { startNotes: [...r.notes] } : {}) }
+}
+
+/** The running conversation for Claude's models. Other vendors' picks come from their own tables, which weigh no switch. */
+const chatOf = (o: Options, more: RouteMore): Chat => (o.vendor === 'claude' && more.chat ? more.chat : {})
+
+/** How the plugin's stretch note begins. */
+export const STRETCH_NOTE = 'ModelMancer: stretch mode'
+
+/**
+ * The task with its cheaper step settled for this tool and provider. The engine judges it on Claude's
+ * scale; here another vendor's table, or a tool that does not take the lower effort, may give the same
+ * model and effort as without it. Then nothing runs cheaper, and it is not called so.
+ */
+function startedCheaper(s: State, su: { env: Env; resultFor: (s: State, warnings: string[], notes: readonly string[]) => RouteResult }): State {
+  const t = s.task
+  if (!t?.cheaper) return s
+  const now = su.resultFor(s, [], [])
+  const usual = su.resultFor(planTask({ ...s, task: atUsualStart(t) }, su.env), [], [])
+  return now.model === usual.model && now.effort === usual.effort ? { ...s, task: { ...t, cheaper: false } } : s
 }
 
 /**
@@ -682,8 +704,8 @@ export function route(task: string, o: Options, repo: RepoFacts, importers: numb
  * notes (on Claude's scale) and what it attaches for the model; null when there is no task.
  */
 export function replan(kept: KeptTask, o: Options, repo: RepoFacts, now: number, outcomes: ProviderOutcomes | null, more: RouteMore, f: (s: State, env: Env) => { state: State; notes: string[]; context?: string[] }): { result: RouteResult; kept: KeptTask; notes: string[]; context: string[] } | null {
-  const su = setupFor(o, repo, now, outcomes, more.learned ?? null, more.ranges ?? null, null, more.advice ?? null, more.community ?? null)
-  const out = f({ ...initialState('on'), baseTier: su.floor, baseEffort: o.effort, task: kept.task, touchedDirs: kept.dirs }, su.env)
+  const su = setupFor(o, repo, now, outcomes, more.learned ?? null, more.ranges ?? null, null, more.advice ?? null, more.community ?? null, more)
+  const out = f({ ...initialState('on'), ...chatOf(o, more), baseTier: su.floor, baseEffort: o.effort, task: kept.task, touchedDirs: kept.dirs }, su.env)
   const t = out.state.task
   if (!t) return null
   return { result: su.resultFor(out.state, [], []), kept: { task: t, dirs: out.state.touchedDirs }, notes: out.notes, context: out.context ?? [] }
@@ -734,7 +756,7 @@ export function routeReceipt(r: RouteResult, at: number): RouteReceipt | null {
   const provider = providerOf(r.vendor)
   const model = r.vendor === 'claude' ? MODEL_IDS.anthropic[r.tier] : PROVIDER_TABLES[provider].models.find((m) => m.name === r.modelName)?.id
   if (!model || !providerModel(provider, model)) return null
-  return { v: 1, at, tool: r.tool, provider, model, effort: r.effort, category: r.category, size: r.size, usd: r.estimate.usd, requests: r.estimate.requests, stretch: !!r.kept?.task.stretch, risky: !!r.risky }
+  return { v: 1, at, tool: r.tool, provider, model, effort: r.effort, category: r.category, size: r.size, usd: r.estimate.usd, requests: r.estimate.requests, stretch: !!r.kept && ranStretched(r.kept.task), risky: !!r.risky }
 }
 
 const pair = (x: unknown): [number, number] | null => (Array.isArray(x) && x.length === 2 && x.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0) ? [x[0], x[1]] : null)

@@ -96,7 +96,8 @@ kept in memory only, and applied as there:
   own numbers.
 - The advice applies to Claude picks (starts, risk, escalation, helpers, splits, stretch,
   estimates), as the start shifts learned here do; its commit-review entries hold commits in every
-  tool that can hold one.
+  tool that can hold one. Starts below the usual one apply only when the advice says `cheaper: true`:
+  they rest on tasks that really ran cheaper.
 - Community defaults apply to every provider (start shifts, stretch, pooled outcomes, estimates).
 
 In OpenCode another plugin can call them on `globalThis[Symbol.for('modelmancer.adapter')]` too.
@@ -193,9 +194,10 @@ What it does with each request:
   request as it came.
 
 `--floor` sets the lowest model it may pick, and `--effort` your usual effort, as for the command.
-`--stretch on` turns on stretch mode, as in Claude Code: routine work starts one step cheaper, never
-debugging, security, architecture, reasoning or risky work. Its `auto` acts only near a subscription
-limit, and API keys have none, so it is off unless you turn it on.
+`--stretch on` turns on stretch mode, as in Claude Code: routine work starts one step cheaper, where
+the provider has a cheaper setting that still fits; never debugging, security, architecture,
+reasoning or risky work. Its `auto` acts only near a subscription limit, and API keys have none, so it
+is off unless you turn it on.
 `--second-opinion` (or `MODELMANCER_SECOND_OPINION=on`) turns on the second opinion, as in Claude
 Code: a new task the rules are unsure of is classified by the provider's small model before the pick.
 The proxy sends it where the tool's request goes, with the tool's own headers, and only when the
@@ -207,6 +209,10 @@ agents; the header is not passed on. Requests without it are never guessed to be
 `https://generativelanguage.googleapis.com`).
 `-C <dir>` reads that repository's name and `.modelmancer.json`. Unlike the command, the proxy does
 not count files in the area a task names.
+
+`--trials off` turns off trials of a cheaper start for Claude picks (on by default in on mode, as in
+Claude Code): one in five tasks of a kind of work that keeps going well starts one effort step lower,
+and that work starts lower only if those went well too.
 
 ### Setup per tool
 
@@ -346,7 +352,8 @@ folder in place. `AfterModel` (the only event with token counts) runs once per s
   rewritten when they name a routed model. Set the tool's helper model to one the proxy does not
   route if you want those left alone.
 - **Switching models has costs.** It ends the prompt cache for the conversation, so the proxy
-  switches only at task boundaries. A conversation kept on the server (`previous_response_id`) or
+  switches only at task boundaries. For Claude it counts that cost while the cache lives (an hour or
+  five minutes, as the responses say); other providers' picks do not weigh it. A conversation kept on the server (`previous_response_id`) or
   reasoning carried over from another model may be refused by some APIs after a switch. This is
   *not verified* for GPT-6. If you see that, use `--observe` or pin a model with `m:<model>`.
 - **Learning needs words and tool calls.** The proxy sees only requests: it learns from `m:good` /

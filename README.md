@@ -119,7 +119,7 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 | | |
 |---|---|
 | **Picks per task** | 13 kinds of work, each read for size, difficulty and risk: coding, small edits, debugging, review, security, architecture, reasoning, research, writing, reading, orchestration, terminal work and long context. Size comes from your words, the files involved and Claude's own plan; risk from the files a task touches. Each kind of work has an evidence-based ladder of model and effort. |
-| **Counts the real cost** | Compares options on expected quality *and* cost, including the prompt-cache cost of switching models, so it raises effort on the same model when that is cheaper than switching. |
+| **Counts the real cost** | Compares options on expected quality *and* cost, including the prompt-cache cost of switching models (the cache lives an hour on a subscription, five minutes otherwise), so it raises effort on the same model when that is cheaper than switching, and the extra steps and reading that higher effort takes. Of one model it takes the lowest effort that does the job, however long the conversation is. |
 | **Risky files** | Editing migrations, auth, payments, secrets or infrastructure raises effort automatically. |
 | **Smart escalation** | Reads *why* a check failed. Mechanical errors retry; logic errors get more effort; the same failure again gets a stronger model; flaky tests become a debugging task. At most two automatic steps, then it asks you. |
 | **Splits work before it starts** | When a new task has a part a helper agent can do more cheaply, such as a wide search before a change, it suggests handing that part to a helper (on mode, with the delegation policy on). It suggests a split only for medium or larger tasks, and only when its cost check expects at least 25% savings on that part. It never splits follow-ups or chained edits, and never lowers the main conversation's model. During a task it nudges once after a long run of read-only steps, and once after a huge command output. |
@@ -128,15 +128,15 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 | **Delegation policy** | Tells Claude when to hand work to helpers and how to brief them, so the main conversation stays small. |
 | **Risk reminders** | A short checklist beside migration, security, money and infrastructure work. |
 | **Review before commit** | Commits that touch risky files, work done at a cheaper setting than usual, or 8 files or more are held once for an independent review. The reviewer's verdict counts toward how the task went. ModelMancer Pro learns which folders need reviews and where they never find anything. |
-| **Stretch mode** | On a subscription, when a usage limit is close (85% or more) and would run out before it resets, routine work starts one step cheaper so your limit lasts. It never applies to security, debugging, architecture, reasoning or risky work, and never goes below the lowest level. It tells you once per session; `/mancer stretch off` turns it off for the session. ModelMancer Pro learns which kinds of work go wrong in stretch mode and skips them. |
+| **Stretch mode** | On a subscription, when a usage limit is close (85% or more) and would run out before it resets, routine work starts one step cheaper (Opus low instead of medium, for example) so your limit lasts. It never applies to security, debugging, architecture, reasoning or risky work, a failing check steps up as usual, and your own higher effort, a pin or a team rule still holds. It tells you once per session; `/mancer stretch off` turns it off for the session. ModelMancer Pro learns which kinds of work go wrong in stretch mode and skips them. |
 | **Fresh-session nudge** | In a long conversation (150k tokens or more), when a new task looks unrelated to the last one, a note says what a fresh session would save and offers `/mancer handoff`. It speaks at most once an hour, replaces the general context tip, and goes quiet for a week after you pass it over three times in a row. |
 | **👍/👎** | After a task that changed files, a small row above the prompt asks how it went, with an optional fixed reason (quality too low, cost more than needed, misunderstood, broke something). It never shows while Claude works, disappears at your next message, and asks less often when you pass it over. You can also type `m:good` or `m:bad`, with a reason if you like. "Cost more than needed" teaches it to go cheaper, "quality too low" to go higher. |
 | **Asks once to switch on** | In observe mode, after 10 tasks where its pick would have differed from your setting, a row above the prompt says for how many it would have picked a lighter setting or more care, with **Turn on** and **Keep watching**. Shown only while Claude is not working; at most once a day and three times in all; never after you choose observe or off yourself. |
-| **Weekly report** | `/mancer week`: this week and last on this machine. What tasks cost against your own setting, where more care was chosen, how tasks went, where tokens went, and one tip. On the first session of a week, a one-line summary of last week. ModelMancer Pro adds every machine, six months of trends and CSV. |
+| **Weekly report** | `/mancer week`: this week and last on this machine. What tasks cost against your own setting, where more care was chosen, what fixing earlier cheaper work cost (taken off the saving), how tasks went, where tokens went, and one tip. On the first session of a week, a one-line summary of last week. ModelMancer Pro adds every machine, six months of trends and CSV. |
 | **Fit check and forecast** | *"This task should need about 4–7% of your weekly limit; you have 9% left."* Predicts the work, not the prompt: task size from your words, the repository and Claude's own plan; cost per turn including context size. Blends in what your most similar finished tasks cost once you have a few. Your share of the limit is measured across all your sessions on the computer, so parallel windows don't inflate it, and the ranges recalibrate after every task (`/mancer fit` shows how the last 30 did). Corrects itself as the task runs, warns once if a task outgrows its estimate, and forecasts when your limit runs out. |
-| **Status line** | `this request: Opus high · data migration`: what this request runs on, and up to two reasons. Claude Code labels the line with the plugin name, and its own model picker beside it keeps showing your setting, which ModelMancer does not change. When the request keeps your setting the line reads `this request: your setting`; in observe mode, `would use Opus high`. Optionally adds the task's estimated cost, `· ~$0.40` (`statusCost`). |
+| **Status line** | `this request: Opus high · data migration`: what this request runs on, and up to two reasons. Claude Code labels the line with the plugin name, and its own model picker beside it keeps showing your setting, which ModelMancer does not change. When the request keeps your setting the line reads `this request: your setting`; in observe mode, `would use Opus high`. Between messages in a long conversation it adds until when the prompt cache holds, `· cache until 14:32` (`statusCache`). Optionally adds the task's estimated cost, `· ~$0.40` (`statusCost`). |
 | **Receipts** | `/mancer receipt` shows what each task cost, which model it used and why. Turns under 8 requests are marked short and not learned from. |
-| **Learns from you** | Moves its starting point per repository and kind of work based on how tasks went, and learns your vocabulary from your corrections. It never learns its way below safety floors. ModelMancer Pro adds a deeper learner: it learns start levels per task size, helper models, escalation, splitting, estimate accuracy and risky folders. ModelMancer applies its advice only within the same safety floors, and the rules for that are in this repository ([core/advice.ts](core/advice.ts)). |
+| **Learns from you** | Moves its starting point per repository and kind of work based on how tasks went, and learns your vocabulary from your corrections. It starts work cheaper only after [trying it](#trials-of-a-cheaper-start) on single tasks, and never below safety floors. ModelMancer Pro adds a deeper learner: it learns start levels per task size, helper models, escalation, splitting, estimate accuracy and risky folders. ModelMancer applies its advice only within the same safety floors, and the rules for that are in this repository ([core/advice.ts](core/advice.ts)). |
 | **Community learning** | Opt-in: pooled, noise-protected counts tune the defaults for everyone, and, where at least 30 installs contributed, feed research on which model and effort is good enough for which work. [Details](docs/PRIVACY.md#community-learning). |
 | **Team rules** | Commit a `.modelmancer.json` to set risky paths, effort floors and reminders for everyone. |
 | **Other providers and tools** | A command picks from OpenAI, Google Gemini, xAI, Mistral, DeepSeek or Qwen models by each provider's own prices, efforts, token use and published scores per kind of work, learns from that provider's own outcomes you record (per tool and kind of codebase when there are enough), says how sure it is, and prints the flags to start Codex, Antigravity CLI, Copilot CLI, Aider, Cline, Kiro or OpenCode with the pick. [Details](#other-coding-tools). |
@@ -235,27 +235,27 @@ Change them in `/config` under ModelMancer.
 | `statusCost` | **off** | Adds the task's estimated cost at API prices to the status line (`· ~$0.40`), only when there is an estimate |
 | `secondOpinion` | **off** | For new tasks the rules are unsure about, asks a small model (through your own Claude connection) what kind of work it is. At most 15 calls per session |
 | `community` | `ask` | `ask` asks in the row above the prompt after a week and 15 tasks (at most twice); `share` opts in; `off` never shares. When the wording of the question changes, nothing is sent until you say yes again |
-| `explore` | **off** | `on`: now and then (one task in ten) starts on a different pick the rules rate equally fine. On mode only; [details](#explore) |
+| `statusCache` | on | In a conversation of 100k tokens or more, shows between messages until when the prompt cache holds (`· cache until 14:32`), and afterwards that it expired. A message before then reads the conversation at the cheap cached price |
+| `trials` | on | Tries cheaper starts for routine work that keeps going well, and keeps them only if they hold up. On mode only; [details](#trials-of-a-cheaper-start). Off: work never starts cheaper because of past results or an add-on's advice |
 
-### Explore
+### Trials of a cheaper start
 
-If everyone runs exactly what the rules pick, the results people share can only confirm the rules.
-With `explore` set to `on`, about one task in ten starts on a neighbouring pick that the rules rate
-**equally fine**: one that also reaches the task's quality target and costs within 10% of the
-cheapest option that does (the planner's own tie band). The neighbour is the same model one effort
-step away, or the next model at the same effort. The status line then ends in `· explore` and the
-receipt is marked `explored`.
+Good results at the usual setting do not show that less would do. So once a kind of work has gone
+well for a while in a repository, one in five of those tasks starts one effort step lower (Opus low
+instead of medium, for example). The status line says `trying a cheaper start`, and the receipt says
+it was a trial. Only when at least three trials went well does that kind of work start lower as a
+rule; if about one in five then goes badly, the start moves back up.
 
-It only acts in `on` mode, and never:
+A trial never happens:
 
-- for security, debugging, architecture, reasoning or orchestration work, risky requests or risky files;
-- when the rules are unsure what kind of work a task is, or you asked for maximum effort;
-- above what your own setting would cost, below your model or your explicitly higher effort, or below an effort floor or team rule;
-- with a pinned model or effort (`m:`), or where the team's model for that kind of work applies.
+- for security, debugging, architecture, reasoning or orchestration work, risky requests, or large tasks;
+- when the rules are unsure what kind of work a task is, or you asked it to think hard;
+- with a pinned model or effort (`m:`), and it changes nothing where your own higher effort, an effort floor or a team rule holds.
 
-A failing check steps up as usual, and the swap ends there. Explored outcomes teach the same start
-level as normal ones, but a good one counts half, so exploring never moves your start lower faster
-than normal tasks would; a bad one counts exactly like any other.
+A failing check or a risky file raises a trial like any other task, and its commit is held once for a
+review. A trial that needed raising after a failed check counts as "not enough", and one bad trial
+pauses them for about a dozen tasks of that kind. One you gave more effort or a stronger model
+yourself counts neither way.
 
 ## Team rules: `.modelmancer.json`
 
@@ -401,7 +401,7 @@ tool.
 | Prompt text stored | **Never** | Never |
 | Your past conversations | **Read only when you run `/mancer replay`**, on this machine; nothing kept or sent | |
 | What is stored locally | Learned starting points, token averages, receipts and lessons (numbers, labels, folder names, hashed words, the codebase type), a decision log without prompt text; for 3 days, the paths of files each task changed, to notice later fixes; your 👍/👎 and its fixed reason on the receipt | |
-| Data shared | **None** beyond the version number above | Noisy counts per kind of work and starting level, and per provider model and effort (also split by coding tool and codebase type: main language, size bucket, tests yes/no); how many of those tasks fell in each size band (tokens and minutes), had passing or failing checks at the end, ended in a commit, had that commit undone within 7 days, or ran on a pick the explore setting swapped; per model, kind of work and size, how many tasks came in below, inside or above the estimate shown and how many requests they took (bands); the limit rate measured on this computer as a 25%-wide band, with the plan you stated (or `unknown`); the version of the consent wording you agreed to; how the newer features fared (stretch outcomes per kind of work, review verdicts per trigger, 👍/👎 against the guessed outcome, the fixed 👍/👎 reasons per kind of work, nudges shown and followed). Nothing else. `/mancer share preview` shows the exact JSON |
+| Data shared | **None** beyond the version number above | Noisy counts per kind of work and starting level, and per provider model and effort (also split by coding tool and codebase type: main language, size bucket, tests yes/no); how many of those tasks fell in each size band (tokens and minutes), had passing or failing checks at the end, ended in a commit, had that commit undone within 7 days, or, before 0.5.11, ran on a pick the explore setting swapped; per model, kind of work and size, how many tasks came in below, inside or above the estimate shown and how many requests they took (bands); the limit rate measured on this computer as a 25%-wide band, with the plan you stated (or `unknown`); the version of the consent wording you agreed to; how the newer features fared (stretch outcomes per kind of work, review verdicts per trigger, 👍/👎 against the guessed outcome, the fixed 👍/👎 reasons per kind of work, nudges shown and followed). Nothing else. `/mancer share preview` shows the exact JSON |
 
 ### What sharing means
 
@@ -438,7 +438,8 @@ The ladders, quality tables and prices come from Anthropic's documentation and a
 example [Optimizing for cost and intelligence](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence)),
 independent leaderboards such as [Artificial Analysis](https://artificialanalysis.ai),
 [Vals AI](https://www.vals.ai) and [ARC Prize](https://arcprize.org), benchmarks such as SWE-bench Pro
-and Terminal-Bench, and practitioner reports. What each effort step buys on Anthropic's own coding
+and Terminal-Bench, and practitioner reports. How much more a task reads at higher effort comes from
+[Zapier's AutomationBench](https://zapier.com/benchmarks/claude-opus5_5-report). What each effort step buys on Anthropic's own coding
 benchmark is shown on [modelmancer.dev/how](https://modelmancer.dev/how#evidence). The data is dated (`DATA_AS_OF` in [core/models.ts](core/models.ts)), and ModelMancer warns once
 it is more than 90 days old.
 

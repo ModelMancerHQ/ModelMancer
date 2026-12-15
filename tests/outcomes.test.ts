@@ -125,13 +125,17 @@ test('weak good results move a cheaper start half as fast', () => {
   const k = startKey('demo', 'coding')
   let full = emptyLearned()
   let half = emptyLearned()
-  for (let i = 0; i < 22; i++) {
+  for (let i = 0; i < 28; i++) {
     full = recordOutcome(full, 'demo', 'coding', 0, 'good', 1, false, NOW + i)
     half = recordOutcome(half, 'demo', 'coding', 0, 'good', 1, false, NOW + i, 0.5)
   }
   expect(half.starts[k]!.byShift['0']!.n).toBeLessThan(full.starts[k]!.byShift['0']!.n)
   expect(Math.abs(half.starts[k]!.byShift['0']!.good - full.starts[k]!.byShift['0']!.good / 2)).toBeLessThan(1e-9)
-  // Where full evidence already tries a cheaper start, half the evidence does not yet.
+  // Cheaper tasks went well too: full evidence moves the start, half the evidence does not yet.
+  for (let i = 0; i < 4; i++) {
+    full = recordOutcome(full, 'demo', 'coding', -1, 'good', 1, false, NOW + 30 + i, 1, 0)
+    half = recordOutcome(half, 'demo', 'coding', -1, 'good', 1, false, NOW + 30 + i, 0.5, 0)
+  }
   expect(full.starts[k]!.shift).toBeLessThan(0)
   expect(half.starts[k]!.shift).toBe(0)
 })

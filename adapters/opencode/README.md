@@ -55,6 +55,9 @@ does in Claude Code. Checked against OpenCode v2.5.1 (released 2026-12-09) on 20
   Claude Code's `auto` acts near a subscription limit that would run out before it resets; this
   tool gives no limit readings, so here `auto` acts on the estimate from your stated plan
   (`modelmancer plan`), and says why. `"stretch": "on"` (or `MODELMANCER_STRETCH=on`).
+- **Trials of a cheaper start** (Claude picks, on mode), as in Claude Code: once a kind of work keeps
+  going well in a repository, one in five of those tasks starts one effort step lower, and that work
+  starts lower only if those went well too. `"trials": false` (or `MODELMANCER_TRIALS=off`).
 - **Your plan's limit** (Claude picks): with your plan stated (`modelmancer plan max5`), the log line
   gives a pick's share of the estimated weekly limit and says when it may not fit;
   `modelmancer forecast` shows the estimate.
