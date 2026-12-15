@@ -3,6 +3,12 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-15
+
+### Fixed
+- `modelmancer route --second-opinion` said the rules were sure when a request was not sent to the small
+  model. It now names the real reasons: too few words, only pasted text, or a model you named.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

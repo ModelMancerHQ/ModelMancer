@@ -247,7 +247,7 @@ export async function main(argv: string[]): Promise<number> {
   // Whether the second opinion was asked and answered (nothing when it was not asked).
   const KEYS: Record<string, string> = { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', google: 'GEMINI_API_KEY (or GOOGLE_API_KEY)', xai: 'XAI_API_KEY', mistral: 'MISTRAL_API_KEY', deepseek: 'DEEPSEEK_API_KEY', qwen: 'DASHSCOPE_API_KEY' }
   const wanted = options.secondOpinion || process.env.MODELMANCER_SECOND_OPINION === 'on'
-  const second = !wanted ? null : !oa ? 'not needed (the rules were sure)' : !auth ? `not asked: ${KEYS[oa.provider] ?? `the ${oa.provider} key`} is not set` : opinion ? 'asked' : 'asked, no usable answer'
+  const second = !wanted ? null : !oa ? 'not needed (too few words, only pasted text, or you named the model)' : !auth ? `not asked: ${KEYS[oa.provider] ?? `the ${oa.provider} key`} is not set` : opinion ? 'asked' : 'asked, no usable answer'
   if (second) out = p.options.format === 'json' ? JSON.stringify({ ...JSON.parse(out), secondOpinion: second }, null, 2) : p.options.format === 'text' ? `${out}\n  second opinion: ${second}` : out
   // Models new in the tables since these tools last looked, as Claude Code notices them at a session's
   // start: in the answer for text and JSON, on standard error where a shell reads the answer.

@@ -97,7 +97,7 @@ import {
   appHandoff,
 } from '../core/session'
 
-const VERSION = '0.6.0'
+const VERSION = '0.6.1'
 const MAX_ERRORS = 5
 const RECEIPT_LIMIT = 3000
 const LESSON_LIMIT = 300

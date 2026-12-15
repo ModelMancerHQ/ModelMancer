@@ -1,7 +1,7 @@
 {
   "name": "modelmancer",
   "displayName": "ModelMancer",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Picks the right Claude model and effort for every task and helper agent: best quality at the lowest cost, learning from your outcomes.",
   "license": "MIT",
   "userConfig": {

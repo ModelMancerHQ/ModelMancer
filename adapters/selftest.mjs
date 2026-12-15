@@ -482,9 +482,11 @@ export default async function (api) {
   const r = cli(['route', '--no-repo', '--format', 'json', '--second-opinion', unsure], { MODELMANCER_VERSION_CHECK: 'off' })
   assert.equal(r.status, 0, r.stderr)
   assert.equal(JSON.parse(r.stdout).secondOpinion, 'not asked: ANTHROPIC_API_KEY is not set')
-  // A task the rules are sure of: not asked, and said so.
+  // A task whose words are clear is read too; too few words, or a model the person named, are not.
   const sure = cli(['route', '--no-repo', '--format', 'json', '--second-opinion', 'add a dark mode toggle to the settings page'], { MODELMANCER_VERSION_CHECK: 'off' })
-  assert.equal(JSON.parse(sure.stdout).secondOpinion, 'not needed (the rules were sure)')
+  assert.equal(JSON.parse(sure.stdout).secondOpinion, 'not asked: ANTHROPIC_API_KEY is not set')
+  const named = cli(['route', '--no-repo', '--format', 'json', '--second-opinion', 'm:opus add a dark mode toggle to the settings page'], { MODELMANCER_VERSION_CHECK: 'off' })
+  assert.equal(JSON.parse(named.stdout).secondOpinion, 'not needed (too few words, only pasted text, or you named the model)')
   // Not asked for: nothing said.
   const quiet = cli(['route', '--no-repo', '--format', 'json', 'add a dark mode toggle to the settings page'], { MODELMANCER_VERSION_CHECK: 'off' })
   assert.equal(JSON.parse(quiet.stdout).secondOpinion, undefined)
