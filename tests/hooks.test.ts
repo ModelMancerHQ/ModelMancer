@@ -647,6 +647,8 @@ test('an agent with a model of its own keeps it, wherever it is defined; the oth
   const log: any = await $.command.run({ command: 'mancer', args: 'log' } as any)
   for (const [type, model] of [['opus-scout', 'opus'], ['Explore', 'opus'], ['mine', 'haiku'], ['kit:deep:audit', 'opus'], ['local:a', 'opus'], ['team:t', 'opus']]) expect(log.text).toContain(`${type} keeps its own model (${model})`)
   for (const type of ['cli-scout', 'x:y', 'up:u']) expect(log.text).toContain(`${type} left as it is`)
+  // Claude Code's own small helpers keep the model they come with.
+  for (const type of ['claude-code-guide', 'web-fetch', 'statusline-setup']) expect(await run(type, 'engine')).toBe('own')
   // One model for all helpers, set by the person: Explore does not follow it, unless it is forced.
   vars.CLAUDE_CODE_SUBAGENT_MODEL = 'opus'
   expect(await run('general-purpose', 'engine')).toBe('own')

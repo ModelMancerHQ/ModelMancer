@@ -7,7 +7,7 @@ import { DATA_AS_OF } from './models'
 import type { ReplaySummary } from './replay'
 import type { Fit, Forecast, Receipt, State } from './session'
 import type { Rates } from './ledger'
-import { isShortTurn } from './estimate'
+import { isShortTurn, taskCost } from './estimate'
 import { AT_API_PRICES, cap, kindLabel, OUTCOME_WORDS, pctWords, pickLabel, plural, usd } from './words'
 
 const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
@@ -146,14 +146,16 @@ export function fitText(f: Fit, now: number, verbose = false): string | null {
   }
   const from = f.similar ? `from ${f.similar} similar past tasks` : ''
   const money = f.usd ? `about $${f.usd[0].toFixed(2)}–$${f.usd[1].toFixed(2)} at API prices${from ? ` (${from})` : ''}` : null
+  // Requests like it often stay a quick answer, and nothing in the words tells: both cases are said.
+  const quick = f.quick ? ` If it stays a quick answer, as about ${Math.round(f.quick.share * 10)} in 10 like it do, it costs about $${f.quick.usd.toFixed(2)}.` : ''
   const fresh = f.freshSaving ? ` A fresh session (/mancer handoff) would make it about ${Math.round(f.freshSaving * 100)}% cheaper.` : ''
-  if (f.verdict === 'unknown') return verbose ? `Fit check: ${money ? `this task should cost ${money}; ` : ''}${f.basis}.${fresh}` : null
+  if (f.verdict === 'unknown') return verbose ? `Fit check: ${money ? `this task should cost ${money}; ` : ''}${f.basis}.${quick}${fresh}` : null
   if (f.verdict === 'fits' && !verbose) return null
   const need = f.need ? `~${pct(f.need[0])}–${pct(f.need[1])}% of the weekly limit` : 'unknown'
   const left = [f.weeklyLeft !== null ? `${pct(f.weeklyLeft)}% weekly left${when(f.resetsAt.weekly)}` : '', f.fiveHourLeft !== null ? `${pct(f.fiveHourLeft)}% of the 5-hour window left${when(f.resetsAt.fiveHour)}` : ''].filter(Boolean).join(', ')
   const head = f.verdict === 'fits' ? '✅ Fits' : f.verdict === 'tight' ? '⚠️ Tight' : '⛔ Probably won\'t fit'
   const tip = f.verdict === 'wont-fit' ? ' Options: wait for the reset, delegate reading and test runs to cheaper helpers, or split the task.' : f.verdict === 'tight' ? ' Consider cheaper helpers for the routine parts.' : ''
-  return `ModelMancer fit check: ${head}: this task should need ${need}; you have ${left}. Based on ${f.basis}${from ? `, blended with ${f.similar} similar past tasks` : ''}.${tip}${fresh}`
+  return `ModelMancer fit check: ${head}: this task should need ${need}; you have ${left}. Based on ${f.basis}${from ? `, blended with ${f.similar} similar past tasks` : ''}.${quick}${tip}${fresh}`
 }
 
 /** How many recent real tasks the accuracy report looks at. */
@@ -168,9 +170,8 @@ export function accuracyText(receipts: readonly Receipt[], rates: Rates | null, 
   const real = receipts.filter((r) => !(r.short ?? isShortTurn(r.usage.requests)) && r.predictedUsd && r.predictedUsd[0] > 0).slice(-ACCURACY_TASKS)
   const lines: string[] = []
   if (real.length >= 5) {
-    const cost = (r: Receipt) => r.usage.usd
-    const overHigh = real.filter((r) => cost(r) > r.predictedUsd![1]).length
-    const overTyp = real.filter((r) => cost(r) > r.predictedUsd![0]).length
+    const overHigh = real.filter((r) => taskCost(r) > r.predictedUsd![1]).length
+    const overTyp = real.filter((r) => taskCost(r) > r.predictedUsd![0]).length
     lines.push(`Estimate accuracy, last ${real.length} real tasks: cost went over the high figure in ${overHigh} (target about ${Math.round(real.length * 0.2)}) and over the typical figure in ${overTyp} (target about ${Math.round(real.length / 2)}). The ranges adjust after every task.`)
   } else lines.push(`Estimate accuracy: ${real.length} real ${real.length === 1 ? 'task' : 'tasks'} with an estimate so far; a score shows from 5.`)
   const pctOf = (x: number) => (x < 0.1 ? x.toFixed(3) : x.toFixed(2))

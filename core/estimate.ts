@@ -36,6 +36,36 @@ export const SHORT_TURN_REQUESTS = 8
 /** Is this many requests a short turn? */
 export const isShortTurn = (requests: number) => requests < SHORT_TURN_REQUESTS
 
+/** What a finished task cost in all, its helper agents included: what a person pays, and what an estimate is held against. */
+export const taskCost = (r: { usage: { usd: number }; helperUsd?: number | null }): number => r.usage.usd + (r.helperUsd ?? 0)
+
+/** Fewest finished tasks of a kind and size before the share of quick ones is said. */
+export const QUICK_MIN = 10
+/** Below this share, quick ones are too rare to mention. */
+export const QUICK_SHARE = 0.25
+
+/** The chance that a task turns out to be a short turn, and what those cost. */
+export interface Quick {
+  share: number
+  usd: number
+}
+
+/**
+ * How often a request like this stays a quick answer, from this person's finished tasks: those of its
+ * kind and size, else of its size. Its words hardly tell (of 516 requests, 49% of the questions and
+ * 40% of the others stayed short), so the estimate names both cases instead of guessing one.
+ * `perRequest` is what one request costs in this conversation now.
+ */
+export function quickOf(past: readonly { category: string; size: string; short?: boolean; usage: { requests: number } }[], category: string, size: string, perRequest: number): Quick | null {
+  const sized = past.filter((r) => r.size === size && r.usage.requests > 0)
+  const own = sized.filter((r) => r.category === category)
+  const like = (own.length >= QUICK_MIN ? own : sized).slice(-50)
+  if (like.length < QUICK_MIN) return null
+  const quick = like.filter((r) => r.short ?? isShortTurn(r.usage.requests)).map((r) => r.usage.requests)
+  const share = quick.length / like.length
+  return share >= QUICK_SHARE ? { share, usd: quantile(quick, 0.5) * perRequest } : null
+}
+
 /** Learned from finished tasks. Kept in the plugin store; numbers only. */
 export interface WorkHistory {
   /** Per size: how many requests finished tasks took (recent 30). */

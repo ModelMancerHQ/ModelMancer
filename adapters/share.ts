@@ -22,7 +22,7 @@ import { RELEASE } from '../core/release'
 import { parsePicks, PICKS_FILE, recordPick, type RoutePick, type RoutePicks, weekPicks } from '../core/picks'
 import { claimWeek, cliSharing, parseShared, releaseWeek, SHARED_FILE, type SharedCommunity, setCliConsent, weekFree, withInstall } from '../core/install'
 
-/** The release these counts come from (as hooks/register.ts VERSION and .claude-plugin/plugin.json). */
+/** The release these counts come from (core/release.ts, as .claude-plugin/plugin.json). */
 export const SHARE_VERSION = RELEASE
 /** The adapters whose receipts are read. */
 export const RECEIPT_TOOLS = ['opencode', 'gemini-cli', 'proxy'] as const

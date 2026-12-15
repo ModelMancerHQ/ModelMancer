@@ -57,6 +57,36 @@ export function newModels(seen: readonly string[] | null | undefined): { provide
     })
 }
 
+/** The models in the tables when a person was last told, and the ones new at that time. */
+export interface SeenModels {
+  seen: string[]
+  fresh: string[]
+}
+
+const MODEL_KEY = /^[a-z]{2,12}\/[a-z0-9.-]{2,60}$/
+
+/** A stored SeenModels, checked: null when it is none at all. */
+export function validSeen(x: unknown): SeenModels | null {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) return null
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string' && MODEL_KEY.test(k)).slice(0, 500) : [])
+  return { seen: list((x as Record<string, unknown>).seen), fresh: list((x as Record<string, unknown>).fresh) }
+}
+
+/**
+ * Models new in the tables since the person was last told: the list to keep (null: unchanged) and the
+ * note (null: nothing new; a first run only takes note). `command` is this tool's way to a verdict.
+ */
+export function noticeModels(prev: SeenModels | null, command: string): { next: SeenModels | null; note: string | null } {
+  const all = tableModels()
+  const seen = prev?.seen ?? []
+  if (seen.length === all.length && all.every((k) => seen.includes(k))) return { next: null, note: null }
+  const fresh = newModels(seen)
+  const next = { seen: all, fresh: fresh.length ? fresh.map((x) => `${x.provider}/${x.model.id}`) : prev?.fresh ?? [] }
+  if (!fresh.length) return { next, note: null }
+  const names = fresh.map((x) => x.model.name)
+  return { next, note: `ModelMancer: new models it now knows: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}. ${command} shows what your own results say (no verdict until there are some).` }
+}
+
 export type Current = Partial<Record<Category, { model: string; effort: Effort }>>
 
 /**

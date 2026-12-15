@@ -43,6 +43,15 @@ export interface AgentSource {
 }
 
 /**
+ * The agents Claude Code ships with a smaller model for their narrow job (its sub-agents page). A pick
+ * from the brief would only make them cost more. The others it ships follow the conversation's model.
+ */
+const SHIPPED: Readonly<Record<string, string>> = { 'claude-code-guide': 'haiku', 'web-fetch': 'haiku', 'statusline-setup': 'sonnet' }
+
+/** The model a built-in agent comes with, or null. */
+export const shippedModel = (agent: string): string | null => (Object.hasOwn(SHIPPED, agent) ? SHIPPED[agent]! : null)
+
+/**
  * What the files say of an agent's model: its own, `inherit`, null when its file names none, undefined
  * when no file is its definition. Where two files claim one name, one with a model of its own counts.
  * `plugin`: the name is a plugin agent's (without the plugin's), so its folders count and a file without

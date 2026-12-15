@@ -10,6 +10,7 @@
 // five-word request can mean dozens of turns. Everything here runs locally on file names and
 // the person's own words; nothing is sent anywhere.
 
+import { inEnglish } from './german'
 import type { Category } from './models'
 
 export type Size = 'small' | 'medium' | 'large'
@@ -87,10 +88,12 @@ export function sizeOf(
 ): SizeRead {
   const reasons: string[] = []
   let score = 0 // < 0 small, 0-1 medium, >= 2 large
-  const large = ownWords.match(LARGE_WORDS)
+  const english = inEnglish(ownWords)
+  const said = ownWords.match(LARGE_WORDS)
+  const large = !!said || LARGE_WORDS.test(english)
   if (large) {
     score += 2
-    reasons.push(`you wrote "${large[0].toLowerCase()}"`)
+    reasons.push(said ? `you wrote "${said[0].toLowerCase()}"` : 'you asked for a lot')
   }
   const steps = ownWords.match(/^\s*(\d+[.)]|[-*•])\s+\S/gm)?.length ?? 0
   if (steps >= 5) {
@@ -98,7 +101,7 @@ export function sizeOf(
     reasons.push(`${steps} steps listed`)
   }
   const named = new Set((ownWords.match(NAMED_FILE) ?? []).map((f) => f.toLowerCase()))
-  if (category === 'small-edit' || SMALL_WORDS.test(ownWords)) {
+  if (category === 'small-edit' || SMALL_WORDS.test(english)) {
     score -= 2
     reasons.push('a small edit')
   } else if (named.size === 1 && !large) {

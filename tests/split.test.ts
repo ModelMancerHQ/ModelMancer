@@ -178,7 +178,7 @@ test('status line: speaks of this request only; the app\'s picker shows the sett
   const s: State = { ...initialState('on'), baseTier: 'opus', baseEffort: 'medium' }
   expect(pickLine(s, 'opus', 'high')).toBe('this request: Opus high')
   expect(pickLine(s, 'fable', 'high')).toBe('this request: Fable high')
-  expect(pickLine(s, 'opus', 'medium')).toBe('this request: your setting')
+  expect(pickLine(s, 'opus', 'medium')).toBe('this request: Opus medium, your setting')
   expect(pickLine({ ...s, mode: 'observe' }, 'opus', 'high')).toBe('would use Opus high')
   expect(pickLine({ ...s, mode: 'observe' }, 'opus', 'medium')).toBe('would keep Opus medium (your setting)')
   // The setting's effort is unknown (the model's default): never claimed to be the same.

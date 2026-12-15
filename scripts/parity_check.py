@@ -6,9 +6,9 @@ the core functions and hooks it is made of; one column per other tool says `same
 `partial: ...`, `missing: ...`, `not possible: ...` or `n/a: ...` with the reason.
 
 This script fails when
-- hooks/register.ts uses a core function (or registers a hook) that no row and no entry under
+- the plugin (hooks/*.ts) uses a core function (or registers a hook) that no row and no entry under
   "Infrastructure" claims: a new Claude Code feature must state what the other tools do;
-- a row claims a name hooks/register.ts no longer uses (the table went stale);
+- a row claims a name the plugin no longer uses (the table went stale);
 - a tool cell has no valid status, or a status other than `same` gives no reason.
 
 Decision logic (DECISION_MODULES) is claimed function by function; support modules may be
@@ -35,7 +35,7 @@ TICKS = re.compile(r"`([^`]+)`")
 
 
 def used() -> tuple[dict[str, str], set[str]]:
-    src = (ROOT / "hooks/register.ts").read_text(encoding="utf-8")
+    src = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "hooks").glob("*.ts")))
     names: dict[str, str] = {}
     for m in IMPORT.finditer(src):
         if m.group(1):
@@ -94,7 +94,7 @@ def main() -> int:
             else:
                 claimed.add(t)
                 if t not in names and t not in hooks:
-                    errors.append(f"row '{feature}': `{t}` is not used by hooks/register.ts (stale)")
+                    errors.append(f"row '{feature}': `{t}` is not used by the plugin, hooks/*.ts (stale)")
         for tool, cell in zip(TOOLS, cells):
             s = next((s for s in STATUSES if cell == "same" or cell.startswith(s)), None) if cell else None
             if s is None or (s == "same" and cell != "same"):

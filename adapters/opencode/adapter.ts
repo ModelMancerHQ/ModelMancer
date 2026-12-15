@@ -57,7 +57,7 @@ import { COST_MIN_USD, type CostCheck, costScaleOf, recordCostCheck } from '../.
 import { checkBrief, delegationPolicyFor, RESULT_FOOTER } from '../../core/delegation'
 import { agentCategory } from '../../core/classify'
 import { welcomeNote } from '../../core/words'
-import { TOAST_LIMIT, TOAST_WINDOW } from '../engine'
+import { nothingShown, showNote } from '../../core/notices'
 
 /** How OpenCode switches ModelMancer on, and where it says why it picked: for its notes. */
 export const OPENCODE_TURN_ON = 'Running modelmancer on (or "mode": "on" in the plugin\'s options)'
@@ -220,21 +220,17 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
   const cfg = configFrom(ctx.options, io.env)
   const root = (ctx as any).location?.directory ?? ''
   const convs = new Map<string, Conversation>()
-  // A note for the person: always in the log, and on screen (io.notify) within the plugin's toast limits
-  // (at most TOAST_LIMIT in TOAST_WINDOW, never one of the last 20 again), as Claude Code shows its toasts.
-  let shownAt: number[] = []
-  const recentNotes: string[] = []
+  // A note for the person: always in the log, and on screen (io.notify) within the limits every tool has
+  // (core/notices.ts), as Claude Code shows its toasts.
+  let shown = nothingShown()
   const say = (line: string, ask = false) => {
     io.log(line)
     if (!io.notify) return
-    const now = io.now()
-    shownAt = shownAt.filter((x) => now - x < TOAST_WINDOW && x <= now)
-    if (!ask && (shownAt.length >= TOAST_LIMIT || recentNotes.includes(line))) return
+    const next = showNote(shown, line, io.now(), { asked: ask })
+    if (!next) return
     try {
       io.notify(line, ask)
-      shownAt.push(now)
-      recentNotes.push(line)
-      if (recentNotes.length > 20) recentNotes.shift()
+      shown = next
     } catch {
       // in the log at least
     }

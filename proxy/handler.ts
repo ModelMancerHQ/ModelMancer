@@ -4,7 +4,7 @@
 // sends is passed on as it is, and never logged.
 
 import { cancel, later } from '../adapters/timers'
-import { EFFORTS, type Effort, MODEL_IDS, type Provider, providerFrom, type Tier, TIERS, tierOf } from '../core/models'
+import { EFFORTS, type Effort, MODEL_IDS, type Provider, providerFrom, type Tier, tierOf } from '../core/models'
 import type { ProviderId, ProviderOutcomes } from '../core/providers'
 import type { Receipt } from '../core/session'
 import { type Learned, learnVocabFrom } from '../core/learn'

@@ -499,9 +499,7 @@ export default async function (api) {
 {
   const root = join(here, '..')
   const manifest = JSON.parse(readFileSync(join(root, '.claude-plugin', 'plugin.json'), 'utf8')).version
-  const plugin = /const VERSION = '([^']+)'/.exec(readFileSync(join(root, 'hooks', 'register.ts'), 'utf8'))?.[1]
   const release = /export const RELEASE = '([^']+)'/.exec(readFileSync(join(root, 'core', 'release.ts'), 'utf8'))?.[1]
-  assert.equal(plugin, manifest, 'hooks/register.ts VERSION must match .claude-plugin/plugin.json')
   assert.equal(release, manifest, 'core/release.ts RELEASE must match .claude-plugin/plugin.json')
   // The proxy names the same release, with --version and -v.
   for (const flag of ['--version', '-v']) {

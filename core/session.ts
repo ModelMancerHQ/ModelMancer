@@ -3,18 +3,19 @@
 // use. Pure: every function takes a state and returns a new one. No I/O, no clock reads (the
 // adapter passes `now`).
 
+import { inEnglish } from './german'
 import { agentCategory, type AgentJob, kindOf, type MessageKind, ownWords, parseOverrides, readTask, sensitiveStep, type TaskRead } from './classify'
 import { APP_HANDOFF, bigAppJob } from './kinds'
 import { commitHashOf } from './settle'
 import { type CheckHistory, checkKey, failureFingerprint, failureKind, nextStep } from './failures'
 import { communityPrior, type CommunityDefaults, type ReviewReason, startShift } from './community'
-import { askedLevel, asksCheaper, type FeedbackReason, type Learned, emptyLearned, judgeOutcome, levelOf, NO_DOWNSHIFT, outcomeWeight, type OutcomeSignals, ranStretched, REASON_LABEL, REASONS_FOR, shiftFor, TRIAL_RATE, raisedSince, trialDue, vocabBump } from './learn'
+import { askedLevel, asksCheaper, type FeedbackReason, type Learned, emptyLearned, judgeOutcome, levelOf, NO_DOWNSHIFT, outcomeWeight, type OutcomeSignals, ranStretched, REASON_LABEL, REASONS_FOR, recordOutcome, shiftFor, TRIAL_RATE, raisedSince, trialDue, vocabBump } from './learn'
 import { type Advice, adviceEscalation, adviceHelper, adviceRisk, adviceSplit, adviceStart, applyCorrection, categoryHint, categoryInNote, predictKey } from './advice'
 import { HUGE_LOG, hugeLogNudge, proposeSplit, READ_STREAK, readStreakNudge, type SplitPlan } from './split'
 import { type Category, type Effort, EFFORTS, LADDERS, PRICES, type Tier, tierOf } from './models'
 import { type PathRisk, type PathRule, higherRisk, riskOf, rungBumpFor, type TeamRules } from './paths'
 import { effortFloorFor, policyFloors, reachableTier, type TeamPolicy, teamModelFor } from './policy'
-import { calibrated, emptyWork, estimate, isShortTurn, quantile, type RangeCals, recordWork, type WorkHistory } from './estimate'
+import { calibrated, emptyWork, estimate, isShortTurn, quantile, type RangeCals, recordWork, type WorkHistory, dollarsFor, type Quick, quickOf } from './estimate'
 import { blendRange, similarTasks } from './similar'
 import { areaTerms, filesInArea, planStepsFrom, type Size, type SizeRead, sizeOf } from './scope'
 import { activeHours, activeShare, type Ledger, rateFor, type Rates, taskPercent } from './ledger'
@@ -369,7 +370,7 @@ export const initialState = (mode: Mode = 'observe'): State => ({
 export const REWORK_MS = 45 * 60_000
 const FIX_WORDS = /\b(fix(es|ed)?|broken|does ?n[o']?t work|not working|bug|regress\w*|revert)\b/i
 /** Whether a request sounds like a fix (for rework: the same files again soon after a task). */
-export const soundsLikeFix = (text: string): boolean => FIX_WORDS.test(text)
+export const soundsLikeFix = (text: string): boolean => FIX_WORDS.test(inEnglish(text))
 
 /**
  * How long the prompt cache lives after a request: an hour in the main conversation on a subscription
@@ -701,7 +702,7 @@ export function changeNote(s: Pick<State, 'mode'>, what: string, done: string, w
 /**
  * The pick as the status line shows it. The app's own picker sits beside the line and keeps showing
  * the person's setting, so the line speaks only of this request: "this request: Opus high", or
- * "this request: your setting" when nothing changes. In observe mode nothing is changed, so it
+ * "this request: Opus medium, your setting" when nothing changes. In observe mode nothing is changed, so it
  * says what it would use: "would use Opus high", or "would keep Opus medium (your setting)".
  */
 export function pickLine(s: State, tier: Tier, effort: Effort): string {
@@ -709,7 +710,7 @@ export function pickLine(s: State, tier: Tier, effort: Effort): string {
   // "your setting" only when it is known to be the same; an unknown effort may differ.
   const same = tier === s.baseTier && s.baseEffort !== null && effort === s.baseEffort
   if (s.mode === 'observe') return same ? `would keep ${sent} (your setting)` : `would use ${sent}`
-  return `this request: ${same ? 'your setting' : sent}`
+  return `this request: ${sent}${same ? ', your setting' : ''}`
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -733,6 +734,34 @@ export interface PromptResult {
   /** A split of the new task into helper-agent parts, when one is worth it (its note goes beside the prompt in on mode). */
   split?: SplitPlan
 }
+
+/** What a message says about the task so far (`own`: the person's own words in it). The same in every tool. */
+export function messageSignals<S extends OutcomeSignals>(signals: S, kind: MessageKind, own: string): S {
+  const sig = { ...signals }
+  if (kind === 'negative') sig.negative++
+  if (kind === 'positive') sig.positive++
+  if (/\b(revert|undo|roll ?back)\b/i.test(own) && own.length < 200) sig.reverted = true
+  // "ok, do it" after a plan or an answer: what the task produced was useful.
+  if (kind === 'approval') sig.approved = true
+  return sig
+}
+
+/** What a receipt says of how its task started and what the person made of it. The same in every tool. */
+export function receiptMarks(outcome: Receipt['outcome'], signals: OutcomeSignals, t: Pick<Task, 'trial' | 'cheaper'> & Parameters<typeof ranStretched>[0] | null, redoes: Receipt['redoes']): Partial<Receipt> {
+  return {
+    // A good result backed only by a commit is weak.
+    ...(outcome === 'good' && outcomeWeight(signals) < 1 ? { weak: true as const } : {}),
+    ...(t && ranStretched(t) ? { stretched: true as const } : {}),
+    ...(t?.trial && t.cheaper ? { trial: true as const } : {}),
+    ...(t?.cheaper ? { cheaper: true as const } : {}),
+    ...(redoes ? { redoes } : {}),
+    ...(signals.feedback ? { feedback: signals.feedback, guessed: judgeOutcome({ ...signals, feedback: null, feedbackWhy: null }), ...(signals.feedbackWhy ? { feedbackWhy: signals.feedbackWhy } : {}) } : {}),
+    ...(signals.review ? { review: signals.review } : {}),
+  }
+}
+
+/** A finished task needed fixing again: its start level hears a bad outcome too (the good it was first counted as stays). */
+export const learnFromRework = (l: Learned, repo: string, ref: FinishedRef, now: number): Learned => recordOutcome(l, repo, ref.category, ref.shift, 'bad', 0, ref.risky, now, 1, Math.max(0, ref.shift))
 
 /**
  * A message from the person. `asTask`: the adapter knows this is a task (a command's input), so a
@@ -783,12 +812,7 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
   let split: SplitPlan | undefined
   let t = s.task
   if (t) {
-    const sig = { ...t.signals }
-    if (kind === 'negative') sig.negative++
-    if (kind === 'positive') sig.positive++
-    if (/\b(revert|undo|roll ?back)\b/i.test(own) && own.length < 200) sig.reverted = true
-    // "ok, do it" after a plan or an answer: what the task produced was useful.
-    if (kind === 'approval') sig.approved = true
+    const sig = messageSignals(t.signals, kind, own)
     // An objection right after helper agents reported counts against their work.
     const helpers = kind === 'negative' ? t.helpers.map((h) => (h.verdict === null && h.doneAt !== null && h.doneAt >= previousPrompt ? { ...h, verdict: 'bad' as const } : h)) : t.helpers
     t = { ...t, signals: sig, helpers }
@@ -914,12 +938,7 @@ function finish(s: State, t: Task, env: Env): { task: Task; receipt: Receipt } {
     usage: t.usage,
     escalations: t.escalations,
     outcome,
-    ...(outcome === 'good' && outcomeWeight(t.signals) < 1 ? { weak: true as const } : {}),
-    ...(ranStretched(t) ? { stretched: true as const } : {}),
-    ...(t.trial && t.cheaper ? { trial: true as const } : {}),
-    ...(t.redoes ? { redoes: t.redoes } : {}),
-    ...(t.signals.feedback ? { feedback: t.signals.feedback, guessed: judgeOutcome({ ...t.signals, feedback: null, feedbackWhy: null }), ...(t.signals.feedbackWhy ? { feedbackWhy: t.signals.feedbackWhy } : {}) } : {}),
-    ...(t.signals.review ? { review: t.signals.review } : {}),
+    ...receiptMarks(outcome, t.signals, t, t.redoes),
     quotaUsed: t.quotaAtStart !== null && env.limits.quotaUsed !== null ? Math.max(0, env.limits.quotaUsed - t.quotaAtStart) : null,
     startedAt: t.startedAt,
     endedAt: env.now,
@@ -940,7 +959,6 @@ function finish(s: State, t: Task, env: Env): { task: Task; receipt: Receipt } {
     ...(t.signals.committed ? { committed: true as const } : {}),
     ...(t.commits?.length ? { commits: t.commits } : {}),
     shift: levelOf(t),
-    ...(t.cheaper ? { cheaper: true as const } : {}),
     short: isShortTurn(t.usage.requests),
     // The team's exact model, when the task ran on it (otherwise the tier's model is filled in later).
     ...(t.teamModel && !s.pinTier && t.choice && tierOf(t.teamModel) === t.choice.tier ? { model: t.teamModel } : {}),
@@ -948,7 +966,7 @@ function finish(s: State, t: Task, env: Env): { task: Task; receipt: Receipt } {
   const billing = billingOf(env.limits, t.choice?.tier ?? null)
   if (billing) receipt.billing = billing
   // Watching only (observe mode): the person's own setting ran, whatever it cost, so the task teaches
-  // nothing about the pick (hooks/register.ts recordFinished) and counts as no evidence for it.
+  // nothing about the pick (hooks/learning.ts recordFinished) and counts as no evidence for it.
   if (s.mode === 'observe') receipt.observed = true
   // Counterfactual: the same task on the person's own setting, priced with the same model of cost.
   if (t.choice && t.usage.usd > 0) {
@@ -1604,6 +1622,9 @@ export function contextAdvice(s: Pick<State, 'contextTokens'>): string | null {
   return `ModelMancer: this conversation is ${k}k tokens, and every request rereads it. Delegate noisy work (searches, logs, test output) to helper agents, run /compact, or start fresh with /mancer handoff.`
 }
 
+/** What a shortened conversation must keep (the row's Shorten it, hooks/rows.ts). */
+export const SHORTEN_KEEP = 'Keep: the goal, what is done (with file paths), decisions made and why, what the person asked for and ruled out, open problems, the exact next steps, and how to verify.'
+
 export const HANDOFF_PROMPT =
   'Write a handoff summary so a fresh session can continue this work without the history: the goal, what is done (with file paths), decisions made and why, open problems, exact next steps, and how to verify. Keep it under 400 words. Then stop.'
 
@@ -1653,6 +1674,8 @@ export interface Fit {
   freshSaving: number | null
   /** How many similar past tasks were blended into the estimate (0 or absent: none). */
   similar?: number
+  /** At the start, where it happens often: the share of requests like this that stay a quick answer, and their cost. */
+  quick?: Quick | null
 }
 
 // Fallbacks while the work estimate has no limit rate yet: scale the kind-of-work history, or the
@@ -1686,6 +1709,8 @@ export function fitCheck(s: State, h: FitHistory, env: Env): Fit {
   const measured = env.rates !== undefined
   const rate = measured ? rateFor(env.rates, tier) : undefined
   const percentSoFar = !measured && t.quotaAtStart !== null && env.limits.quotaUsed !== null ? Math.max(0, env.limits.quotaUsed - t.quotaAtStart) : null
+  // With its helper agents: they count against the same limit and the same bill.
+  const spent = t.usage.usd + t.helperUsd
   const est = estimate({
     size: t.size,
     tier,
@@ -1693,7 +1718,7 @@ export function fitCheck(s: State, h: FitHistory, env: Env): Fit {
     contextTokens: s.contextTokens,
     cal: env.cal,
     history: h.work ?? emptyWork(),
-    soFar: t.usage.requests ? { requests: t.usage.requests, usd: t.usage.usd, percent: percentSoFar } : undefined,
+    soFar: t.usage.requests ? { requests: t.usage.requests, usd: spent, percent: percentSoFar } : undefined,
     looping: looping(t),
     rate,
     prior: communityPrior(env.community, tier, t.category, t.size.size),
@@ -1711,7 +1736,7 @@ export function fitCheck(s: State, h: FitHistory, env: Env): Fit {
     const advice = env.advice?.predict[predictKey(metric, t.category, t.size.size)]
     return advice ? applyCorrection(advice, r) : calibrated(env.ranges, metric, t.category, t.size.size, r)
   }
-  const shared = { usd: calib('usd', blend(est.usd, sim?.usd)), requests: calib('requests', blend(est.requests, sim?.requests)), freshSaving: est.freshSaving, similar: sim?.n ?? 0 }
+  const shared = { usd: calib('usd', blend(est.usd, sim?.usd)), requests: calib('requests', blend(est.requests, sim?.requests)), freshSaving: est.freshSaving, similar: sim?.n ?? 0, quick: start ? quickOf(env.history ?? [], t.category, t.size.size, dollarsFor(1, tier, effort, s.contextTokens, env.cal)) : null }
   let need: [number, number] | null
   let basis = est.basis.join('; ')
   // The share of the limit follows from the (corrected) cost and the measured rate.
@@ -1736,7 +1761,7 @@ export function fitCheck(s: State, h: FitHistory, env: Env): Fit {
   // During a task the limit left already reflects what it has used: compare only what remains.
   if (need && t.usage.requests) {
     if (est.percent) {
-      const rest = (i: 0 | 1) => (est.usd[i] > 0 ? Math.max(0, est.usd[i] - t.usage.usd) / est.usd[i] : 0)
+      const rest = (i: 0 | 1) => (est.usd[i] > 0 ? Math.max(0, est.usd[i] - spent) / est.usd[i] : 0)
       need = [need[0] * rest(0), need[1] * rest(1)]
     } else if (percentSoFar !== null) need = [Math.max(0, need[0] - percentSoFar), Math.max(0, need[1] - percentSoFar)]
   }

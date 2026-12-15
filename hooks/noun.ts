@@ -1,0 +1,146 @@
+// What other plugins can ask ModelMancer ($.mancer, types/index.d.ts).
+
+import { type Advice, type Lesson, validAdvice } from '../core/advice'
+import { ownWords, readTask } from '../core/classify'
+import { codebaseKey } from '../core/codebase'
+import { validDefaults, withKinds } from '../core/community'
+import { type Learned, validLearned } from '../core/learn'
+import { CATEGORIES, MODEL_GENERATION } from '../core/models'
+import { type TeamPolicy, validTeamPolicy } from '../core/policy'
+import { RELEASE as VERSION } from '../core/release'
+import { sizeOf } from '../core/scope'
+import { applied, fitCheck, forecast, type Receipt } from '../core/session'
+import { type AddonGift, type Ctx, env, isObject, live, log, now, sharing } from './context'
+import { weeklyForecast } from './learning'
+import { shareMoment } from './rows'
+
+/** Notes what an add-on handed over (on) or took back (off), in the order first given. */
+function gave(c: Ctx, what: AddonGift, on: boolean) {
+  const has = c.addonGave.includes(what)
+  if (on && !has) c.addonGave = [...c.addonGave, what]
+  if (!on && has) c.addonGave = c.addonGave.filter((x) => x !== what)
+}
+
+// The current session's context, read by the $.mancer interface that other plugins (ModelMancer
+// Pro) use. Module-level, as the interface is built before any hook runs.
+
+/** $.mancer: a read-only view for other plugins. Numbers and labels only, never prompt text. */
+export function mancerNoun() {
+  return {
+    async receipts(input: { since?: number } = {}) {
+      const since = input.since ?? 0
+      // Copies: another plugin must never be able to change ModelMancer's stored data.
+      // Without commit hashes: they stay in ModelMancer's own store (core/settle.ts).
+      return (JSON.parse(JSON.stringify((live.c?.persisted.receipts ?? []).filter((r) => r.endedAt >= since))) as Receipt[]).map(({ commits: _c, ...r }) => r)
+    },
+    async status(_input: Record<string, never> = {}) {
+      const c = live.c
+      if (!c) return null
+      const a = applied(c.s, env(c))
+      return { version: VERSION, mode: c.s.mode, repo: c.repo, provider: c.provider, fable: c.fable, line: a?.line ?? null, category: c.s.task?.category ?? null, contextTokens: c.s.contextTokens, generation: MODEL_GENERATION, forgotAt: c.persisted.forgotAt, codebase: c.codebase ? codebaseKey(c.codebase) : null, plan: c.persisted.plan ?? null }
+    },
+    async limits(_input: Record<string, never> = {}) {
+      const c = live.c
+      if (!c) return null
+      const last = c.s.quotaSamples[c.s.quotaSamples.length - 1] ?? null
+      return { last, weekly: weeklyForecast(c), fiveHour: forecast(c.s, now(), 'five-hour', c.persisted.ledger), fit: fitCheck(c.s, c.persisted.fit, env(c)) }
+    },
+    /** This machine's own learning (numbers and hashed word features), for the person's sync. */
+    async learned(_input: Record<string, never> = {}) {
+      return live.c ? (JSON.parse(JSON.stringify(live.c.persisted.learned)) as Learned) : null
+    },
+    /**
+     * Learning from the person's other machines. Kept in memory, merged for decisions only, never
+     * stored or counted twice; malformed snapshots are dropped, and safety floors still hold.
+     */
+    async setPeers(input: { learned: unknown[] }) {
+      const c = live.c
+      if (!c || !Array.isArray(input?.learned)) return { accepted: 0 }
+      c.peers = input.learned.filter(validLearned).slice(0, 10) as Learned[]
+      gave(c, 'peers', c.peers.length > 0)
+      return { accepted: c.peers.length }
+    },
+    /** What finished tasks taught, oldest first: numbers, labels, folder names and hashed words, never prompt text. */
+    async lessons(input: { since?: number } = {}) {
+      const since = input?.since ?? 0
+      return JSON.parse(JSON.stringify((live.c?.persisted.lessons ?? []).filter((l) => l.endedAt > since))) as Lesson[]
+    },
+    /**
+     * Advice from a learner (ModelMancer Pro): validated whole, kept in memory, and applied only
+     * within ModelMancer's own safety rules (core/advice.ts). null clears it.
+     */
+    async setAdvice(input: { advice: unknown }) {
+      const c = live.c
+      if (!c) return { accepted: false }
+      if (input?.advice === null) {
+        c.advice = null
+        gave(c, 'advice', false)
+        return { accepted: true }
+      }
+      if (!validAdvice(input?.advice)) return { accepted: false }
+      c.advice = JSON.parse(JSON.stringify(input.advice)) as Advice
+      gave(c, 'advice', true)
+      return { accepted: true }
+    },
+    /**
+     * Team policy from a dashboard (ModelMancer Team, through Pro): floors per path (model, effort,
+     * review, risk) and per kind of work, on top of the repository's and the person's settings.
+     * They only add care. Refused whole when malformed; kept in memory, never stored; null clears it.
+     */
+    async setTeamRules(input: { rules: unknown }) {
+      const c = live.c
+      if (!c) return { accepted: false }
+      if (input?.rules === null) {
+        c.teamPolicy = null
+        gave(c, 'rules', false)
+        return { accepted: true }
+      }
+      if (!validTeamPolicy(input?.rules)) return { accepted: false }
+      c.teamPolicy = JSON.parse(JSON.stringify(input.rules)) as TeamPolicy
+      gave(c, 'rules', true)
+      const kinds = Object.keys(c.teamPolicy.modelFor ?? {}).length
+      log(c, 'team', `team policy: ${c.teamPolicy.rules.length} path rule${c.teamPolicy.rules.length === 1 ? '' : 's'}${kinds ? `, the team's model for ${kinds} kind${kinds === 1 ? '' : 's'} of work` : ''}`)
+      return { accepted: true }
+    },
+    /** Fresher community defaults than this release shipped (validated; the floors still hold). */
+    async setDefaults(input: { defaults: unknown }) {
+      const c = live.c
+      const d = withKinds(input?.defaults, CATEGORIES)
+      if (!c || !validDefaults(d)) return { accepted: false }
+      c.defaults = d
+      gave(c, 'defaults', true)
+      return { accepted: true }
+    },
+    /** What a team asks of its members (ModelMancer Pro): only ever an ask; each person answers for themselves. */
+    async setTeamAsks(input: unknown) {
+      const c = live.c
+      if (!c) return { accepted: false }
+      const a = input as any
+      if (a === null) {
+        c.teamAsks = null
+        gave(c, 'asks', false)
+        return { accepted: true }
+      }
+      if (!isObject(a) || Object.keys(a).some((k) => k !== 'sharing') || typeof a.sharing !== 'boolean') return { accepted: false }
+      c.teamAsks = { sharing: a.sharing }
+      gave(c, 'asks', a.sharing)
+      // A team's ask is a good moment: asked when the person is next idle (a no stays a no).
+      if (a.sharing) shareMoment(c)
+      return { accepted: true }
+    },
+    /** The person's answer to the sharing question, as the setting and the answer decide it. */
+    async shareAnswer() {
+      const c = live.c
+      if (!c) return 'unasked' as const
+      if (c.opt.community === 'off') return 'no' as const
+      if (sharing(c)) return 'yes' as const
+      return c.persisted.community.consent === 'no' ? ('no' as const) : ('unasked' as const)
+    },
+    /** Kind of work and size for a piece of text (for example a commit message): labels only. */
+    async classify(input: { text: string }) {
+      const text = String(input?.text ?? '').slice(0, 2000)
+      const read = readTask(text)
+      return { category: read.category, size: sizeOf(ownWords(text), read.category).size }
+    },
+  }
+}

@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { foldersUp, modelIn, ownModel, parseAgentFile } from '../core/agents'
+import { foldersUp, modelIn, ownModel, parseAgentFile, shippedModel } from '../core/agents'
 
 const file = (fm: string) => `---\n${fm}\n---\nFind things.\n`
 
@@ -41,4 +41,9 @@ test('project folders: from here up to the repository, nearest first', () => {
   expect(foldersUp('/rest/a', '/r')).toEqual(['/rest/a'])
   expect(foldersUp('/a/b', '/')).toEqual(['/a/b', '/a', '/'])
   expect(foldersUp('C:\\r\\s', 'C:/r')).toEqual(['C:/r/s', 'C:/r'])
+})
+
+test('built-in agents: the small ones come with a model, the others with none', () => {
+  expect(['claude-code-guide', 'web-fetch', 'statusline-setup'].map(shippedModel)).toEqual(['haiku', 'haiku', 'sonnet'])
+  for (const a of ['Explore', 'Plan', 'general-purpose', 'claude', 'constructor']) expect(shippedModel(a)).toBeNull()
 })

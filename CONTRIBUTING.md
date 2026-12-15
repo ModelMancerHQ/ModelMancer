@@ -23,7 +23,7 @@ claude --plugin-dir .
 ```
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first: it explains the split between the pure
-engine (`core/`) and the adapter (`hooks/register.ts`).
+engine (`core/`) and the adapter (`hooks/`).
 
 ## Rules
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { dollarsFor, emptyWork, estimate, PRIORS, quantile, recordWork, requestsFor } from '../core/estimate'
+import { dollarsFor, emptyWork, estimate, PRIORS, quantile, recordWork, requestsFor, quickOf, taskCost } from '../core/estimate'
 import { areaTerms, filesInArea, planStepsFrom, sizeOf } from '../core/scope'
 import { defaultEnv, emptyFitHistory, fitCheck, fitUpdate, initialState, noteStartFit, onMainResponse, onPlanTool, onPrompt, recordFitWork, recordQuota, withImporters } from '../core/session'
 
@@ -130,4 +130,21 @@ test('quantile picks the typical and high values', () => {
   expect(quantile([5, 1, 3, 9, 7], 0.5)).toBe(5)
   expect(quantile([5, 1, 3, 9, 7], 0.8)).toBe(9)
   expect(quantile([], 0.5)).toBe(0)
+})
+
+test('how often a request stays a quick answer: from its own kind, else its size, and only where it is common', () => {
+  const r = (category: string, requests: number, size = 'medium') => ({ category, size, usage: { requests } })
+  const many = (n: number, x: ReturnType<typeof r>) => Array.from({ length: n }, () => x)
+  // 6 of 12 stayed short, at 2 requests each.
+  expect(quickOf([...many(6, r('coding', 2)), ...many(6, r('coding', 40))], 'coding', 'medium', 0.05)).toEqual({ share: 0.5, usd: 0.1 })
+  // Too few of its kind: every kind of that size counts.
+  expect(quickOf([...many(6, r('coding', 2)), ...many(6, r('debugging', 40))], 'coding', 'medium', 0.05)?.share).toBe(0.5)
+  // Rare, or too little history: nothing is said.
+  expect(quickOf([...many(2, r('coding', 2)), ...many(10, r('coding', 40))], 'coding', 'medium', 0.05)).toBeNull()
+  expect(quickOf(many(5, r('coding', 2)), 'coding', 'medium', 0.05)).toBeNull()
+})
+
+test('a task costs what its helpers cost too', () => {
+  expect(taskCost({ usage: { usd: 1 }, helperUsd: 0.5 })).toBe(1.5)
+  expect(taskCost({ usage: { usd: 1 } })).toBe(1)
 })

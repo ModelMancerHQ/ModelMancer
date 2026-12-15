@@ -3,6 +3,36 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.7.0] - 2026-12-15
+
+### Added
+- **Shorten a long conversation with one press.** Every request rereads the whole conversation. After a task in
+  a long one, a row above the prompt offers **Shorten it**: Claude Code keeps a summary of the goal, what is
+  done, decisions and next steps. It replaces the note that came as a new task began, when nothing could be
+  done about it. At most once an hour, and quiet for a week after three times passed over.
+- **German requests are read much better**: the kind of work, its size, its risk, and short replies
+  ("geht immer noch nicht", "mach weiter").
+- The estimate names the quick case too: where many of your requests like this one stay a quick answer, it says
+  how many do and what that costs, beside the range for a full task.
+
+### Changed
+- The status line names the model when it is the same as your setting (`Opus medium, your setting`). In the
+  desktop app, which shortens the line, it begins with the model.
+- `/mancer handoff` has Claude write the summary. Before, it only showed you the instruction.
+
+### Fixed
+- **The desktop app counts as someone being there.** Notes, the weekly line, the questions above the prompt, the
+  daily version check, and Fable where you allow it were held back there, as in a run nobody watches.
+- **Finished background work is no new request.** Claude Code's own notice about it ended the task, was counted
+  as a task of its own, and could even bring a suggestion to split it.
+- Estimates, their accuracy and the ranges learned from finished tasks now include what helper agents cost.
+- **Claude Code's own small helpers stay small.** Its guide to Claude Code and its web page reader come with Haiku,
+  its status line helper with Sonnet. ModelMancer picked a model for them from their task, which could be a
+  larger one. They now keep the model they come with.
+- A German request that begins with "mach" ("mach die Funktion kürzer") is no longer taken as a yes.
+
 ## [0.6.2] - 2026-12-15
 
 ### Changed

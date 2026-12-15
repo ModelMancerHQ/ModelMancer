@@ -264,7 +264,7 @@ test('judge mirrors the outcome rules on a task', () => {
 test('status line: the pick in words, no meter or name (the app labels the line); observe and off keep their meaning', () => {
   const s = taskState('Write the data migration that splits the orders.address column')
   const a = applied(s, ENV)!
-  expect(a.line).toMatch(new RegExp(`^this request: (\\S+ ${a.effort}|your setting) · `))
+  expect(a.line).toMatch(new RegExp(`^this request: \\S+ ${a.effort}(, your setting)? · `))
   expect(a.line).not.toMatch(/[▁▂▄▆█]/)
   expect(a.line).not.toContain('ModelMancer')
   expect(a.line.split(' · ').length).toBe(2)

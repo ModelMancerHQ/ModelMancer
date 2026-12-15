@@ -5,6 +5,7 @@
 // numbers and labels already on receipts are used (kind of work, size, files changed, plan steps,
 // repository, provider, age). Never prompt text.
 
+import { taskCost } from './estimate'
 import type { Category } from './models'
 import type { Size } from './scope'
 import type { Receipt } from './session'
@@ -86,7 +87,7 @@ export function similarTasks(receipts: readonly Receipt[], task: TaskProfile, no
       const v = value(r)
       return v === null ? [] : [{ v, w: 1 / (1 + d) }]
     })
-  const usd = rangeOf(weighted((r) => r.usage.usd))
+  const usd = rangeOf(weighted(taskCost))
   if (!usd) return null
   return {
     n: near.length,

@@ -21,10 +21,11 @@
 
 import { kindOf, ownWords, parseOverrides, readTask } from '../core/classify'
 import { merge as mergeOpinion, type Opinion, opinionModel, promptFor as opinionPrompt, SECOND_OPINION_DEFAULTS, shouldAsk, SYSTEM as OPINION_SYSTEM } from '../core/second'
-import { learnRange, type RangeCals, SHORT_TURN_REQUESTS } from '../core/estimate'
+import { learnRange, type RangeCals, SHORT_TURN_REQUESTS, taskCost } from '../core/estimate'
 import { emptyLearned, features, judgeOutcome, type Learned, learnVocabFrom, mergePeers, type OutcomeSignals, outcomeWeight, reasonDirection, recordOutcome, wrongDirection, startOutcome } from '../core/learn'
 import { type Advice, adviceReview, type Lesson, lessonOf, reworkLesson } from '../core/advice'
 import type { CommunityDefaults } from '../core/community'
+import { nothingShown, type Shown, showNote } from '../core/notices'
 import { EFFORTS, type Effort, MODEL_GENERATION, MODEL_IDS, quality, type Tier, tierOf, TIERS } from '../core/models'
 import { type OutcomeKind, pickFor, priceAt, PROVIDER_IDS, PROVIDER_TABLES, type ProviderId, type ProviderOutcomes, providerModel, requestUsd } from '../core/providers'
 import { CACHE_WRITE_1H_FACTOR } from '../core/planner'
@@ -33,12 +34,14 @@ import { emptyLedger, type Rates, ratesOf, startingRates, taskPercent } from '..
 import { type Plan, PLAN_NAMES, PLANS } from '../core/plan'
 import { isoWeek } from '../core/community'
 import { effortFloorFor, type ModelMaker, policyFloors, type TeamPolicy, teamModelFor, validTeamPolicy } from '../core/policy'
-import { appHandoff, atUsualStart, type Forecast, type FinishedRef, LATER_REWORK_MS, mentions, REWORK_MS, soundsLikeFix, STRETCH_AT, commandSignals, reviewVerdict, contextAdvice, defaultEnv, emptyWatched, freshNudge, freshNudgeMemory, type NudgeMemory, nudgeAfterTask, fileRisk, initialState, learnWeight, observeNudge, type ObserveNudgeMemory, observeNudgeMemory, onAgentSpawn, onCommand as engineCommand, onFileChange as engineFileChange, onMainTool as engineMainTool, onPlanTool as enginePlanTool, onPrompt as engineFollowUp, applyRead, type Receipt, normaliseReceipt, teaches, type Usage, type Watched, watchTask, planTask, ranStretched, writtenTtl } from '../core/session'
+import { learnFromRework, messageSignals, receiptMarks, appHandoff, atUsualStart, type Forecast, type FinishedRef, LATER_REWORK_MS, mentions, REWORK_MS, soundsLikeFix, STRETCH_AT, commandSignals, reviewVerdict, contextAdvice, defaultEnv, emptyWatched, freshNudge, freshNudgeMemory, type NudgeMemory, nudgeAfterTask, fileRisk, initialState, learnWeight, observeNudge, type ObserveNudgeMemory, observeNudgeMemory, onAgentSpawn, onCommand as engineCommand, onFileChange as engineFileChange, onMainTool as engineMainTool, onPlanTool as enginePlanTool, onPrompt as engineFollowUp, applyRead, type Receipt, normaliseReceipt, teaches, type Usage, type Watched, watchTask, planTask, ranStretched, writtenTtl } from '../core/session'
 import { parseTeamRules, type PathRisk } from '../core/paths'
 import { planStepsFrom } from '../core/scope'
 import { type CommitReviewMode, diffId, needsReview, type ReviewDecision, reviewRequest } from '../core/review'
 import { COMMUNITY_DEFAULTS } from '../core/community-defaults'
-import { currentPicks, modelVerdict, newModels, tableModels, verdictText } from '../core/verdict'
+import { currentPicks, modelVerdict, noticeModels as noticeNew, type SeenModels, verdictText } from '../core/verdict'
+
+export { type SeenModels, validSeen } from '../core/verdict'
 import { type Chat, DEFAULT_OPTIONS, type KeptTask, type Options, replan, type RepoFacts, route, type RouteResult, STRETCH_NOTE, workLabel } from '../cli/route'
 import { AT_API_PRICES, pickLabel, plural, range } from '../core/words'
 import type { ToolId } from '../cli/tools'
@@ -256,7 +259,7 @@ export interface Conversation {
   /** Diffs already held for a review (core/review.ts diffId, last 200): each is held once, as in the plugin. */
   reviewed?: string[]
   /** Notes shown on the person's screen (forPerson): when, and the last 20 texts, for the plugin's toast limits. */
-  shown?: { at: number[]; recent: string[] }
+  shown?: Shown
   /** Models another one answered for (onAnswered): not picked again in this conversation, as in the plugin. */
   unavailable?: string[]
   /** Two picks were answered by other models: something else decides the model, so this conversation only observes. */
@@ -551,36 +554,8 @@ export function weekNoteFor(tool: ReportTool, receipts: readonly Receipt[], note
 // ---------------------------------------------------------------------------------------------
 // New models in the tables, and the verdict on them (core/verdict.ts), as in Claude Code.
 
-/** The models the command-line tools last saw in the tables (`provider/model`) and the ones new then (models.json). */
-export interface SeenModels {
-  seen: string[]
-  fresh: string[]
-}
-
-const MODEL_KEY = /^[a-z]{2,12}\/[a-z0-9.-]{2,60}$/
-
-/** A stored SeenModels, checked (as the plugin checks its own list): anything else reads as nothing seen. */
-export function validSeen(x: unknown): SeenModels | null {
-  if (typeof x !== 'object' || x === null || Array.isArray(x)) return null
-  const list = (v: unknown) => (Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string' && MODEL_KEY.test(k)).slice(0, 500) : [])
-  return { seen: list((x as Record<string, unknown>).seen), fresh: list((x as Record<string, unknown>).fresh) }
-}
-
-/**
- * Models new in the tables since these tools last looked, as Claude Code notices them at a session's
- * start: the list to keep (null: unchanged) and the note (null: nothing new; a first run only takes
- * note). The verdict is the command's (`modelmancer verdict`), as /mancer verdict is the plugin's.
- */
-export function noticeModels(prev: SeenModels | null): { next: SeenModels | null; note: string | null } {
-  const all = tableModels()
-  const seen = prev?.seen ?? []
-  if (seen.length === all.length && all.every((k) => seen.includes(k))) return { next: null, note: null }
-  const fresh = newModels(seen)
-  const next = { seen: all, fresh: fresh.length ? fresh.map((x) => `${x.provider}/${x.model.id}`) : prev?.fresh ?? [] }
-  if (!fresh.length) return { next, note: null }
-  const names = fresh.map((x) => x.model.name)
-  return { next, note: `ModelMancer: new models it now knows: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}. modelmancer verdict shows what your own results say (no verdict until there are some).` }
-}
+/** Models new in the tables since these tools last looked, as Claude Code notices them at a session's start. */
+export const noticeModels = (prev: SeenModels | null) => noticeNew(prev, 'modelmancer verdict')
 
 /** The models a verdict is about: the one named, else the ones new in the tables since these tools last looked. */
 export const verdictIds = (model: string | null, seen: SeenModels | null): string[] => (model ? [model.slice(0, 60)] : (seen?.fresh ?? []).map((k) => k.slice(k.indexOf('/') + 1)))
@@ -602,26 +577,21 @@ export function verdictReport(model: string | null, outcomes: ProviderOutcomes |
   return out.join('\n\n')
 }
 
-/** The plugin's toast limits (hooks/register.ts toast): at most 6 notes on screen in 10 minutes. */
-export const TOAST_LIMIT = 6
-export const TOAST_WINDOW = 10 * 60_000
-
 /**
  * The notes a tool can show on the person's screen (Gemini CLI's systemMessage), within the
- * plugin's toast limits: at most TOAST_LIMIT in TOAST_WINDOW, and never one of the last 20 again.
+ * limits every tool has (core/notices.ts showNote).
  */
 export function forPerson(c: Conversation, lines: readonly string[], now: number): { conversation: Conversation; lines: string[] } {
   if (!lines.length) return { conversation: c, lines: [] }
-  let at = (c.shown?.at ?? []).filter((x) => now - x < TOAST_WINDOW && x <= now)
-  let recent = c.shown?.recent ?? []
+  let shown: Shown = c.shown ?? nothingShown()
   const out: string[] = []
   for (const l of lines) {
-    if (!l || at.length >= TOAST_LIMIT || recent.includes(l) || out.includes(l)) continue
+    const next = showNote(shown, l, now)
+    if (!next) continue
     out.push(l)
-    at = [...at, now]
-    recent = [...recent, l].slice(-20)
+    shown = next
   }
-  return { conversation: out.length ? { ...c, shown: { at, recent } } : c, lines: out }
+  return { conversation: out.length ? { ...c, shown } : c, lines: out }
 }
 
 /** The settings for this conversation: without the models found unavailable here, observing once it stepped back. */
@@ -829,12 +799,7 @@ export function onUserText(c0: Conversation, text: string | null, st0: Settings,
     const words = rest.trim()
     const kind = words ? kindOf(words) : null
     if (task && kind) {
-      const sig = { ...task.signals }
-      if (kind === 'negative') sig.negative++
-      if (kind === 'positive') sig.positive++
-      if (kind === 'approval') sig.approved = true
-      if (/\b(revert|undo|roll ?back)\b/i.test(words) && words.length < 200) sig.reverted = true
-      task = { ...task, signals: sig }
+      task = { ...task, signals: messageSignals(task.signals, kind, ownWords(words)) }
     }
     c.task = task
     if (words && (!c.pick || kind === 'new-task')) {
@@ -1110,7 +1075,7 @@ export function withPolicy(p: TurnPick, files: readonly string[], st: Settings):
  * fileRisk, with an add-on's path rules; twelve files; its note), and the pick with it.
  */
 // ---------------------------------------------------------------------------------------------
-// Rework, as in Claude Code (core/session.ts onFileChange, onCommand; hooks/register.ts learnRework):
+// Rework, as in Claude Code (core/session.ts onFileChange, onCommand; hooks/learning.ts learnRework):
 // a fix to a finished task's files soon after, or a check failing on a file it changed (and the
 // current task did not), means that task went wrong after all. Its start hears a bad outcome
 // (Claude), its model, effort and kind of work a failure (every provider), and Pro's learner a late
@@ -1167,7 +1132,7 @@ export function takeRework(c: Conversation, now: number): { conversation: Conver
 
 /** A Claude task that needed rework: its start level hears a bad outcome (the good it was first counted as stays), as in Claude Code. */
 export function learnRework(ref: WorkRef, learned: Learned, now: number): Learned | null {
-  return ref.provider === 'anthropic' ? recordOutcome(learned, ref.repo, ref.category, ref.shift, 'bad', 0, ref.risky, now, 1, Math.max(0, ref.shift)) : null
+  return ref.provider === 'anthropic' ? learnFromRework(learned, ref.repo, ref, now) : null
 }
 
 export function onFileChanged(c: Conversation, path: string, root = '', st?: Settings, now?: number): Conversation {
@@ -1432,14 +1397,7 @@ export function finishedRecords(f: Finished, st: Settings, endedAt: number): { r
         // The range shown when the task began, as the plugin's receipts keep it (older conversations: the last one).
         predictedUsd: t.startEstimate !== undefined ? t.startEstimate : p.estimate,
         predictedRequests: t.startRequests !== undefined ? t.startRequests : p.requests ?? null,
-        // As the plugin's receipts: a good result backed only by a commit, the person's verdict and why, the commit review's.
-        ...(f.outcome === 'good' && outcomeWeight(t.signals) < 1 ? { weak: true as const } : {}),
-        ...(t.kept && ranStretched(t.kept.task) ? { stretched: true as const } : {}),
-        ...(t.kept?.task.cheaper ? { cheaper: true as const } : {}),
-        ...(t.kept?.task.trial && t.kept.task.cheaper ? { trial: true as const } : {}),
-        ...(t.redoes ? { redoes: t.redoes } : {}),
-        ...(t.signals.feedback ? { feedback: t.signals.feedback, guessed: judgeOutcome({ ...t.signals, feedback: null, feedbackWhy: null }), ...(t.signals.feedbackWhy ? { feedbackWhy: t.signals.feedbackWhy } : {}) } : {}),
-        ...(t.signals.review ? { review: t.signals.review } : {}),
+        ...receiptMarks(f.outcome, t.signals, t.kept?.task ?? null, t.redoes),
         ...(t.estimated ? { estimated: true as const } : {}),
         helperUsd: 0,
         ...(short ? { short: true } : {}),
@@ -1459,7 +1417,7 @@ export function finishedRecords(f: Finished, st: Settings, endedAt: number): { r
 
 /**
  * What a finished Claude task teaches the start shifts (Settings.learned), exactly as the Claude
- * Code plugin records it (hooks/register.ts recordFinished): the level the task ran at, its outcome
+ * Code plugin records it (hooks/learning.ts recordFinished): the level the task ran at, its outcome
  * weighted as there, risky work never teaching a cheaper start. Null when it teaches nothing: not a
  * Claude pick, a short turn, an unknown outcome, or no receipt. `learned`: read fresh from the store.
  */
@@ -1588,7 +1546,7 @@ export function reviewText(d: ReviewDecision, st: Settings): string {
 
 /**
  * What a finished task teaches this tool's cost ranges, as the Claude Code plugin learns its own
- * (hooks/register.ts recordFinished: core/estimate.ts learnRange, real tasks only): whether what it
+ * (hooks/learning.ts recordFinished: core/estimate.ts learnRange, real tasks only): whether what it
  * used came out above the typical and the high figure shown when it began. Null: nothing to learn.
  * The request range is not shown in these tools, so only the cost range learns.
  */
@@ -1596,7 +1554,7 @@ export function learnRanges(receipt: AdapterReceipt | null, ranges: RangeCals): 
   // Usage estimated from the text (Gemini CLI) teaches no range: only measured usage does.
   if (!receipt || receipt.estimated || !teaches(receipt).work || !receipt.size) return null
   // The cost range, and the request range where one was shown (Claude picks), as the plugin learns both.
-  const withUsd = receipt.predictedUsd ? learnRange(ranges, 'usd', receipt.category, receipt.size, receipt.predictedUsd, receipt.usage.usd) : ranges
+  const withUsd = receipt.predictedUsd ? learnRange(ranges, 'usd', receipt.category, receipt.size, receipt.predictedUsd, taskCost(receipt)) : ranges
   const next = receipt.predictedRequests ? learnRange(withUsd, 'requests', receipt.category, receipt.size, receipt.predictedRequests, receipt.usage.requests) : withUsd
   return next === ranges ? null : next
 }

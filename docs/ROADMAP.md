@@ -20,7 +20,8 @@ Status markers: ✅ done · 🔨 in progress · ⬜ to do · 🙋 needs the main
 | ✅ | Community learning: opt-in, counts only, on-device noise, weekly upload, robust aggregation, reviewed defaults shipped in releases |
 | ✅ | Community service deployed (`community.modelmancer.dev`) and `COMMUNITY_URL` set |
 | ⬜ | Helper-agent outcomes feed learning (which agent model worked) |
-| ⬜ | Broader multilingual signals (German first) |
+| ✅ | German requests read by the same rules as English ones |
+| ⬜ | More languages |
 | ⬜ | Replay harness as a reusable dev tool (reads local transcripts, prints counts only, never commits them) |
 
 ## 2. The Claude Code plugin

@@ -6,9 +6,9 @@ import { expect, test } from 'claude-code/testing'
 import { weekStart } from '../core/report'
 import { keepMode, modeReply } from '../hooks/register'
 
-function engine(on: any, cacheRead = 20_000) {
+function engine(on: any, cacheRead = 20_000, refuses = false) {
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
-  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  on('prompt.submit', (_: any, e: any) => (refuses ? { drop: true } : { text: e.text }))
   on('turn.step', async function* (_: any, e: any) {
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 800, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: 0, model: e.model } }
   })
@@ -170,6 +170,11 @@ test('commit review: many files are held once, and the reviewer\'s verdict reach
 
 test('fresh nudge: an unrelated task in a long conversation; following it is counted', { options: { mode: 'on' } }, async ($, on) => {
   engine(on, 300_000)
+  const asked: string[] = []
+  on('session.compact', (_: any, e: any): any => {
+    asked.push(e.instructions)
+    return { messages: [{ role: 'user', text: 'summary', toolUses: [] }], tokensBefore: 300_000, tokensAfter: 12_000 }
+  })
   on('tool.call', (): any => ({ ref: 1, result: {}, text: 'ok', isError: false }))
   const seen = toasts(on)
   const s = store(on)
@@ -178,14 +183,84 @@ test('fresh nudge: an unrelated task in a long conversation; following it is cou
   await step($, 1)
   await $.tool.call({ tool: 'Edit', file_path: '/repo/src/settings/theme.ts', old_string: 'a', new_string: 'b' } as any)
   await $.prompt.submit({ text: 'Write the onboarding guide for new contributors' } as any)
-  expect(seen.some((t) => t.includes('looks unrelated to the last one'))).toBe(true)
-  // The general context advice is not shown on top of it.
-  expect(seen.some((t) => t.includes('Delegate noisy work'))).toBe(false)
-  const handoff: any = await $.command.run({ command: 'mancer', args: 'handoff' } as any)
-  expect(handoff.text).toContain('handoff summary')
+  // Nothing at the prompt, where it could not be acted on: a row once Claude is done.
+  expect(seen.some((t) => t.includes('tokens'))).toBe(false)
+  let ui = await $.ui.mount({ ...ROW, props: { ...ROW.props, isWorking: true } } as any)
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  await ui.unmount()
+  ui = await $.ui.mount(ROW as any)
+  expect(await ui.find({ key: 'later' })).toBeDefined()
+  await ui.press({ key: 'shorten' })
+  await ui.unmount()
+  await new Promise((r) => setTimeout(r, 10))
+  expect(asked[0]).toContain('decisions made and why')
+  expect(seen.filter((t) => t.includes('shorte')).join('|')).toContain('from 300k to 12k tokens')
+  ui = await $.ui.mount(ROW as any)
+  expect(await ui.find({ key: 'shorten' })).toBeUndefined()
+  await ui.unmount()
   await $.session.end({ reason: 'prompt_input_exit' } as any)
   expect(s.get().features.nudge).toEqual({ shown: 1, followed: 1 })
   expect(s.get().nudge.ignored).toBe(0)
+})
+
+test('Shorten it in the desktop app: the call is refused there, so the command runs', { options: { mode: 'on' } }, async ($, on) => {
+  engine(on, 300_000)
+  const ran: string[] = []
+  on('tool.call', (): any => ({ ref: 1, result: {}, text: 'ok', isError: false }))
+  on('session.compact', (): any => {
+    throw new Error('not available in a headless session')
+  })
+  on('command.run', { command: 'compact' }, (_: any, e: any): any => {
+    ran.push(e.args)
+    return {}
+  })
+  const seen = toasts(on)
+  const s = store(on)
+  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
+  await $.prompt.submit({ text: 'Add a dark mode toggle to the settings page' } as any)
+  await step($, 1)
+  await $.prompt.submit({ text: 'Write the onboarding guide for new contributors' } as any)
+  const ui = await $.ui.mount(ROW as any)
+  await ui.press({ key: 'shorten' })
+  await ui.unmount()
+  await new Promise((r) => setTimeout(r, 10))
+  expect(ran[0]).toContain('decisions made and why')
+  expect(seen.some((t) => t.includes('the conversation is shorter now'))).toBe(true)
+  await $.session.end({ reason: 'prompt_input_exit' } as any)
+  expect(s.get().features.nudge).toEqual({ shown: 1, followed: 1 })
+})
+
+test('Shorten it: gone after /clear, at most once an hour, and before the rating', { options: { mode: 'on' } }, async ($, on) => {
+  engine(on, 300_000)
+  on('tool.call', (): any => ({ ref: 1, result: {}, text: 'ok', isError: false }))
+  store(on)
+  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
+  await $.prompt.submit({ text: 'Add a dark mode toggle to the settings page' } as any)
+  await step($, 1)
+  await $.prompt.submit({ text: 'Write the onboarding guide for new contributors' } as any)
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/docs/guide.md', old_string: 'a', new_string: 'b' } as any)
+  const offered = async () => {
+    const ui = await $.ui.mount(ROW as any)
+    const there = (await ui.find({ key: 'shorten' })) !== undefined
+    await ui.unmount()
+    return there
+  }
+  expect(await offered()).toBe(true)
+  // Passed over; another unrelated task in the same hour does not ask again.
+  await $.prompt.submit({ text: 'Find the root cause of the flaky login test' } as any)
+  expect(await offered()).toBe(false)
+  await $.session.end({ reason: 'clear' } as any)
+  expect(await offered()).toBe(false)
+})
+
+test('/mancer handoff: where the prompt is refused, the person gets the instruction to send', { options: { mode: 'on' } }, async ($, on) => {
+  engine(on, undefined, true)
+  const seen = toasts(on)
+  store(on)
+  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
+  await $.command.run({ command: 'mancer', args: 'handoff' } as any)
+  await new Promise((r) => setTimeout(r, 10))
+  expect(seen.some((x) => x.includes('Send this to Claude'))).toBe(true)
 })
 
 test('community preview carries the feature counts: fixed labels and numbers only', { options: { mode: 'on' } }, async ($, on) => {

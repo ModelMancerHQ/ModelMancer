@@ -365,7 +365,7 @@ const record = (x: unknown): x is Record<string, unknown> => !!x && typeof x ===
 /**
  * Whether a value is a well-formed Learned snapshot of bounded size. Never throws: use it on
  * snapshots from other machines before merging them. This machine's own stored learning is
- * repaired entry by entry when it loads (hooks/register.ts storedLearned) instead, so a large or
+ * repaired entry by entry when it loads (hooks/stored.ts storedLearned) instead, so a large or
  * older record is never discarded whole.
  */
 export function validLearned(x: unknown): x is Learned {

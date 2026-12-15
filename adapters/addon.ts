@@ -1,6 +1,6 @@
 // The plug-in point for an add-on (such as ModelMancer Pro) that hands over team rules and learning to
 // the adapters, the proxy and the command, as Pro does for Claude Code through `$.mancer`
-// (setTeamRules, setPeers, setAdvice, setDefaults; hooks/register.ts).
+// (setTeamRules, setPeers, setAdvice, setDefaults; hooks/noun.ts).
 //
 // Contract. An add-on is a module named by MODELMANCER_ADDON (an absolute path or file: URL). Its
 // default export is called once per process with this API:

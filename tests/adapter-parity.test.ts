@@ -868,7 +868,8 @@ test('commit review by the main model: on the reviewer\'s model until the next c
 // ---------------------------------------------------------------------------------------------
 // Notes on the person's screen (Gemini CLI's systemMessage), within the plugin's toast limits.
 
-import { forPerson, TOAST_LIMIT, TOAST_WINDOW } from '../adapters/engine'
+import { forPerson } from '../adapters/engine'
+import { TOAST_LIMIT, TOAST_WINDOW } from '../core/notices'
 
 test('notes on screen: the plugin\'s toast limits (6 in 10 minutes, never the same text twice)', () => {
   const c0 = newConversation('google')
@@ -1100,7 +1101,7 @@ test('new models: noticed as Claude Code notices them (a first run only takes no
   const gone = ['openai/gpt-6.3-astra', 'google/gemini-4-carbon']
   const n = noticeModels({ seen: all.filter((k) => !gone.includes(k)), fresh: [] })
   expect(n.next).toEqual({ seen: all, fresh: gone })
-  // The plugin's own words (hooks/register.ts noticeNewModels), with the command in place of /mancer verdict.
+  // The plugin's own words (hooks/notices.ts noticeNewModels), with the command in place of /mancer verdict.
   expect(n.note).toBe('ModelMancer: new models it now knows: GPT-6.3 Astra, Gemini 4 Carbon. modelmancer verdict shows what your own results say (no verdict until there are some).')
   // A model that left the tables: the list is kept current, nothing to say.
   expect(noticeModels({ seen: [...all, 'openai/gpt-5-old'], fresh: [] })).toEqual({ next: { seen: all, fresh: [] }, note: null })

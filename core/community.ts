@@ -35,7 +35,7 @@
 // contributed to.
 
 import { validSliceKey } from './codebase'
-import { isShortTurn } from './estimate'
+import { isShortTurn, taskCost } from './estimate'
 import { emptyLearned, FEEDBACK_REASONS, type FeedbackReason, type Learned, NO_DOWNSHIFT } from './learn'
 import { bandRate, type PooledRates, RATE_BAND_LIMITS, rateBand, type Rates } from './ledger'
 import { type Category, CATEGORIES, EFFORTS, type Effort, type Tier, TIERS, tierOf } from './models'
@@ -178,8 +178,8 @@ const placeOf = (shown: readonly [number, number] | null | undefined, actual: nu
 /**
  * Estimate accuracy and request counts from receipts (the plugin's or the adapters'): real tasks that
  * ended in the last 7 days, keyed by who ran them, kind of work and size. Cost is compared as the
- * local calibration does (core/estimate.ts learnRange): the main conversation's dollars against the
- * range shown at the start.
+ * local calibration does (core/estimate.ts learnRange): the task's dollars, its helpers included,
+ * against the range shown at the start.
  */
 export function tallyEstimates(receipts: readonly ToolReceipt[], now: number): Map<string, EstTally> {
   const out = new Map<string, EstTally>()
@@ -196,7 +196,7 @@ export function tallyEstimates(receipts: readonly ToolReceipt[], now: number): M
     t.n++
     const b = requestBand(requests)
     t.r[b] = (t.r[b] ?? 0) + 1
-    const u = placeOf(r.predictedUsd, r.usage?.usd ?? NaN)
+    const u = placeOf(r.predictedUsd, r.usage ? taskCost(r) : NaN)
     if (u !== null) t.usd[u]++
     const q = placeOf(r.predictedRequests, requests)
     if (q !== null) t.req[q]++

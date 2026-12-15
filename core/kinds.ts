@@ -19,7 +19,7 @@ export const SOFTWARE_RISK = words(
 export const FILE = /[\w/-]+\.(tsx?|jsx?|py|go|rs|rb|java|kt|swift|cs|cpp|php|css|scss|sql|vue|svelte|ya?ml|toml|json)\b/i
 
 const APP = String.raw`jira|tickets?|epics?|backlog|gmail|inbox|e-?mails?|mails?|calendar|meetings?|invites?|appointments?|slack|crm|hubspot|salesforce|pipedrive|google (?:docs?|sheets?|drive)|drive|confluence|notion|trello|asana|zendesk|intercom|reminders?|pull requests?|prs|github issues?|contacts|leads|termine?|kalender\p{L}*|postfach|posteingang|erinnerung(?:en)?`
-const DO = String.raw`create|open|close|reopen|move|assign|reassign|label|archive|delete|remove|merge|schedule|reschedule|book|invite|send|forward|reply|post|share|add|update|mark|set|put|log|snooze|cancel|link|unsubscribe|accept|decline|empty|star|tag|block|turn|erstell\p{L}*|leg|verschieb\p{L}*|schick\p{L}*|sende?|l(?:ö|oe)sch\p{L}*|archivier\p{L}*|setz\p{L}*|trag\p{L}*`
+const DO = String.raw`create|open|close|reopen|move|assign|reassign|label|archive|delete|remove|merge|schedule|reschedule|book|invite|send|forward|reply|post|share|add|update|mark|set|put|log|snooze|cancel|link|unsubscribe|accept|decline|empty|star|tag|block|turn|erstell\p{L}*|leg|verschieb\p{L}*|schick\p{L}*|sende?|l(?:ö|oe)sch\p{L}*|archivier\p{L}*|setz\p{L}*|trag\p{L}*|antwort\p{L}*`
 /** A step in an app: the request starts with what to do, and names the app or one of its things. */
 const APP_STEP = new RegExp(String.raw`^\s*(?:please |pls |bitte |can you |could you |kannst du )?(?:${DO})(?![\p{L}\p{N}_]).{0,90}(?<![\p{L}\p{N}_])(?:${APP})(?![\p{L}\p{N}_])`, 'iu')
 
@@ -47,10 +47,10 @@ export interface Beyond {
   sensitive?: true
 }
 
-/** Work outside software, where the person's words say so clearly; null otherwise. */
-export function beyondCode(own: string): Beyond | null {
+/** Work outside software, where the person's words say so clearly; null otherwise. `english`: the same words as german.ts reads them. */
+export function beyondCode(own: string, english = own): Beyond | null {
   const t = own.slice(0, 2000)
-  if (CODE.test(t) || FILE.test(t) || SOFTWARE_RISK.test(t)) return null
+  if (CODE.test(t) || CODE.test(english.slice(0, 2000)) || FILE.test(t) || SOFTWARE_RISK.test(t)) return null
   if (APP_STEP.test(t)) return { category: 'apps', label: 'a step in an app', ...(SENSITIVE.test(t) ? { sensitive: true as const } : {}) }
   if (TEXT.test(t)) return { category: 'writing', label: 'writing' }
   if (LEGAL.test(t)) return { category: 'legal', label: 'contracts and law' }

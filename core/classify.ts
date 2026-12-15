@@ -1,6 +1,7 @@
 // Reads text and decides what kind of work it is. Pure functions, no I/O.
 
 import type { Category } from './models'
+import { inEnglish } from './german'
 import { APP_BRIEF, beyondCode, CODE, FILE, othersSee, SENSITIVE, SOFTWARE_RISK } from './kinds'
 import { type FeedbackReason, REASONS_FOR } from './learn'
 
@@ -10,15 +11,15 @@ import { type FeedbackReason, REASONS_FOR } from './learn'
 
 const FENCED = /```[\s\S]*?(```|$)/g
 const PASTED = /<pasted_content[\s\S]*?(<\/pasted_content[^>]*>|$)/g
-const QUOTED_LINE = /^\s*>.*$/gm
-const LOG_LINE = /^.*(\bat [\w.$<>]+\(|Traceback \(most recent|^\s*File ".*", line \d+|\b(ERROR|WARN|INFO|DEBUG)\b[\s:\]]|^\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}).*$/gm
+const QUOTED_LINE = /^[ \t]*>.*$/gm
+const LOG_LINE = /^.*(\bat [\w.$<>]+\(|Traceback \(most recent|^[ \t]*File ".*", line \d+|\b(ERROR|WARN|INFO|DEBUG)\b[\s:\]]|^[ \t]*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}).*$/gm
 
 export function ownWords(text: string): string {
   return text.replace(FENCED, ' ').replace(PASTED, ' ').replace(QUOTED_LINE, ' ').replace(LOG_LINE, ' ').replace(/\s+/g, ' ').trim()
 }
 
 // ---------------------------------------------------------------------------------------------
-// Signals. English first, with common German words, since prompts mix languages.
+// Signals, in English; German requests are read through german.ts.
 
 export interface Signal {
   id: string
@@ -81,7 +82,9 @@ export type MessageKind = 'new-task' | 'follow-up' | 'approval' | 'progress' | '
 
 /** A resumed or compacted session opens with a summary of the earlier conversation: not a new task. */
 const RESUMED = /^\s*(This session is being continued from a previous conversation|Summary:|<summary>)/i
-const APPROVAL = /^\s*(y(es|ep|eah|up)?|ok(ay)?|sure|go( ahead| on)?|proceed|do it|ship it|approved?|lgtm|sounds good|looks good|start( it| step \d+)?|ja|passt|mach( weiter)?)\b/i
+/** Claude Code's own notice that background work finished: part of the task that started it, nobody's request. */
+const AUTOMATIC = /^\s*(\[SYSTEM NOTIFICATION|<task-notification>)/
+const APPROVAL = /^\s*(y(es|ep|eah|up)?|ok(ay)?|sure|go( ahead| on)?|proceed|do it|ship it|approved?|lgtm|sounds good|looks good|start( it| step \d+)?|ja|passt|mach( weiter)?(?=[\s.!]*$))\b/i
 const CONTINUE = /^\s*(continue|next|retry|again|keep going|weiter|and\??|then\??|wait|stop|hold on)\b/i
 const PROGRESS = /\b(status|progress|how long|eta|is it (done|running|finished|working)|what'?s (the )?status|whats (the )?status|where (are we|does it stand)|still running|any update)\b/i
 const NEGATIVE = /^\s*(no\b|nope|wrong|that'?s (wrong|not (it|right))|doesn'?t work|didn'?t work|still (broken|failing|wrong)|revert|undo|that broke|you broke|falsch|geht nicht)/i
@@ -89,21 +92,22 @@ const POSITIVE = /^\s*(perfect|great|thanks?|thank you|works( now)?|nice|awesome
 
 /** What a message is, read from the person's own words. */
 export function kindOf(raw: string): MessageKind {
-  if (RESUMED.test(raw)) return 'follow-up'
-  const t = ownWords(raw)
-  if (!t) return raw.trim() ? 'new-task' : 'follow-up' // a bare paste is new material
+  if (RESUMED.test(raw) || AUTOMATIC.test(raw)) return 'follow-up'
+  const own = ownWords(raw)
+  if (!own) return raw.trim() ? 'new-task' : 'follow-up' // a bare paste is new material
+  const t = inEnglish(own)
   const strong = signalsIn(t).some((s) => s.weight >= 3)
-  if (t.length <= 120 && NEGATIVE.test(t)) return 'negative'
-  if (t.length <= 80 && PROGRESS.test(t) && !strong) return 'progress'
+  if (own.length <= 120 && NEGATIVE.test(t)) return 'negative'
+  if (own.length <= 80 && PROGRESS.test(t) && !strong) return 'progress'
   // Risky or hard-to-undo work ("fix the payment bug", "drop the users table") always starts a task,
   // however short, so it gets its own risk reading and is not taken as praise or approval. Praise that
   // only names risky work ("thanks, the async fix works") asks for nothing and stays praise.
   if (IRREVERSIBLE.test(t) || (riskyWords(t) && ASKS_FOR_WORK.test(t))) return 'new-task'
-  if (t.length <= 60 && POSITIVE.test(t) && !strong) return 'positive'
+  if (own.length <= 60 && POSITIVE.test(t) && !strong) return 'positive'
   // "ok, now write the migration" starts new work: approve only when what follows adds no task signal.
-  if (t.length <= 60 && APPROVAL.test(t) && !signalsIn(t.replace(APPROVAL, '')).some((s) => s.weight >= 2)) return 'approval'
-  if (t.length <= 60 && CONTINUE.test(t)) return 'follow-up'
-  if (t.length <= 25 && !strong) return 'follow-up'
+  if (own.length <= 60 && APPROVAL.test(t) && !signalsIn(t.replace(APPROVAL, '')).some((s) => s.weight >= 2)) return 'approval'
+  if (own.length <= 60 && CONTINUE.test(t)) return 'follow-up'
+  if (own.length <= 25 && !strong) return 'follow-up'
   return 'new-task'
 }
 
@@ -145,10 +149,11 @@ export interface TaskRead {
 const PLAN_FIRST = /\b(plan (it|this|out)?|make a plan|give me a plan|propose|proposal|design first|before (you )?(implement|start|code)|outline|approach)\b/i
 
 export function readTask(raw: string): TaskRead {
-  const t = ownWords(raw)
+  const own = ownWords(raw)
   // Only pasted material, no words of the person's own: keep their model and effort.
-  if (!t) return { category: 'coding', bump: 0, risky: false, reasons: ['pasted material'], thinkMax: false, planFirst: false, confidence: 1 }
-  const beyond = beyondCode(t)
+  if (!own) return { category: 'coding', bump: 0, risky: false, reasons: ['pasted material'], thinkMax: false, planFirst: false, confidence: 1 }
+  const t = inEnglish(own)
+  const beyond = beyondCode(own, t)
   if (beyond) return readBeyond(t, beyond.category, beyond.label, !!beyond.sensitive)
   const found = signalsIn(t)
   const byCategory = new Map<Category, number>()
@@ -166,7 +171,7 @@ export function readTask(raw: string): TaskRead {
   }
   const second = Math.max(0, ...[...byCategory.entries()].filter(([c]) => c !== category).map(([, w]) => w))
   // Clear winner on strong signals → sure; nothing matched or a near tie → unsure.
-  const confidence = best === 0 ? (t.length < 80 ? 0.6 : 0.3) : Math.min(1, (best - second) / best * 0.7 + Math.min(best, 3) / 3 * 0.3)
+  const confidence = best === 0 ? (own.length < 80 ? 0.6 : 0.3) : Math.min(1, (best - second) / best * 0.7 + Math.min(best, 3) / 3 * 0.3)
   // A single weak hint does not make terminal work: deploy or merge questions stay everyday work.
   if (category === 'terminal' && best < 2) category = 'coding'
   // A small edit to documentation is a small edit. "readme", "docstring" or "comment" only say

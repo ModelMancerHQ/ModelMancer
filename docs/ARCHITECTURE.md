@@ -8,7 +8,7 @@ flowchart TB
   subgraph Claude Code
     E[Events: prompt.submit, turn.step,<br/>agent.spawn, tool.call, session.*]
   end
-  subgraph "hooks/register.ts (adapter)"
+  subgraph "hooks/ (adapter)"
     H[Hooks] --> ST[(Plugin store:<br/>learned, receipts, log)]
   end
   subgraph "core/ (pure engine, no I/O)"
@@ -39,6 +39,8 @@ unit test, and lets the adapter change without touching the logic.
 | `classify.ts` | Reads a prompt: separates the person's own words from pastes, logs and quotes, then scores signals into a category, difficulty bump, risk, *plan first* and confidence. Also classifies helper agents and inline overrides. |
 | `planner.ts` | Picks the cheapest model and effort expected to reach the quality target for the category, including the cache cost of switching models and the extra reading higher effort takes (`effortReadFactor`). Of each model it takes the lowest effort that reaches the target; between models, costs within 10% are a tie that goes to quality. `rungBelow` is one effort step under a ladder's lowest rung, for cheaper starts. A switch is priced at what writing the conversation to the new model's cache costs, for one hour where it is kept that long (`Situation.cacheHour`). |
 | `session.ts` | The state machine: tasks start, escalate and finish; per-request effort; quota tracking; forecast; fit check; context advice; `/clear` and compaction. Stretch mode (`stretchWanted`: one step cheaper for routine work near a subscription limit that would run out before it resets; `levelOf` in `learn.ts` is the level a task really started at; `Task.cheaper` says whether the cheaper step changed what runs), the fresh-session nudge (`freshNudge`, with its back-off), the person's 👍/👎 (`giveFeedback`) and the commit reviewer's verdict (`reviewVerdict`). How long the prompt cache lives (`cacheTtl`): what the last cache write or Claude Code's own figure (`withCacheInfo`) says, else one hour on a subscription within its plan and five minutes otherwise; `cacheNote` is the status line's word on it. Trials (`trialWanted`, setting `trials`, on mode only): one in five tasks of a kind that keeps going well starts one step lower (injected random source), and `redoes` on a receipt names the earlier task it had to fix, so `weekSums` in `report.ts` takes its cost off the saving. |
+| `german.ts` | German work words turned into English for the reading rules only; in memory, the first 4,000 characters |
+| `notices.ts` | How often notes may show, shared by Claude Code and OpenCode |
 | `scope.ts` | Task size from three kinds of evidence: the person's words, the repository (files in the named area and files importing them) and Claude's own task list. Prompt length is deliberately not evidence. |
 | `estimate.ts` | The work estimate: requests (from the plan, past tasks of the same size, or starting guesses), dollars from a per-turn model that includes context size, and limit percent through the rate measured on this computer (`ledger.ts`). During a task the measured pace takes over. Range calibration (`learnRange`, `calibrated`). |
 | `plan.ts` | The plan the person states with `/mancer plan` (Claude Code does not tell plugins the plan or seat): a fixed label for shared rate bands, and the key to a release's pooled starting rate until the person's own is measured. |
@@ -97,22 +99,40 @@ stand-in upstream; CI runs it.
 A Cloudflare Worker with a D1 database that receives the opt-in weekly contributions
 (`core/community.ts` builds and validates them) and pools them into defaults. It stores exactly the
 validated contribution: no IP addresses, headers or cookies. Reading the pool needs a secret.
-Contribution format 2 adds outcome counts split by tool and codebase type; format 3 adds the consent version and per cell size bands, check, commit, undo and explore counts (`tallyReceipts`, `withEvidence`), and `core/settle.ts` holds the pure parts of the 7-day undo check (the git lookups run in `hooks/register.ts`). The service also keeps weekly totals of cells with 10 or more installs (`community-server/weekly.ts`); they are published
+Contribution format 2 adds outcome counts split by tool and codebase type; format 3 adds the consent version and per cell size bands, check, commit, undo and explore counts (`tallyReceipts`, `withEvidence`), and `core/settle.ts` holds the pure parts of the 7-day undo check (the git lookups run in `hooks/learning.ts`). The service also keeps weekly totals of cells with 10 or more installs (`community-server/weekly.ts`); they are published
 only per cell with 30 installs, under a published parent cell, and with the left-out installs
 none or 30 or more (`publishable`). A
 weekly job emails the maintainer a proposal when the pool would change the shipped defaults; a
 release ships reviewed defaults in `core/community-defaults.ts`. Its README covers the routes and
 deployment, and [PRIVACY.md](PRIVACY.md) what is collected.
 
-## The adapter: `hooks/register.ts`
+## The adapter: `hooks/`
 
 The adapter owns everything with side effects: hooks, the plugin store, notices, the status line,
-the optional model call and network upload. Its rules:
+the optional model call and network upload. `register.ts` holds the hooks themselves, in the order a
+session meets them; what they do lives beside it, by topic:
+
+| File | Holds |
+|---|---|
+| `context.ts` | the settings, the session's state (`Ctx`) and the engine's view of it (`env`) |
+| `stored.ts` | what is kept between sessions: checked on reading, saved as changes |
+| `learning.ts` | what finished tasks, spending and limit readings teach |
+| `helpers.ts` | the delegation policy, helper agents' own models and their effort |
+| `reading.ts` | reading a new task with a small model, after a yes |
+| `notices.ts` | notices, the status line, the weekly note, the version check |
+| `rows.ts` | the questions in the row above the prompt |
+| `sharing.ts` | anonymous counts, after a yes |
+| `replay.ts` | `/mancer replay` |
+| `command.ts` | `/mancer` |
+| `noun.ts` | `$.mancer`, for other plugins |
+
+Its rules:
 
 - **Fail open.** Engine work runs inside `safe()`. On an error the hook passes the event through
   unchanged and counts the error. After five errors ModelMancer switches itself off for the session.
 - **Top-level functions only.** Claude Code's validator requires every function that receives `$`
-  to be a top-level declaration, so per-session state lives in one `Ctx` object passed explicitly.
+  to be a top-level declaration, so per-session state lives in one `Ctx` object passed explicitly. A function that takes `$` and is
+  used from another file is a `function` declaration, never an arrow function in a `const`.
 - **No prompt text in storage.** Persisted data is numbers and labels. The decision log stores
   categories and reasons, never the prompt.
 - **Notices are rationed.** `toast()` shows nothing in headless runs, drops repeats, and shows at
@@ -128,7 +148,7 @@ the optional model call and network upload. Its rules:
 | `prompt.submit` | Classifies the message, starts or continues a task, records finished tasks, handles `m:` overrides, shows the fit check; attaches risk reminders (and, when needed, the delegation policy) as context on the way down |
 | `prompt.compose` | Adds the delegation policy (in `on` mode): after the sections the hooks beneath answered, once, on the session side of the cache boundary, and notes that the system prompt carries it (a `/context` measurement or a teammate's render does not count). Until it has, `prompt.submit` sends the policy once as context instead, and again after compaction or `/clear`: so where a host sends its own system prompt (the desktop app) or a plugin above answers `prompt.compose` alone, the model still gets it. Only this hook can tell: `$.prompt.compose` skips the calling plugin's own hooks |
 | `turn.step` | Sets model and effort for each main-conversation request; records usage and quota; warns once if a task turns out bigger than estimated |
-| `agent.spawn` | Picks a model and an effort for helper agents, unless a model was named in the call or the agent has its own (its definition is read where the agent comes from, `core/agents.ts`; one that cannot be read is left alone); the effort is set on each of the helper's requests (`turn.step`), unless the agent has its own or a workflow started it |
+| `agent.spawn` | Picks a model and an effort for helper agents, unless a model was named in the call or the agent has its own (a few built-in ones do; otherwise its definition is read where the agent comes from, `core/agents.ts`; one that cannot be read is left alone); the effort is set on each of the helper's requests (`turn.step`), unless the agent has its own or a workflow started it |
 | `tool.call` | Counts the steps of Claude's task list (`TodoWrite`, `TaskCreate`) for the work estimate; raises effort for risky files; holds a commit once for review (risky files, work done cheaper than usual, 8+ files, or where a learner says so) and reads the reviewer's `REVIEW: CLEAN`/`ISSUES` line; reads check results for escalation |
 | `ui.render` (`AbovePrompt`) | The 👍/👎 row: only after a task that changed files or took 8+ requests, never while Claude works, gone at the next message; after three passed over in a row, only every fifth task |
 | `session.compact`, `session.end` | Handles compaction and `/clear`, and saves |
