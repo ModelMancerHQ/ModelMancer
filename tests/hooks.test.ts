@@ -518,6 +518,7 @@ test('a big app job: the note to hand it over, and the helper runs at the effort
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 800, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0, model: e.model } }
   })
   on('agent.spawn', (_: any, e: any) => ({ model: e.model ?? 'inherit', agentId: 'a1', prompt: e.prompt }))
+  on('agent.list', () => ({ value: [{ id: 'a1', type: 'general-purpose' }] }) as any)
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
   await $.prompt.submit({ text: 'label every ticket in the Jira backlog by product area' } as any)
   expect(contexts[0]!.some((x) => String(x).includes('App work:'))).toBe(true)
@@ -534,4 +535,131 @@ test('a big app job: the note to hand it over, and the helper runs at the effort
     // drain
   }
   expect(seen[seen.length - 1]!.effort).toBe('medium')
+})
+
+test('helpers run at the effort picked for their job; one with its own effort, another model or no level keeps what it has', { options: { mode: 'on' } }, async ($, on) => {
+  const seen: Seen = []
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  on('turn.step', async function* (_: any, e: any) {
+    seen.push({ model: e.model, effort: e.effort })
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 800, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0, model: e.model } }
+  })
+  let n = 0
+  on('agent.spawn', (_: any, e: any) => ({ model: e.model ?? 'inherit', agentId: `h${++n}`, prompt: e.prompt }))
+  let listed = 0
+  const ids = ['h1', 'h2', 'h4', 'h5']
+  on('agent.list', () => (listed++, { value: ids.map((id) => ({ id, type: 'x', ...(id === 'h2' ? { effort: 'low' } : {}) })) }) as any)
+  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
+  await $.prompt.submit({ text: 'add a dark mode toggle to the settings page' } as any)
+  const spawn = (prompt: string, more = {}) => $.agent.spawn({ prompt, description: 'x', subagentType: 'general-purpose', tool_use_id: `tu${n + 1}`, ...more } as any) as Promise<any>
+  const ask = async (agentId: string, model: string, effort: unknown) => {
+    for await (const _ of $.turn.step({ turnId: agentId, index: 0, model, effort, messageCount: 1, agentId } as any)) {
+      // drain
+    }
+    return seen[seen.length - 1]!.effort
+  }
+  const read = 'Find every file that imports the settings store. Read only.'
+  const h1 = await spawn(read)
+  expect(h1.model).toContain('sonnet')
+  expect(await ask('h1', h1.model, 'xhigh')).toBe('medium')
+  expect(await ask('h1', h1.model, 'xhigh')).toBe('medium')
+  expect(listed).toBe(1)
+  // Its definition or the call set an effort.
+  await spawn(read)
+  expect(await ask('h2', h1.model, 'low')).toBe('low')
+  // Never listed: stays.
+  await spawn(read)
+  for (let i = 0; i < 4; i++) expect(await ask('h3', h1.model, 'xhigh')).toBe('xhigh')
+  // A workflow's, forced to another model, or a request without a level.
+  await spawn(read, { workflow: { runId: 'wf_1', agentIndex: 1 } })
+  expect(await ask('h4', h1.model, 'xhigh')).toBe('xhigh')
+  await spawn(read)
+  expect(await ask('h5', 'claude-opus-5-5', 'xhigh')).toBe('xhigh')
+  expect(await ask('h5', h1.model, undefined)).toBeUndefined()
+  expect(await ask('h5', h1.model, 'xhigh')).toBe('medium')
+  // Listed a request later: from then on.
+  await spawn(read)
+  expect(await ask('h6', h1.model, 'xhigh')).toBe('xhigh')
+  ids.push('h6')
+  expect(await ask('h6', h1.model, 'xhigh')).toBe('medium')
+})
+
+test('an agent with a model of its own keeps it, wherever it is defined; the others get a pick', { options: { mode: 'on' } }, async ($, on) => {
+  const agent = (name: string, model = '') => `---\nname: ${name}\ndescription: x\n${model}---\nFind.\n`
+  const disk: Record<string, string> = {
+    '/repo/.claude/agents/any.md': agent('opus-scout', 'model: opus\n'),
+    '/repo/.claude/agents/sub/n.md': agent('plain-scout'),
+    '/repo/.claude/agents/i.md': agent('inherits', 'model: inherit\n'),
+    '/repo/.claude/agents/e.md': agent('Explore', 'model: opus\n'),
+    '/home/me/.claude/agents/mine.md': agent('mine', 'model: haiku\n'),
+    '/home/me/.claude/plugins/installed_plugins.json': JSON.stringify({ plugins: { 'kit@shop': [{ installPath: '/cache/kit/1' }], 'local@folder': [{ installPath: '/cache/old' }] } }),
+    '/home/me/.claude/plugins/known_marketplaces.json': JSON.stringify({ folder: { source: { source: 'directory' }, installLocation: '/market' } }),
+    '/cache/kit/1/agents/deep/audit.md': '---\ndescription: x\nmodel: opus\n---\nAudit.\n',
+    '/cache/kit/1/agents/plain.md': agent('plain'),
+    '/cache/old/agents/a.md': agent('a'),
+    '/market/.claude-plugin/marketplace.json': JSON.stringify({ plugins: [{ name: 'local', source: './plugins/local' }, { name: 'up', source: '../market/plugins/up' }] }),
+    '/market/plugins/local/.claude-plugin/plugin.json': JSON.stringify({ name: 'local', agents: ['./extra/a.md'] }),
+    '/market/plugins/local/extra/a.md': agent('a', 'model: opus\n'),
+    '/market/plugins/up/agents/u.md': agent('u', 'model: opus\n'),
+    '/home/me/.claude/plugins/synced/org/team/agents/t.md': agent('t', 'model: opus\n'),
+  }
+  const vars: Record<string, string> = { HOME: '/home/me' }
+  on('env.get', (_: any, e: any) => ({ value: vars[e.name] }) as any)
+  on('fs.read', (_: any, e: any) => {
+    if (disk[e.path] === undefined) throw new Error('no such file')
+    return { value: disk[e.path] } as any
+  })
+  let lists = 0
+  on('fs.list', (_: any, e: any) => {
+    lists++
+    // Folders without end, as in a very big tree.
+    if (e.path.startsWith('/big/')) return { value: Array.from({ length: 6 }, (_x, i) => ({ name: `d${i}`, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })) } as any
+    const names = new Map<string, string>()
+    for (const p of Object.keys(disk)) if (p.startsWith(`${e.path}/`)) {
+      const rest = p.slice(e.path.length + 1).split('/')
+      names.set(rest[0]!, rest.length > 1 ? 'dir' : 'file')
+    }
+    if (!names.size) throw new Error('no such folder')
+    return { value: [...names].map(([name, kind]) => ({ name, kind, size: 1, mtimeMs: 0, isLink: false })) } as any
+  })
+  on('session.repo', () => ({ value: { root: '/repo', name: 'repo' } }) as any)
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  on('agent.spawn', (_: any, e: any) => ({ model: e.model ?? 'own', agentId: 'a', prompt: e.prompt }))
+  await $.session.start({ cwd: '/repo/src', surface: null, isInteractive: true })
+  await $.prompt.submit({ text: 'add a dark mode toggle to the settings page' } as any)
+  let n = 0
+  const run = async (subagentType: string, plugin: string) => ((await $.agent.spawn({ prompt: 'Find every file that imports the settings store. Read only.', description: 'x', subagentType, provider: { plugin, tier: plugin === 'engine' ? 'core' : 'user' }, tool_use_id: `t${++n}` } as any)) as any).model
+  const root = await run('opus-scout', 'project')
+  expect(root).toBe('own')
+  expect(await run('Explore', 'project')).toBe('own')
+  expect(await run('mine', 'user')).toBe('own')
+  expect(await run('kit:deep:audit', 'kit@shop')).toBe('own')
+  expect(await run('local:a', 'local@folder')).toBe('own')
+  expect(await run('team:t', 'team@synced')).toBe('own')
+  // Nowhere to read it: left as it is.
+  expect(await run('cli-scout', 'flag')).toBe('own')
+  expect(await run('x:y', 'x@inline')).toBe('own')
+  expect(await run('up:u', 'up@folder')).toBe('own')
+  // No model of their own.
+  for (const [type, from] of [['plain-scout', 'project'], ['inherits', 'project'], ['kit:plain', 'kit@shop'], ['Explore', 'engine'], ['general-purpose', 'engine']] as const) expect(await run(type, from)).toContain('sonnet')
+  const log: any = await $.command.run({ command: 'mancer', args: 'log' } as any)
+  for (const [type, model] of [['opus-scout', 'opus'], ['Explore', 'opus'], ['mine', 'haiku'], ['kit:deep:audit', 'opus'], ['local:a', 'opus'], ['team:t', 'opus']]) expect(log.text).toContain(`${type} keeps its own model (${model})`)
+  for (const type of ['cli-scout', 'x:y', 'up:u']) expect(log.text).toContain(`${type} left as it is`)
+  // One model for all helpers, set by the person: Explore does not follow it, unless it is forced.
+  vars.CLAUDE_CODE_SUBAGENT_MODEL = 'opus'
+  expect(await run('general-purpose', 'engine')).toBe('own')
+  expect(await run('plain-scout', 'project')).toBe('own')
+  expect(await run('Explore', 'engine')).toContain('sonnet')
+  // `inherit` in the definition comes before it.
+  expect(await run('inherits', 'project')).toContain('sonnet')
+  // Helpers started together share one read, and a folder without end is read only so far.
+  lists = 0
+  vars.CLAUDE_CONFIG_DIR = '/big'
+  expect(await Promise.all(Array.from({ length: 10 }, () => run('mine', 'user')))).toEqual(Array(10).fill('own'))
+  expect(lists).toBeGreaterThan(50)
+  expect(lists).toBeLessThan(101)
+  vars.CLAUDE_CODE_SUBAGENT_MODEL_FORCE = '1'
+  expect(await run('Explore', 'engine')).toBe('own')
 })

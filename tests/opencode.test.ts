@@ -192,6 +192,28 @@ test('helpers: a subagent session gets its own pick from its brief, and counts t
   expect(a.conversation('child')).toBeUndefined()
 })
 
+test('helpers: one whose agent has a model of its own, or whose call named one, keeps it', async () => {
+  const f = fake({ parents: { own: 's1', plain: 's1', named: 's1' } })
+  const ctx = { ...f.ctx, agent: { list: async () => (await new Promise((r) => setTimeout(r, 2)), { data: [{ id: 'audit', model: { providerID: 'openai', id: 'gpt-6.2-sol' } }, { id: 'explore' }] }) }, session: { ...f.ctx.session, get: async ({ sessionID }: any) => ({ id: sessionID, parentID: sessionID === 's1' ? undefined : 's1', model: { providerID: 'openai', id: 'gpt-6.2-sol' } }) } }
+  const a = createAdapter(ctx as any, f.io('on'))
+  await a.setup()
+  await f.hooks.prompt!({ sessionID: 's1', messageID: 'm1', prompt: { text: DEBUG } })
+  await f.hooks['experimental.model.resolve']!(resolveEv('s1', 'openai', 'gpt-6.2-sol'))
+  const run = async (sessionID: string, agent: string, model: string) => {
+    await f.hooks.prompt!({ sessionID, messageID: sessionID, prompt: { text: 'Search the codebase for every use of the job queue lock and list the files' } })
+    const ev = { ...resolveEv(sessionID, 'openai', model), agent }
+    await f.hooks['experimental.model.resolve']!(ev)
+    return ev.model
+  }
+  expect(await run('own', 'audit', 'gpt-6.2-sol')).toEqual({ providerID: 'openai', id: 'gpt-6.2-sol' })
+  expect(await run('named', 'explore', 'gpt-6.3-astra')).toEqual({ providerID: 'openai', id: 'gpt-6.3-astra' })
+  expect(await run('plain', 'explore', 'gpt-6.2-sol')).not.toEqual({ providerID: 'openai', id: 'gpt-6.2-sol' })
+  expect(a.conversation('s1')!.task!.helpers).toBe(3)
+  // Started together: each is counted.
+  await Promise.all(['p1', 'p2', 'p3'].map((id) => run(id, 'explore', 'gpt-6.2-sol')))
+  expect(a.conversation('s1')!.task!.helpers).toBe(6)
+})
+
 test('team rules from an add-on: an edited file under a team path raises the model within the provider', async () => {
   const f = fake()
   const policy = { version: 1 as const, rules: [{ path: 'payments/**', model: 'opus' as const }] }

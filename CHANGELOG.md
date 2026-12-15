@@ -3,6 +3,24 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.2] - 2026-12-15
+
+### Changed
+- **Helper agents run at the effort ModelMancer picks for them** in Claude Code, not only those for app work:
+  a search at medium, a review at high, for example, whatever the conversation runs at. Until now the others
+  got the model only and took the session's effort. In OpenCode and the proxy they already did. An agent with
+  an effort of its own keeps it, and so do agents a workflow script starts.
+- A team's effort floor for a kind of work now holds for helper agents in Claude Code too.
+
+### Fixed
+- **An agent with a model of its own keeps it.** Only a model named in the call was respected: a `model:` in an
+  agent's file was replaced by ModelMancer's pick. Now it stays, for agents in your project, your home folder and
+  installed plugins, and so does `CLAUDE_CODE_SUBAGENT_MODEL`. `inherit` names no model, so those agents still
+  get a pick. An agent whose definition ModelMancer does not find (given on the command line, by your
+  organization, from an added folder, or by a plugin loaded for one session, for example) is left as it is;
+  `/mancer log` says so.
+- The same in OpenCode: a subagent keeps its agent's `model`, or the one named in the call.
+
 ## [0.6.1] - 2026-12-15
 
 ### Fixed

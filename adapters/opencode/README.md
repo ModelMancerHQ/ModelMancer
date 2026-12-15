@@ -17,7 +17,8 @@ does in Claude Code. Checked against OpenCode v2.5.1 (released 2026-12-09) on 20
   the agent loop: another model *of the same provider*, and its variant (OpenCode's name for the
   effort: `low` … `max`). Titles and summaries keep their own model. It only sets a model and
   variant that exist in your OpenCode catalog; anything else would fail the request.
-- **Helpers (subagents)** get their own pick from their brief, like helper agents in Claude Code. As
+- **Helpers (subagents)** get their own pick from their brief, like helper agents in Claude Code; one whose
+  agent has a `model` of its own, or whose call named one, keeps it. As
   there, a build or review brief that lacks files, detail or what done looks like is noted in the log,
   and in on mode the brief ends with a line asking the helper for a short report (conclusions, files
   changed, open issues, how it was verified).

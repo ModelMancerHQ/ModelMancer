@@ -155,6 +155,11 @@ was worked out from are not. File contents are never stored or sent. The names o
 for tasks finished in the last 3 days, on this machine (Recent tasks, above), and never leave it;
 the lessons keep only the folders of changed files, two levels deep.
 
+When a helper agent starts, ModelMancer looks up whether that agent has a model of its own. It reads agent
+files (`.claude/agents` in your project and in your home folder, and an installed plugin's) and, to find a
+plugin's folder, Claude Code's own list of installed plugins. This happens on your computer. Only the agent's
+name and its model go into ModelMancer's local log; nothing of it is uploaded.
+
 ## Other plugins
 
 Other plugins can read receipts, status, limits, the learned numbers and the lessons through

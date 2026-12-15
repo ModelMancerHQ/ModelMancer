@@ -253,3 +253,13 @@ test('advice from a learner that never saw a cheaper start run cheaper lowers no
   expect(adviceHelper(now, 'read', 'read')).toBe(-1)
   expect(validAdvice({ ...now, cheaper: 'yes' })).toBe(false)
 })
+
+test("a team's effort floor holds for helpers too, and the person's cap stays above it", () => {
+  const s = onPrompt(initialState('on'), 'add a dark mode toggle to the settings page', env()).state
+  const brief = 'Security review of src/login.ts: check for vulnerabilities. Do not edit anything.'
+  const plain = onAgentSpawn(s, brief, env(), { parentTier: 'opus' })!
+  expect(plain.effort).toBe('high')
+  const e = { ...env(), policy: { version: 1 as const, rules: [], effortFloor: { security: 'xhigh' as const } } }
+  expect(onAgentSpawn(s, brief, e, { parentTier: 'opus' })!.effort).toBe('xhigh')
+  expect(onAgentSpawn(s, brief, { ...e, limits: { ...e.limits, maxEffort: 'high' } }, { parentTier: 'opus' })!.effort).toBe('high')
+})

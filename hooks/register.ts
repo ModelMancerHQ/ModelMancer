@@ -3,6 +3,7 @@
 // unchanged, and after repeated errors ModelMancer switches itself off for the session.
 
 import type { Register } from 'claude-code'
+import { type AgentSource, foldersUp, modelIn, ownModel } from '../core/agents'
 import { agentCategory, ownWords, parseOverrides, readTask } from '../core/classify'
 import { buildContribution, type CommunityDefaults, COMMUNITY_URL, mergeTallies, type PickCells, tallyEstimates, tallyToolReceipts, type ToolReceipt, withPicks, withEstimates, withLimitBands, CONSENT_TEXT, CONSENT_VERSION, type Consent, countFeedback, countNudge, countReview, countStretch, countWhy, emptyFeatureCounts, type FeatureCounts, hasCounts, isoWeek, previewText, sharedOutcomes, tallyReceipts, validDefaults, validFeatureCounts, withEvidence, withFeatureCells, withinBudget, withKinds, withProviderCells, withSliceCells } from '../core/community'
 import { type Codebase, codebaseKey, codebaseOf } from '../core/codebase'
@@ -57,6 +58,7 @@ import {
   onCompact,
   onFileChange,
   onHelperDone,
+  onHelperOwnEffort,
   onHelperStart,
   onHelperUsage,
   onMainResponse,
@@ -97,7 +99,7 @@ import {
   appHandoff,
 } from '../core/session'
 
-const VERSION = '0.6.1'
+const VERSION = '0.6.2'
 const MAX_ERRORS = 5
 const RECEIPT_LIMIT = 3000
 const LESSON_LIMIT = 300
@@ -218,8 +220,10 @@ interface Ctx {
   secondCalls: number
   /** New tasks this session whose kind the words did not say, and the question about them in the row. */
   readRow: { unsure: number; shown: boolean; done: boolean }
-  /** The effort of helpers that do app work, by agent id: their model is picked for that effort. */
-  helperEffort: Map<string, Effort>
+  /** Helpers ModelMancer picked for: the effort for their requests, and the model it was picked with. `own`: the agent has its own effort; null until a request could ask (`asked` times so far). */
+  helperEffort: Map<string, { call: string; tier: Tier; effort: Effort; own: boolean | null; asked: number }>
+  /** Agent files read in the last seconds, by folder. */
+  agentFolders: Map<string, { at: number; files: Promise<AgentSource[]> }>
   secondStats: { asked: number; changed: number; failed: number }
   recentToasts: string[]
   /** The person changed the mode this session (a command or an m: override). */
@@ -1561,6 +1565,132 @@ async function secondOpinion($: any, c: Ctx, text: string) {
   log(c, 'second', `${t.category} (${t.read.confidence}) → ${o.category}${o.sensitive ? ', sensitive' : ''}`)
 }
 
+/** How much of an agents folder is read at most: files and folders. */
+const AGENT_FILES = 500
+const AGENT_FOLDERS = 100
+
+/** The `.md` files in an agents folder and the folders in it. Links to folders are not followed: they may lead anywhere. */
+async function readAgentFolder($: any, dir: string, left = { files: AGENT_FILES, folders: AGENT_FOLDERS }, folders: string[] = []): Promise<AgentSource[]> {
+  if (left.folders-- <= 0) return []
+  const list = (await $.fs.list(dir).catch(() => null)) as { name: string; kind: string }[] | null
+  const parts = await Promise.all(
+    (list ?? []).map(async (e) => {
+      const path = `${dir}/${e.name}`
+      if (e.kind === 'dir') return folders.length < 5 ? readAgentFolder($, path, left, [...folders, e.name]) : []
+      if (!/\.md$/i.test(e.name) || left.files-- <= 0) return []
+      const text = await $.fs.read(path).catch(() => null)
+      return typeof text === 'string' ? [{ path, text, folders }] : []
+    }),
+  )
+  return parts.flat()
+}
+
+/** The same, read once for helpers started together (kept a few seconds, so an edited file counts soon). */
+function agentFiles($: any, c: Ctx, dir: string): Promise<AgentSource[]> {
+  for (const [k, v] of c.agentFolders) if (Math.abs(now() - v.at) > 5000) c.agentFolders.delete(k)
+  const kept = c.agentFolders.get(dir)
+  if (kept) return kept.files
+  const files = readAgentFolder($, dir)
+  c.agentFolders.set(dir, { at: now(), files })
+  return files
+}
+
+const readJson = async ($: any, path: string): Promise<any> => {
+  try {
+    return JSON.parse(await $.fs.read(path))
+  } catch {
+    return null
+  }
+}
+
+/** A relative path from a manifest, without its leading `./`; null when it leads out of its folder. */
+const inside = (p: string): string | null => (/^([\\/~]|[a-z]:)/i.test(p) || p.split(/[\\/]/).includes('..') ? null : p.replace(/^\.(\/|$)/, ''))
+
+/** The folders an installed plugin (`name@marketplace`) may load from; none when it was loaded for this session only. */
+async function pluginRoots($: any, c: Ctx, id: string, config: string): Promise<string[]> {
+  const at = id.lastIndexOf('@')
+  const name = id.slice(0, at)
+  const market = id.slice(at + 1)
+  const dir = (await $.env.get('CLAUDE_CODE_PLUGIN_CACHE_DIR').catch(() => undefined)) || `${config}/plugins`
+  if (market === 'synced') {
+    const list = (await $.fs.list(`${config}/plugins/synced`).catch(() => null)) as { name: string; kind: string }[] | null
+    return (list ?? []).filter((e) => e.kind === 'dir').map((e) => `${config}/plugins/synced/${e.name}/${name}`)
+  }
+  // A marketplace on this computer (a folder, or its file): its plugins load from there, not from the copy.
+  const known = (await readJson($, `${dir}/known_marketplaces.json`))?.[market]
+  const kind = known?.source?.source
+  if ((kind === 'directory' || kind === 'file') && typeof known.installLocation === 'string') {
+    const at = known.installLocation.replace(/\\/g, '/').replace(/\/+$/, '')
+    const root = kind === 'file' ? at.replace(/(\/\.claude-plugin)?\/[^/]*$/, '') : at
+    const list = (await readJson($, kind === 'file' ? at : `${root}/.claude-plugin/marketplace.json`))?.plugins
+    const source = Array.isArray(list) ? list.find((p: any) => p?.name === name)?.source : null
+    if (typeof source === 'string') return inside(source) === null ? [] : [`${root}/${inside(source)}`.replace(/\/+$/, '')]
+  }
+  const installs = (await readJson($, `${dir}/installed_plugins.json`))?.plugins?.[id]
+  // One installed for another project only is not this one's.
+  const here = (i: any) => typeof i?.projectPath !== 'string' || foldersUp(c.cwd, i.projectPath).length > 1 || i.projectPath === c.cwd
+  return (Array.isArray(installs) ? installs : []).filter(here).map((i: any) => i?.installPath).filter((p: unknown): p is string => typeof p === 'string')
+}
+
+/**
+ * The model an agent has of its own: from its definition, or the one the person set for all helpers.
+ * Null: none, so ModelMancer picks. `'?'`: its definition was not found (given on the command line, by
+ * the organization, by a plugin loaded for this session only, ...), so the agent is left as it is.
+ */
+async function agentModel($: any, c: Ctx, type: string, provider: string): Promise<string | null> {
+  const unset = () => undefined
+  const forAll = ownModel(await $.env.get('CLAUDE_CODE_SUBAGENT_MODEL').catch(unset))
+  const forced = /^(1|true|yes|on)$/i.test(String((await $.env.get('CLAUDE_CODE_SUBAGENT_MODEL_FORCE').catch(unset)) ?? ''))
+  if (forced) return forAll ?? 'the one set for all helpers'
+  // Shipped with Claude Code: the person set no model for it. Explore and Plan do not follow the variable.
+  if (provider === 'engine' || provider.endsWith('@builtin')) return /^(explore|plan)$/i.test(type) ? null : forAll
+  const home = (await $.env.get('HOME').catch(unset)) || (await $.env.get('USERPROFILE').catch(unset))
+  const config = String((await $.env.get('CLAUDE_CONFIG_DIR').catch(unset)) || (home ? `${home}/.claude` : '')).replace(/[\\/]+$/, '')
+  let found: string | null | undefined
+  if (provider.includes('@')) {
+    const name = type.slice(type.indexOf(':') + 1)
+    for (const root of config ? await pluginRoots($, c, provider, config) : []) {
+      // `agents` in the manifest names the files, in place of the folder.
+      const listed = (await readJson($, `${root}/.claude-plugin/plugin.json`))?.agents
+      const paths = (Array.isArray(listed) ? listed : [listed]).filter((p): p is string => typeof p === 'string')
+      const named = paths.map(inside).filter((p): p is string => !!p)
+      const files: AgentSource[] = paths.length
+        ? (await Promise.all(named.map(async (path) => ({ path, text: await $.fs.read(`${root}/${path}`).catch(() => null) })))).filter((f): f is { path: string; text: string } => typeof f.text === 'string')
+        : await agentFiles($, c, `${root}/agents`)
+      const m = modelIn(files, name, true)
+      if (m !== undefined) found = ownModel(found) ? found : (m ?? found ?? null)
+    }
+  } else if (provider === 'project') {
+    // Every folder from here up to the repository's root; the nearest definition is the one used.
+    for (const dir of foldersUp(c.cwd, c.root || c.cwd)) {
+      found = modelIn(await agentFiles($, c, `${dir}/.claude/agents`), type)
+      if (found !== undefined) break
+    }
+  } else if (provider === 'user' && config) found = modelIn(await agentFiles($, c, `${config}/agents`), type)
+  if (found === undefined) return '?'
+  // `inherit` comes before the model set for all helpers, and names none: ModelMancer picks.
+  return found === null ? forAll : ownModel(found)
+}
+
+/**
+ * A helper's request at the effort its model was picked for. Left as it is where the agent has an
+ * effort of its own (its definition's or the call's), where another model runs than the one picked (one
+ * forced for every helper, a fallback), and where the request carries no effort level to change.
+ */
+async function helperStep($: any, c: Ctx, h: { call: string; tier: Tier; effort: Effort; own: boolean | null; asked: number }, e: any) {
+  if (typeof e.effort !== 'string' || tierOf(e.model) !== h.tier) return e
+  if (h.own === null) {
+    const agents = await $.agent.list().catch(() => null)
+    const me = agents?.find((a: any) => a.id === e.agentId)
+    // Not listed (yet): nothing says the effort is the session's to change. Asked again at the next requests.
+    if (!me && ++h.asked < 3) return e
+    h.own = !me || me.effort !== undefined
+    if (h.own) c.s = onHelperOwnEffort(c.s, h.call)
+    log(c, 'agent', !me ? `stays at ${e.effort}: could not see whether it has an effort of its own` : h.own ? `keeps its own effort (${e.effort})` : `runs at ${h.tier} ${h.effort}`)
+  }
+  return h.own ? e : { ...e, effort: h.effort }
+}
+
 function toastAll($: any, c: Ctx, notes: string[]) {
   for (const n of notes) toast($, c, n)
 }
@@ -1746,6 +1876,7 @@ export const register: Register = (on, options) => {
     secondCalls: 0,
     readRow: { unsure: 0, shown: false, done: false },
     helperEffort: new Map(),
+    agentFolders: new Map(),
     secondStats: { asked: 0, changed: 0, failed: 0 },
     recentToasts: [],
     stretchOverride: null,
@@ -1982,8 +2113,8 @@ export const register: Register = (on, options) => {
         input = e
       }
     }
-    const helper = e.agentId && c.s.mode === 'on' ? c.helperEffort.get(e.agentId) : undefined
-    if (helper && typeof e.effort !== 'number') input = { ...e, effort: helper }
+    const helper = e.agentId && c.s.mode === 'on' && c.errors < MAX_ERRORS ? c.helperEffort.get(e.agentId) : undefined
+    if (helper) input = (await safe($, c, 'helper effort', e, () => helperStep($, c, helper, e))) ?? e
     const r = yield* next(input)
     // A helper agent's request: what it costs counts towards the task, for learning about splits.
     if (e.agentId && r?.usage) {
@@ -2052,6 +2183,13 @@ export const register: Register = (on, options) => {
       })
       return next(e)
     }
+    // A model the agent has of its own stays, as one named in the call does.
+    const own = await safe($, c, 'agent model', '?', () => agentModel($, c, e.subagentType, String(e.provider?.plugin ?? 'engine')))
+    if (own) {
+      if (!e.parentAgentId) c.s = onHelperStart(c.s, e.tool_use_id, null)
+      log(c, 'agent', own === '?' ? `${e.subagentType} left as it is: its definition cannot be read here, so it may have a model of its own` : `${e.subagentType} keeps its own model (${own})`)
+      return next(e)
+    }
     const pick = await safe($, c, 'agent', null, async () => onAgentSpawn(c.s, e.prompt, env(c), { parentTier: c.s.baseTier }))
     // Helpers of the main conversation are judged for learning, only where ModelMancer set their model.
     const counted = (picked: boolean) => {
@@ -2075,11 +2213,12 @@ export const register: Register = (on, options) => {
     log(c, 'agent', `${e.subagentType} → ${pick.line}`)
     const prompt = e.prompt.includes('ModelMancer: when you finish') ? e.prompt : e.prompt + RESULT_FOOTER
     const started = await next({ ...e, model: id, prompt } as any)
-    // App work is only as good as planned at its effort: set on each of the helper's requests below.
+    // The model was picked for this effort: set on each of the helper's requests (helperStep). A workflow
+    // script chooses its agents' effort itself, and Claude Code does not say whether it did.
     const agent = (started as any)?.agentId
-    if (pick.category === 'apps' && typeof agent === 'string') {
-      if (c.helperEffort.size >= 50) c.helperEffort.clear()
-      c.helperEffort.set(agent, pick.effort)
+    if (typeof agent === 'string' && !e.workflow) {
+      if (c.helperEffort.size >= 100) c.helperEffort.delete(c.helperEffort.keys().next().value!)
+      c.helperEffort.set(agent, { call: e.tool_use_id, tier: pick.tier, effort: pick.effort, own: null, asked: 0 })
     }
     return started
   })

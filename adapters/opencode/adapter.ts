@@ -12,6 +12,7 @@
 //                                                  requests are changed; titles and compaction keep theirs.
 //   ctx.model.list()                               the catalog: which models and variants this setup has
 //   ctx.session.get({ sessionID })                 parentID marks a subagent's (helper's) session
+//   ctx.agent.list()                               an agent's `model`: one of its own, which its helpers keep
 //   ctx.tool.hook('execute.before')                before each tool (core/src/tool.ts): a thrown error fails that
 //                                                  call alone, before it runs, with the error's message (plugin/
 //                                                  src/promise/adapter.ts toolError): a risky commit is held there
@@ -76,6 +77,8 @@ export interface OpenCodeContext {
     get(input: { sessionID: string }): Promise<any>
   }
   readonly model: { list(input?: unknown): Promise<{ data: readonly any[] }> }
+  /** The agents of this setup; `model` is set where an agent has one of its own. */
+  readonly agent?: { list(input?: unknown): Promise<any> }
   readonly tool: { hook(name: string, cb: (ev: any) => unknown): Promise<{ dispose(): Promise<void> }> }
   readonly event: { subscribe(options?: { types?: string[]; signal?: AbortSignal }): AsyncIterable<any> }
 }
@@ -362,6 +365,23 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
     return parent
   }
 
+  /**
+   * Whether a helper runs on a model of its own: its agent's, or one named in the call. OpenCode takes
+   * the call's model, then the agent's, then the parent session's (core/src/tool/plugin/subagent.ts).
+   */
+  async function hasOwnModel(agent: unknown, parentID: string, asked: string): Promise<boolean> {
+    try {
+      const r = await ctx.agent?.list()
+      const list = r?.data ?? r
+      if (Array.isArray(list) && list.find((a: any) => a?.id === agent)?.model) return true
+    } catch {
+      return true // not known: left as it is
+    }
+    const p = await ctx.session.get({ sessionID: parentID }).catch(() => null)
+    const of = (p?.data ?? p)?.model
+    return typeof of?.id === 'string' && typeof of?.providerID === 'string' && `${of.providerID}/${of.id}` !== asked
+  }
+
   const finish = (f: Finished | null, provider: ProviderId) => {
     if (!f) return
     try {
@@ -450,10 +470,13 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
     if (parent) {
       // A helper (subagent): one pick from its brief, for its whole run.
       if (!helpers.has(sessionID)) {
+        // Asked before the parent's conversation is read: helpers start together, and each adds to it.
+        const own = await hasOwnModel(ev.agent, parent, `${ref.providerID}/${ref.id}`)
+        if (own) io.log(`ModelMancer: the ${String(ev.agent)} helper keeps its own model (${ref.id})`)
         const parentConv = convs.get(owner(sessionID))
         // A helper started while a commit is held is its reviewer, on the plugin's reviewer model (once).
         const reviewing = parentConv?.task?.reviewHeld
-        const p = reviewing ? reviewerFor(st, reviewing) : text ? helperPick(text, parentConv?.pick?.model ?? null, st, parentConv?.task?.kept ?? null) : null
+        const p = own ? null : reviewing ? reviewerFor(st, reviewing) : text ? helperPick(text, parentConv?.pick?.model ?? null, st, parentConv?.task?.kept ?? null) : null
         helpers.set(sessionID, p)
         if (parentConv) {
           const next = onHelper(parentConv)

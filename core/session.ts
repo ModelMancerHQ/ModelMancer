@@ -1228,6 +1228,9 @@ export function onAgentSpawn(s: State, prompt: string, env: Env, opts: { parentT
   const shift = usual && choice.cost >= usual.cost - 1e-12 ? advised + 1 : advised
   let effort = choice.effort
   if (read.risky && job === 'build') effort = maxEffort(effort, 'high')
+  // The team's effort floor for the helper's kind of work holds for helpers too.
+  const least = effortFloorFor(read.category, env.team.effortFloor, env.policy)
+  if (least) effort = maxEffort(effort, least)
   if (env.limits.maxEffort) effort = minEffort(effort, env.limits.maxEffort)
   const label = job === 'read' ? 'read-only job' : job === 'review' ? 'review' : job === 'decide' ? 'decision' : job === 'terminal' ? 'terminal job' : read.category === 'apps' ? 'app work' : 'building'
   // The kind of work only when it says more than the job: not "read-only job, read-only".
@@ -1243,6 +1246,11 @@ export function onHelperStart(s: State, id: string, picked: { job: AgentJob; cat
   if (!t) return s
   const helpers = picked && id ? [...t.helpers, { id, ...picked, doneAt: null, verdict: null }].slice(-30) : t.helpers
   return { ...s, task: { ...t, helpers, helpersUsed: t.helpersUsed + 1, readStreak: 0 } }
+}
+
+/** The helper runs at an effort of its own (its definition's or the call's): how it does says nothing about the pick. */
+export function onHelperOwnEffort(s: State, id: string): State {
+  return s.task ? { ...s, task: { ...s.task, helpers: s.task.helpers.filter((h) => h.id !== id) } } : s
 }
 
 /** A helper agent reported back (or failed). */
