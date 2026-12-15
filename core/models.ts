@@ -2,7 +2,8 @@
 // provider model ids. Everything the brain and planner know about the models lives here, so a
 // new model or a price change is a data edit, not a code change.
 //
-// Sources: reports/Claude models by task and effort.md (December 2026) and the notes behind it.
+// Sources (December 2026): Anthropic's documentation and announcements, independent leaderboards
+// and benchmarks, and practitioner reports; see the README's Evidence section.
 // Values marked (est) are interpolations where no published number exists; please replace them
 // with measured data when it appears (see CONTRIBUTING.md).
 

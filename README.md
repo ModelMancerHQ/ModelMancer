@@ -19,9 +19,9 @@ It learns from how your tasks turn out.
 
 </div>
 
-```text
-Opus high · data migration, touches database migration
-```
+![Demo: four Claude Code requests, each with its own model, effort and cost estimate. A README typo gets Opus low (about $0.08); a checkout bug that only happens in Safari gets Opus high (about $0.42), and its search goes to a helper agent on Sonnet medium, about 32% cheaper for that part; a billing architecture gets Opus xhigh (about $0.56); a payments rewrite gets Opus high (about $1.40) and a fit-check warning that it is tight for the 7% of the weekly limit left.](assets/demo.gif)
+
+<sub>The picks, costs, helper and warning are ModelMancer's output for these prompts; costs are its estimates at API prices, and the usage is an example week.</sub>
 
 ---
 
@@ -434,10 +434,12 @@ The full statement is in [docs/PRIVACY.md](docs/PRIVACY.md). To report a vulnera
 
 ## Evidence
 
-The ladders, quality tables and prices come from public benchmarks, Anthropic's documentation and
-practitioner reports, with sources, in
-[reports/Claude models by task and effort.md](reports/Claude%20models%20by%20task%20and%20effort.md).
-The data is dated (`DATA_AS_OF` in [core/models.ts](core/models.ts)), and ModelMancer warns once
+The ladders, quality tables and prices come from Anthropic's documentation and announcements (for
+example [Optimizing for cost and intelligence](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence)),
+independent leaderboards such as [Artificial Analysis](https://artificialanalysis.ai),
+[Vals AI](https://www.vals.ai) and [ARC Prize](https://arcprize.org), benchmarks such as SWE-bench Pro
+and Terminal-Bench, and practitioner reports. What each effort step buys on Anthropic's own coding
+benchmark is shown on [modelmancer.dev/how](https://modelmancer.dev/how#evidence). The data is dated (`DATA_AS_OF` in [core/models.ts](core/models.ts)), and ModelMancer warns once
 it is more than 90 days old.
 
 ## FAQ

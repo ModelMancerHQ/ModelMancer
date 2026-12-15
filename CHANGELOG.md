@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **README:** a short demo at the top, and the Evidence section names its public sources (its link
+  pointed to a file that is not in this repository).
+
 ## [0.5.10] - 2026-12-14
 
 ### Changed
