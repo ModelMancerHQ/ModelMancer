@@ -5,6 +5,28 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-15
+
+### Fixed
+- **"thanks, the page is blank" no longer counts as a success.** Such messages already ran at the right effort,
+  but the finished task was learned from as if it had gone well. Only clear praise or a clear go-ahead counts
+  now; a message that is not sure teaches nothing. In every tool.
+- **More test results are read right**: `dotnet test`, PHPUnit and Xcode, `! npm test` (its exit code says the
+  opposite), an exit code the command prints itself, Go's compiler errors, crashes, and a check that never ran
+  because its folder is missing. Failure words a passing test prints no longer count.
+- **A failure behind a good count is seen**: a second runner's result, a crash, a wrapper's error. And a check
+  that passes no longer makes good one that failed in the same command.
+- **Good helper reports are no longer flagged** for words about something else ("the job ran out of time at
+  src/worker.ts:30"), and German reports are read. A report that is done but for a part it names is kept.
+- **The weekly limit's risk has a figure for people who use the week up in a day or less.**
+- German requests to run the tests or the linter ("lass die Tests laufen") are routine steps, and "how long
+  does a migration take" is a question of its own, not one about progress.
+
+### Changed
+- A permanent test set of several hundred messages in English and German: work at too low an effort fails the
+  build.
+- The session engine, the adapters' engine and the message reader are split into files by topic.
+
 ## [0.8.0] - 2026-12-15
 
 ### Added

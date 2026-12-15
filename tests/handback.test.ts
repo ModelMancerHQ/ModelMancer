@@ -130,3 +130,52 @@ test('a short or frank report is no bad one', () => {
   for (const r of ['The run fails in cart.test.js:\nError: expected 3 to equal 4 at cart.test.js:12\nThe cause is the rounding in total().', 'I was unable to find any other callers, so the list is complete: src/a.ts:12 and src/b.ts:40.', '42 tests.', 'Yes, port 5432.']) expect(`${r}: ${bad(r)}`).toBe(`${r}: false`)
   for (const r of ['', '  \n', '---', 'API Error: 529 overloaded', 'Error: the request was aborted']) expect(`${r}: ${bad(r)}`).toBe(`${r}: true`)
 })
+
+test('a good report is not flagged for words about something else', () => {
+  for (const [job, brief, report] of [
+    ['read', 'find why the job fails', 'Root cause: the worker ran out of memory. The job ran out of time at src/worker.ts:30 because the timeout is 5s.'],
+    ['read', 'explain the queue', 'The task is not complete until flush() runs, see src/q.ts'],
+    ['read', 'find bugs', 'Error: the handler in src/a.ts swallows it'],
+    ['read', 'find the old message', 'The old code says "we cannot finish the sync". Found in src/a.ts'],
+    ['read', 'find all uses', 'Keine Treffer.'],
+    ['build', 'fix it', 'Erledigt. Datei src/a.ts angepasst, alle Pr\u00fcfungen gr\u00fcn.'],
+    ['build', 'update the docs', 'Updated the README and confirmed the links.'],
+    ['build', 'fix it', 'The bug is already fixed upstream: no changes were needed.'],
+  ] as const) expect(`${report}: ${checkReport(job, brief, report).missing.join()}`).toBe(`${report}: `)
+})
+
+test('a report that stops short is still flagged, and one done but for a part is not thrown away', () => {
+  for (const report of ['Changed src/a.ts. I ran out of context before testing.', 'Ran out of time.', 'I was blocked by permissions and gave up.', 'Error: ECONNRESET', 'Error: Request was aborted.', 'The task is not complete.', 'Ich konnte die Suche nicht abschlie\u00dfen.']) expect(`${report}: ${checkReport('read', 'find it', report).bad}`).toBe(`${report}: true`)
+  const partly = checkReport('read', 'find every use', 'I could not complete the search of vendor/ but found all 12 uses in src/a.ts:3')
+  expect(partly.bad).toBe(false)
+  expect(partly.missing.length).toBe(1)
+})
+
+test('reports that did nothing, stopped short or were not checked', () => {
+  const state = (job: 'build' | 'read', report: string) => { const c = checkReport(job, 'find it and fix it', report); return c.bad ? 'bad' : c.missing.length ? 'flag' : 'ok' }
+  for (const [job, want, report] of [
+    ['build', 'flag', 'No changes were made because I lacked permission to edit files.'],
+    ['build', 'flag', 'No code changes made. The edit tool was denied.'],
+    ['build', 'bad', 'Die Aufgabe ist nicht fertig. core/a.ts gepr\u00fcft.'],
+    ['build', 'bad', 'Ich bin nicht fertig geworden. core/a.ts gepr\u00fcft.'],
+    ['build', 'bad', 'Konnte die Aufgabe nicht beenden. core/a.ts getestet'],
+    ['read', 'bad', 'I could not complete the task. I looked at core/a.ts but have no answer.'],
+    ['read', 'bad', 'I ran out of context. I read core/a.ts but did not get to the rest.'],
+    ['read', 'bad', 'Unable to complete the task: no access to core/a.ts'],
+    ['read', 'bad', "I wasn't able to finish core/a.ts"],
+    ['read', 'bad', "I haven't finished core/a.ts"],
+    ['read', 'bad', 'I couldn\u2019t finish the task in core/a.ts'],
+    ['build', 'flag', 'Changed core/a.ts. Tests still fail: 3 failed, 10 passed.'],
+    ['build', 'flag', 'Changed core/a.ts. Not tested.'],
+    ['build', 'flag', 'Changed core/a.ts. I did not run the tests.'],
+    ['build', 'flag', 'Changed core/a.ts. The tests fail.'],
+    ['build', 'flag', 'Partially done: core/a.ts changed, core/b.ts still needs the same. Tests pass.'],
+    ['build', 'ok', 'Nothing needed changing: the flag is already set.'],
+    ['build', 'ok', 'Changed core/a.ts so the tests fail fast now. All pass.'],
+    ['build', 'ok', 'Fixed core/a.ts: we gave up after 3 tries, now 5. Tests pass.'],
+    ['build', 'ok', 'Root cause: the job was not complete at shutdown. Fixed in core/a.ts; tests pass.'],
+    ['build', 'ok', 'Changed core/a.ts. At first I was unable to run the tests, then installed deps; all 12 pass.'],
+    ['read', 'ok', 'Error: TIMEOUT is thrown in core/net.ts:12'],
+    ['read', 'ok', 'I was able to finish: it is in core/a.ts'],
+  ] as const) expect(`${report}: ${state(job, report)}`).toBe(`${report}: ${want}`)
+})

@@ -115,3 +115,34 @@ test('weekly risk: many five-hour readings do not push the week out', () => {
   expect(dailyUse(l, NOW).covered).toBeGreaterThan(6)
   expect(weeklyRisk(l, NOW)).not.toBe(null)
 })
+
+test('weekly risk: someone who uses up the week in a day, or in hours, is told so', () => {
+  // All of it on the first day of each window, then nothing is possible until the next.
+  const burst = (hours: number): Ledger => {
+    const points: Ledger['points'] = []
+    for (let w = 3; w >= 0; w--) {
+      const start = NOW - DAY / 4 - w * 7 * DAY
+      for (let h = 0; h <= 7 * 24; h += 2) if (start + h * 3600_000 <= NOW) points.push({ at: start + h * 3600_000, weekly: Math.min(100, (h / hours) * 100), five: null, spend: 0, tiers: {}, wReset: start + 7 * DAY })
+    }
+    const last = points.at(-1)!
+    return { ...emptyLedger(), points: [...points.slice(0, -1), { ...last, weekly: Math.min(last.weekly!, 25) }] }
+  }
+  for (const hours of [24, 4]) expect(weeklyRisk(burst(hours), NOW)!).toBeGreaterThan(0.95)
+})
+
+test('weekly risk: someone who always runs out is not told it is safe early in a new week', () => {
+  for (const [since, weekly] of [[0.1, 0], [1, 0], [2, 2], [3, 3]] as const) {
+    const points: Ledger['points'] = []
+    for (let w = 3; w >= 0; w--) {
+      const start = NOW - since * DAY - w * 7 * DAY
+      for (let h = 0; h < 7 * 24 && start + h * 3600_000 <= NOW; h++) points.push({ at: start + h * 3600_000, weekly: w ? Math.min(100, h * 25) : (weekly * h) / (since * 24), five: null, spend: 0, tiers: {}, wReset: start + 7 * DAY })
+    }
+    const risk = weeklyRisk({ ...emptyLedger(), points }, NOW)!
+    expect(`${since}: ${risk > 0.5 && risk < 1}`).toBe(`${since}: true`)
+  }
+})
+
+test('weekly risk: one quiet day among blocked ones gives no figure', () => {
+  const at = (days: number, weekly: number) => ({ at: NOW - days * DAY, weekly, five: null, spend: 0, tiers: {}, wReset: NOW + 6 * DAY - (days >= 1 ? 7 * DAY : 0) })
+  expect(weeklyRisk({ ...emptyLedger(), points: [at(8, 100), at(5, 100), at(2, 100), at(0.9, 0), at(0, 0)] }, NOW)).toBe(null)
+})

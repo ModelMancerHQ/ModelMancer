@@ -17,6 +17,10 @@ const word = (list: string) =>
 /** In order: phrases before the words in them. */
 const WORDS: [RegExp, string][] = (
   [
+    // A routine step, from beginning to end (with more behind it, the verb is read further down).
+    ['^\\s*(?:bitte |jetzt |dann )*(?:lass~|führ~)(?: bitte| mal| jetzt| nochmals?| alle| die| meine)* (?:unit-?|integrations-?)? ?tests?(?: bitte| mal| jetzt| nochmals?| alle)* (?:laufen|aus)(?=\\s*[.!]*\\s*$|,? und (?:sag~|zeig~) mir (?:das|die) (?:ergebnis~|fehler)\\s*[.!]*\\s*$)', 'run the tests'],
+    ['^\\s*(?:bitte |jetzt |dann )*lass~(?: bitte| mal| jetzt| nochmal)* den linter(?: bitte| mal| nochmal)* laufen(?=\\s*[.!]*\\s*$)', 'run the linter'],
+    ['(?<=^run the tests,? )und (?:sag~|zeig~) mir (?:das|die) (?:ergebnis~|fehler)(?=\\s*[.!]*\\s*$)', 'and show me the results'],
     // What a message is
     ['(?:geht|funktioniert|klappt|läuft|tut) (?:immer noch|noch immer|leider|wieder|jetzt|noch)* ?(?:nicht|nix)', "doesn't work"],
     ['immer noch (?:kaputt|falsch|rot|der (?:gleiche|selbe) fehler)|noch immer (?:kaputt|falsch)', 'still broken'],
@@ -24,7 +28,7 @@ const WORDS: [RegExp, string][] = (
     ['nein|nee|nö|^\\s*ne(?=,)', 'no'],
     ['stimmt (?:so )?nicht|das ist falsch|so nicht', "that's wrong"],
     ['rückgängig(?: machen)?|mach das wieder weg|zurücksetzen|setz~ zurück', 'undo'],
-    ['wie weit (?:bist du|sind wir|ist das)|wie lange (?:noch|dauert)~|(?:bist du|ist das|ist es) (?:schon )?fertig|läuft (?:das|es) noch|stand der dinge|wie ist der stand', 'progress'],
+    ['wie weit (?:bist du|sind wir|ist das)|wie lange (?:noch|dauerts|dauert (?:das|es|dies)(?: noch)?)|(?:bist du|ist das|ist es) (?:schon )?fertig|läuft (?:das|es) noch|stand der dinge|wie ist der stand', 'progress'],
     ['danke(?:schön)?|vielen dank|dankeschön', 'thanks'],
     ['sehr gut|gut gemacht|wunderbar|prima|perfekt|läuft jetzt|funktioniert jetzt|geht jetzt', 'great'],
     ['^\\s*(?:jawohl|jep|genau|einverstanden|in ordnung|klingt gut|sieht gut aus|leg los|mach das(?=[\\s.!]*$)|nur zu|gerne?|passt so)', 'ok'],

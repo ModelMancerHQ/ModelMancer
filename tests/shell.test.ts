@@ -3,6 +3,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { checkKey, checkRuns, isFlaky, nextStep, outputVerdict } from '../core/failures'
+import { commandSignals } from '../core/session'
 import { allCommands, bareWords, gitVerb, shellCommands, shellWrites } from '../core/shell'
 
 const verdicts = (cmd: string, failed: boolean, out = '') => checkRuns(cmd, failed, out).map((r) => `${r.key}:${r.passed}`)
@@ -147,4 +148,55 @@ test('a run with one failing part is no pass, whatever its count of tests says',
 
 test('words a passing program prints do not make its run a failed one', () => {
   for (const said of ['FAIL safe mode on', '3 errors', 'cancelled 3 orders']) expect(`${said}: ${outputVerdict(`${said}\nTest Suites: 4 passed, 4 total\nTests:       9 passed, 9 total`)}`).toBe(`${said}: true`)
+})
+
+test('more ways a check says how it went', () => {
+  const passed = (command: string, failed: boolean, out: string) => checkRuns(command, failed, out).at(-1)!.passed
+  for (const [command, failed, out, want] of [
+    ['dotnet test | tail', false, 'Passed!  - Failed:     0, Passed:     5, Skipped:     0, Total:     5', true],
+    ['dotnet test | tail', false, 'Failed!  - Failed:     2, Passed:     3, Skipped:     0, Total:     5', false],
+    ['! npm test', false, 'Tests: 1 failed, 2 passed, 3 total', false],
+    ['! npm test', false, '', false],
+    ['! npm test', true, '', true],
+    ['if ! npm test; then echo broken; fi', false, 'Tests: 1 failed, 2 passed, 3 total\nbroken', false],
+    ['npm test; echo "exit: $?"', false, 'exit: 1', false],
+    ['npx tsc --noEmit; echo "exit: $?"', false, 'exit: 0', true],
+    ['npm test | tail; echo "exit: $?"', false, 'exit: 0', null],
+    ['cd nope && npm test', true, 'cd: no such file or directory: nope', null],
+    ['go vet ./... | tail', false, '# example.com/a\n./a.go:5:2: undefined: foo', false],
+    ['npx vitest run | tail', false, 'No test files found, exiting with code 1', false],
+    ['npm test | tail', false, 'Tests:       9 passed, 9 total\nzsh: segmentation fault  npm test', false],
+    ['vendor/bin/phpunit | tail', false, 'OK, but there were issues!\nTests: 5, Assertions: 10, Warnings: 1.', true],
+    ['npm run build | tail', false, '\u2713 built in 1.2s', true],
+    ['npm run build | tail', false, '\u2713 Compiled successfully', true],
+    ['npm run build | tail', false, '\u2713 Compiled successfully\nFailed to compile.', false],
+  ] as const) expect(`${command} ${out}: ${passed(command, failed, out)}`).toBe(`${command} ${out}: ${want}`)
+  for (const said of ['    FAIL ./cache.json stale', '    Command failed with exit code 1 (expected)', '   2 problems (1 fixed)']) expect(`${said}: ${outputVerdict(`${said}\nTest Suites: 4 passed, 4 total\nTests:       9 passed, 9 total`)}`).toBe(`${said}: true`)
+})
+
+test('each printed exit code goes to its own check', () => {
+  const runs = (command: string, out: string) => checkRuns(command, false, out).map((r) => r.passed)
+  expect(runs('npx tsc --noEmit; echo "tsc exit: $?"; npx eslint src; echo "eslint exit: $?"', 'src/a.ts(1,1): error TS2322: x\ntsc exit: 2\neslint exit: 0')).toEqual([false, true])
+  expect(runs('npm test; echo "exit: $?"; npm run lint; echo "exit: $?"', 'Tests: 2 failed, 10 passed, 12 total\nexit: 1\nexit: 0')).toEqual([false, true])
+  expect(runs('npm test; echo "a exit: $?"; npm run lint; echo "b exit: $?"', 'a exit: 0\nb exit: 1')).toEqual([true, false])
+  expect(runs('npm test; echo "exit: $?"; node run.js', '1 failed\nexit: 1\nprocess finished with exit code 0')).toEqual([false])
+  for (const line of ['echo "EXIT_CODE: $?"', 'echo "exit_code=$?"', 'echo "result: $?"']) expect(runs(`npm test; ${line}`, `12 passed\n${line.slice(6, -1).replace('$?', '1')}`)).toEqual([false])
+  expect(runs('npm test | tail -5; echo "exit: ${PIPESTATUS[0]}"', '12 passed\nexit: 1')).toEqual([false])
+  expect(runs('npm test; code=$?; echo "exit: $code"', '12 passed\nexit: 1')).toEqual([null])
+})
+
+test('a good count or a good first step does not hide a failure behind it', () => {
+  for (const after of ['=== 1 failed, 3 passed in 0.1s ===', 'Found 1 error in 1 file (checked 3 source files)', '  1 failed\n    [chromium] a.spec.ts:3', 'Abort trap: 6', 'Terminated', 'FATAL ERROR: Reached heap limit', '/bin/sh: line 1: 12345 Killed: 9', 'exit status 1', 'error: script "test" exited with code 1', 'gmake: *** [test] Error 1', 'lerna ERR! x', 'INTERNALERROR> x', 'ERROR: Coverage failure: total of 70 is less than fail-under=90', '  py311: FAIL code 1', 'error: doctest failed', 'ESLint found too many warnings (maximum: 0).', '1 uncaught exception', 'error: Uncaught (in promise) x', '2 interrupted', '3 did not run', '\u2714 10 passed, 2 failed', 'not ok 2 b'])
+    for (const before of ['\u2139 fail 0', 'Tests:       9 passed, 9 total', ' 0 fail', '12 passed']) expect(`${before} / ${after}: ${outputVerdict(`${before}\n${after}`)}`).toBe(`${before} / ${after}: false`)
+  expect(outputVerdict('12 pass\r\n 0 fail\r\n 1 error\r\n')).toBe(false)
+  expect(outputVerdict('FAIL src/b.test.ts (5.123 s, 120 MB heap size)\nTests:       12 passed, 12 total')).toBe(false)
+  for (const after of ['Linting and checking validity of types ...\n./a.tsx:3:5\nType error: x', 'Error occurred prerendering page "/x".', '> Build error occurred', 'Next.js build worker exited with code: 1', '5:3  Error: x is unused', 'Error: ENOENT\nNode.js v22.1.0', 'RollupError: Could not resolve'])
+    for (const before of ['\u2713 Compiled successfully in 2s', '\u2713 built in 1.2s']) expect(`${after}: ${outputVerdict(`${before}\n${after}`) === true}`).toBe(`${after}: false`)
+  for (const good of ['b ... ok (5ms)\nprints 1 failed\nok | 2 passed | 0 failed (10ms)', 'Error: 3 failed\n Test Files  2 passed (2)\n      Tests  9 passed (9)', 'ok 1 a\nnot ok 2 b # TODO later\n# pass 1\n# fail 0']) expect(`${good}: ${outputVerdict(good)}`).toBe(`${good}: true`)
+})
+
+test('a check that passes does not make good one that failed in the same line', () => {
+  const ended = (command: string, out: string) => commandSignals({ checksPassedAtEnd: null } as never, command, false, out).checksPassedAtEnd
+  expect(ended('npx tsc --noEmit; echo "tsc exit: $?"; npx eslint src; echo "eslint exit: $?"', 'error TS2322: x\ntsc exit: 2\neslint exit: 0')).toBe(false)
+  expect(ended('npm test; echo "exit: $?"; npm test; echo "exit: $?"', 'exit: 1\nexit: 0')).toBe(true)
 })

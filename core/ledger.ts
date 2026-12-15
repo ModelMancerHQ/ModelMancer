@@ -247,7 +247,8 @@ const FREE_SHARE = 0.25
 /**
  * Weekly-limit points used on each of the last days (24-hour spans back from now, newest first), and how
  * many days the readings cover. Time spent at the limit says nothing about what would have been used: a
- * day partly blocked counts by its free part, one mostly blocked is left out.
+ * day partly blocked counts by its free part. One mostly blocked counts when the limit was reached on it (as
+ * if it had been a quarter free, which is the least it can mean), and is left out when nothing was possible.
  */
 export function dailyUse(l: Ledger, now: number): { days: number[]; covered: number } {
   const pts = l.points.filter((p) => p.weekly !== null && p.at <= now && p.at >= now - LEDGER_DAYS * DAY).sort((a, b) => a.at - b.at)
@@ -271,7 +272,7 @@ export function dailyUse(l: Ledger, now: number): { days: number[]; covered: num
     if (reset) add(start, b.at, b.weekly!)
     else if (b.weekly! > a.weekly!) add(a.at, b.at, b.weekly! - a.weekly!)
   }
-  const days = used.map((u, i) => ({ u, free: 1 - blocked[i]! / DAY })).filter((d) => d.free >= FREE_SHARE).map((d) => d.u / d.free)
+  const days = used.map((u, i) => ({ u, free: 1 - blocked[i]! / DAY })).filter((d) => d.free >= FREE_SHARE || d.u >= 1).map((d) => d.u / Math.max(d.free, FREE_SHARE))
   return { days, covered }
 }
 
@@ -286,26 +287,28 @@ export function weeklyRisk(l: Ledger, now: number): number | null {
   if (!last || last.wReset === undefined || last.wReset <= now || last.wReset - now > 7 * DAY + HOUR) return null
   if (last.weekly! >= 100) return 1
   const { days, covered } = dailyUse(l, now)
-  if (covered < RISK_MIN_DAYS || days.length < RISK_MIN_DAYS / 2) return null
+  // A few quiet days among blocked ones say nothing; a few that used much say how fast it goes.
+  if (covered < RISK_MIN_DAYS || (days.length < RISK_MIN_DAYS / 2 && !days.some((d) => d > 100 / 7))) return null
   // In tenths of a point. The last place holds everything from 100% up.
   const left = Math.ceil((100 - last.weekly!) * 10)
   const ahead = (last.wReset - now) / DAY
   let risk = 0
-  for (const pace of RISK_PACES) {
+  for (const factor of RISK_PACES) {
     let chance = new Float64Array(left + 1)
     chance[0] = 1
     for (let d = 0; d < ahead; d++) {
       const part = Math.min(1, ahead - d)
       const next = new Float64Array(left + 1)
       for (const use of days) {
-        const step = Math.round(use * pace * part * 10)
+        const step = Math.round(use * factor * part * 10)
         for (let i = 0; i <= left; i++) if (chance[i]) next[Math.min(left, i + step)]! += chance[i]! / days.length
       }
       chance = next
     }
     risk += chance[left]! / RISK_PACES.length
   }
-  return Math.min(1, risk)
+  // Certain only once it is reached.
+  return Math.min(0.99, risk)
 }
 
 /** The risk in words: whole steps of 5%, as it is no more exact than that. */

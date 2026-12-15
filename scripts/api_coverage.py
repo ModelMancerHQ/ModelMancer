@@ -24,7 +24,13 @@ INDIRECT: dict[str, str] = {}
 
 
 def exported(path: Path) -> list[str]:
-    return [a or b for a, b in EXPORT.findall(path.read_text(encoding="utf-8"))]
+    names = [a or b for a, b in EXPORT.findall(path.read_text(encoding="utf-8"))]
+    # `session-pick.ts` is a part of `session.ts`: what only its sister files use is no API of its own.
+    whole = path.with_name(path.name.split("-")[0] + ".ts")
+    if "-" not in path.stem or not whole.exists():
+        return names
+    offered = re.findall(rf"^export \{{([^}}]*)\}} from '\./{re.escape(path.stem)}'", whole.read_text(encoding="utf-8"), re.M)
+    return [n for n in names if re.search(rf"\b{n}\b", " ".join(offered))] if offered else names
 
 
 def main() -> int:
