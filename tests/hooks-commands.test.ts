@@ -39,7 +39,7 @@ test('/mancer help: one line per command, grouped, plan and the m: words include
   engine(on)
   await start($)
   const help = await mancer($, 'help')
-  for (const line of ['What it does now', 'Your usage', 'Learning', 'Sharing (off until you say yes)', '  plan [name|unset]', '  forget                     clear what it learned (asks first)', 'm:auto hands it back']) expect(help).toContain(line)
+  for (const line of ['What it does now', 'Your usage', 'Learning', 'Sharing (off until you say yes)', '  plan [name|unset]', '  forget                       clear what it learned (asks first)', 'the model, until m:auto', 'm:fable', 'm:xhigh', 'm:wrong']) expect(help).toContain(line)
   expect(await mancer($, '--help')).toBe(help)
 })
 
@@ -61,7 +61,7 @@ test('/mancer wrong says where a report goes; on, off and observe say what chang
   expect(await mancer($, 'wrong')).toContain('m:wrong opus was needed')
   expect(await mancer($, 'off')).toContain('/mancer on or /mancer observe brings it back')
   expect(await mancer($, 'observe')).toContain('/mancer on lets it pick')
-  expect(await mancer($, 'on')).toContain('m:auto hands it back')
+  expect(await mancer($, 'on')).toContain('that stays until m:auto')
 })
 
 test('the first session on a computer gets the welcome once; later sessions do not', async ($, on) => {
@@ -85,4 +85,28 @@ test('the first session on a computer gets the welcome once; later sessions do n
 test('observe-mode notes say what ModelMancer would do; on-mode notes what it did', () => {
   expect(changeNote({ mode: 'observe' }, 'npm test failed again', 'more effort (Opus high)', 'add effort (Opus high)')).toBe('ModelMancer (watching): npm test failed again; it would add effort (Opus high). /mancer on lets it.')
   expect(changeNote({ mode: 'on' }, 'npm test failed again', 'more effort (Opus high)', 'add effort (Opus high)')).toBe('ModelMancer: npm test failed again → more effort (Opus high)')
+})
+
+test('a model ModelMancer does not know: nothing is changed, and the status line says so', { options: { mode: 'on' } }, async ($, on) => {
+  const lines: string[] = []
+  const sent: string[] = []
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  on('ui.status', (_: any, e: any) => (lines.push(String(e.text ?? e)), { value: undefined }) as any)
+  on('turn.step', async function* (_: any, e: any) {
+    sent.push(`${e.model} ${e.effort}`)
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: { input_tokens: 20, output_tokens: 8, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: e.model } }
+  })
+  await start($)
+  await $.prompt.submit({ text: 'add a database migration for the orders table' } as any)
+  for (const model of ['gpt-5', 'claude-opus-5-5']) {
+    const s = $.turn.step({ turnId: model, index: 0, model, effort: 'medium', messageCount: 1 } as any)
+    for await (const _ of s) {
+      // drain
+    }
+    await $.prompt.submit({ text: 'continue' } as any)
+    if (model === 'gpt-5') expect(lines.at(-1)).toContain("not changing gpt-5 · ModelMancer doesn't know this model")
+    else expect(lines.at(-1)).toContain('Opus')
+  }
+  expect(sent[0]).toBe('gpt-5 medium')
 })

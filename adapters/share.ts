@@ -20,7 +20,7 @@ import { DATA_AS_OF } from '../core/models'
 import { validOutcomes } from '../core/providers'
 import { RELEASE } from '../core/release'
 import { parsePicks, PICKS_FILE, recordPick, type RoutePick, type RoutePicks, weekPicks } from '../core/picks'
-import { claimWeek, cliSharing, parseShared, releaseWeek, SHARED_FILE, type SharedCommunity, setCliConsent, weekFree, withInstall } from '../core/install'
+import { claimWeek, ASK_FILE, cliSharing, heldNo, readSharedText, releaseWeek, SHARED_FILE, type SharedCommunity, setCliConsent, weekFree, withInstall } from '../core/install'
 
 /** The release these counts come from (core/release.ts, as .claude-plugin/plugin.json). */
 export const SHARE_VERSION = RELEASE
@@ -36,28 +36,38 @@ export interface ShareIO {
   write(name: string, text: string): void
   /** A new random install id. */
   newId(): string
+  /** Runs a read-change-write with no other tool or command in between (adapters/store.ts locked). */
+  locked?<T>(name: string, f: () => T): T
 }
+
+const alone = <T>(io: ShareIO, name: string, f: () => T): T => (io.locked ? io.locked(name, f) : f())
 
 export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ ok: boolean }>
 
 /** The shared file, parsed; a missing or broken file is an empty one. */
 export function readShared(io: ShareIO): SharedCommunity {
-  try {
-    return parseShared(JSON.parse(io.read(SHARED_FILE) ?? 'null'))
-  } catch {
-    return parseShared(null)
-  }
+  return heldNo(readSharedText(io.read(SHARED_FILE)).shared, io.read(ASK_FILE))
 }
 
-export function writeShared(io: ShareIO, s: SharedCommunity): void {
-  io.write(SHARED_FILE, `${JSON.stringify(s)}\n`)
+/**
+ * Changes the shared file as it is at that moment (null: leaves it alone), so an answer given meanwhile,
+ * `modelmancer share off` above all, is never written over with an older one. The state after it.
+ */
+function changeShared(io: ShareIO, f: (s: SharedCommunity) => SharedCommunity | null): SharedCommunity {
+  return alone(io, 'community', () => {
+    const s = readShared(io)
+    const next = f(s)
+    if (next) io.write(SHARED_FILE, `${JSON.stringify(next)}\n`)
+    return next ?? s
+  })
 }
 
 /** The shared state with an install id: the one already there (another sender's, adopted), or a new random one, written now. */
 export function ensureInstall(io: ShareIO): SharedCommunity {
-  const r = withInstall(readShared(io), io.newId())
-  if (r.changed) writeShared(io, r.shared)
-  return r.shared
+  return changeShared(io, (s) => {
+    const r = withInstall(s, s.install ?? io.newId())
+    return r.changed ? r.shared : null
+  })
 }
 
 /** The adapters' receipts that ended in the last 7 days. Lines that are not receipts are skipped. */
@@ -104,7 +114,7 @@ export function readPicks(io: ShareIO): RoutePicks {
 export function recordRoutePick(io: ShareIO, pick: RoutePick | null, now: number): boolean {
   try {
     if (!pick || !cliSharing(readShared(io))) return false
-    io.write(PICKS_FILE, `${JSON.stringify(recordPick(readPicks(io), pick, now))}\n`)
+    alone(io, 'route-picks', () => io.write(PICKS_FILE, `${JSON.stringify(recordPick(readPicks(io), pick, now))}\n`))
     return true
   } catch {
     return false
@@ -148,17 +158,23 @@ export async function maybeShare(io: ShareIO, send: Fetch, now: number, rand: ()
     if (!cliSharing(s) || !COMMUNITY_URL) return 'off'
     if (s.cliTried === week) return 'tried'
     if (!weekFree(s, week) || pluginFirst(s, now)) return 'taken'
-    s = { ...ensureInstall(io), cliTried: week }
+    s = ensureInstall(io)
     const body = shareBody(io, s, now, rand)
     if (!hasCounts(body)) {
-      writeShared(io, s)
+      changeShared(io, (x) => ({ ...x, cliTried: week }))
       return 'empty'
     }
-    writeShared(io, claimWeek(s, week, 'cli'))
+    // The last look before sending: the answer, the week and the install id as they are now.
+    let mine = false
+    const at = changeShared(io, (x) => {
+      mine = cliSharing(x) && weekFree(x, week) && x.cliTried !== week && x.install === body.install
+      return mine ? claimWeek({ ...x, cliTried: week }, week, 'cli') : null
+    })
+    if (!mine) return cliSharing(at) ? 'taken' : 'off'
     const res = await send(COMMUNITY_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
     if (res?.ok) return 'sent'
-    // Read again: the plugin may have written meanwhile; give back only this sender's claim.
-    writeShared(io, { ...releaseWeek(readShared(io), week, 'cli'), cliTried: week })
+    // Give back only this sender's claim.
+    changeShared(io, (x) => ({ ...releaseWeek(x, week, 'cli'), cliTried: week }))
     return 'failed'
   } catch {
     return 'failed'
@@ -178,14 +194,15 @@ export const ASK_AFTER = 15
 export const ASK_DAYS = 7
 /** How many times the question is asked at most, a week apart, when it is not answered. */
 export const ASK_TIMES = 2
-/** The tools' own memory of asking (the times shown, the last time, when sharing was turned on). */
-export const ASK_FILE = 'share-asked.json'
+export { ASK_FILE }
 
 export interface AskMemory {
   times: number
   lastAt: number
   /** When `modelmancer share on` was last said (for the status line). */
   onAt?: number
+  /** `modelmancer share off` was said last (core/install.ts heldNo). */
+  off?: true
 }
 
 export function readAsk(io: ShareIO): AskMemory {
@@ -193,7 +210,7 @@ export function readAsk(io: ShareIO): AskMemory {
     const x = JSON.parse(io.read(ASK_FILE) ?? 'null')
     const n = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(Math.floor(v), max) : 0)
     const onAt = n(x?.onAt, 1e15)
-    return { times: n(x?.times, 99), lastAt: n(x?.lastAt, 1e15), ...(onAt ? { onAt } : {}) }
+    return { times: n(x?.times, 99), lastAt: n(x?.lastAt, 1e15), ...(onAt ? { onAt } : {}), ...(x?.off === true ? { off: true as const } : {}) }
   } catch {
     return { times: 0, lastAt: 0 }
   }
@@ -239,8 +256,7 @@ export function shareQuestion(io: ShareIO, x: AskInput, now: number): { text: st
 /** The sharing question was put on the person's screen: remembered (an unanswered one counts toward ASK_TIMES). */
 export function markAsked(io: ShareIO, now: number): void {
   try {
-    const s = readShared(io)
-    writeShared(io, { ...s, cli: { ...s.cli, asked: CONSENT_VERSION } })
+    const s = changeShared(io, (x) => ({ ...x, cli: { ...x.cli, asked: CONSENT_VERSION } }))
     if (s.cli.consent === 'unasked') {
       const m = readAsk(io)
       writeAsk(io, { ...m, times: m.times + 1, lastAt: now })
@@ -267,15 +283,14 @@ function terminalPreview(text: string): string {
 /** `modelmancer share [on|off|preview]`: the answer to print. Nothing is sent from here. */
 export function shareCommand(io: ShareIO, what: 'status' | 'on' | 'off' | 'preview', now: number, rand: () => number = Math.random): string {
   if (what === 'on' || what === 'off') {
-    const s = setCliConsent(what === 'on' ? ensureInstall(io) : readShared(io), what === 'on')
-    writeShared(io, s)
+    if (what === 'on') ensureInstall(io)
     try {
-      const m = readAsk(io)
-      if (what === 'on') writeAsk(io, { ...m, onAt: now })
-      else if (m.onAt) writeAsk(io, { times: m.times, lastAt: m.lastAt })
+      const { times, lastAt } = readAsk(io)
+      writeAsk(io, what === 'on' ? { times, lastAt, onAt: now } : { times, lastAt, off: true })
     } catch {
       // the status then shows no date
     }
+    changeShared(io, (s) => setCliConsent(s, what === 'on'))
     return what === 'on'
       ? 'Thank you. ModelMancer will share its weekly counts from OpenCode, Gemini CLI, the proxy and modelmancer route (the picks it gives for any tool, such as Antigravity or Kiro), at most once a week. See exactly what is sent: modelmancer share preview. Turn it off any time: modelmancer share off.'
       : 'Sharing from the command line is off. Nothing is sent.'

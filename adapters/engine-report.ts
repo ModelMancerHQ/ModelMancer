@@ -6,7 +6,7 @@ import { emptyLearned, type Learned } from '../core/learn'
 import { tierOf } from '../core/models'
 import { PROVIDER_IDS, providerModel, type ProviderOutcomes } from '../core/providers'
 import { learnedLines, receiptText, weekNote, weekReport, weekStart } from '../core/report'
-import { normaliseReceipt, type Receipt } from '../core/session'
+import { type Receipt, soundReceipt } from '../core/session'
 import { currentPicks, modelVerdict, noticeModels as noticeNew, type SeenModels, verdictText } from '../core/verdict'
 import { pickLabel } from '../core/words'
 import type { AdapterReceipt } from './engine-finish'
@@ -41,7 +41,7 @@ export function validReceipt(x: unknown): AdapterReceipt | null {
   if (!num(r.id) || !num(r.endedAt) || !num(r.startedAt) || typeof r.category !== 'string' || typeof r.chosen !== 'string' || !OUTCOME_SET.has(r.outcome)) return null
   if (typeof u !== 'object' || u === null || !['input', 'output', 'cacheRead', 'cacheWrite', 'usd', 'requests'].every((k) => num(u[k]))) return null
   if (!Array.isArray(r.reasons) || !r.reasons.every((w: unknown) => typeof w === 'string')) return null
-  return normaliseReceipt({ rival: null, quotaUsed: null, baseline: '', ...r, escalations: num(r.escalations) ? r.escalations : 0, baselineUsd: num(r.baselineUsd) ? r.baselineUsd : u.usd } as Receipt) as AdapterReceipt
+  return soundReceipt(r) as AdapterReceipt | null
 }
 
 /**
@@ -52,7 +52,7 @@ export function weekText(byTool: Partial<Record<ReportTool, readonly Receipt[]>>
   const start = weekStart(now)
   const out: string[] = []
   for (const tool of only ? [only] : REPORT_TOOLS) {
-    const list = (byTool[tool] ?? []).filter((r) => r.endedAt >= start - 7 * 86400_000)
+    const list = (byTool[tool] ?? []).filter((r) => r.endedAt >= weekStart(now, 1))
     if (!list.length && !only) continue
     const costs = costsOf(tool, list)
     const label = `${TOOL_NAME[tool]} on this machine${costs && NO_COST[tool] ? ` (${ESTIMATED})` : ''}`
@@ -76,7 +76,7 @@ export function receiptsText(list: readonly AdapterReceipt[], count: number, onl
  * from that tool's receipts. The week to keep (null: unchanged) and the note (null: none).
  */
 export function weekNoteFor(tool: ReportTool, receipts: readonly Receipt[], noted: string | null, now: number): { week: string | null; note: string | null } {
-  const week = isoWeek(now)
+  const week = isoWeek(weekStart(now) + 3.5 * 86400_000)
   if (noted === week) return { week: null, note: null }
   const note = weekNote(receipts, now, costsOf(tool, receipts))
   return { week, note: note ? inTool(note, tool) : null }

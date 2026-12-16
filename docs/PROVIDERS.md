@@ -380,8 +380,8 @@ mm() { node ~/ModelMancer/cli/modelmancer.mjs "$@"; }
 `mm route --tool <tool> "<task>"` shows the pick, the reasons and the start line;
 `--format args` prints only the flags; `--format env` and `--format config` print environment
 variables or a settings file where the tool documents them.
-Once a day at most, `mm route` also starts the daily version check in a separate process (the
-version number only; the command never waits). Off with `MODELMANCER_VERSION_CHECK=off`; see
+Once a day at most, `mm route` also starts the daily version check in a separate process (its
+version number and two yes/no flags; the command never waits). Off with `MODELMANCER_VERSION_CHECK=off`; see
 [PRIVACY.md](PRIVACY.md#the-same-check-from-the-command-line-tools).
 
 ### Antigravity CLI (`agy`)

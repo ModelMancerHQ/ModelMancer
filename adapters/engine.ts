@@ -24,7 +24,7 @@
 // records or logs contains prompt text, keys or headers.
 
 import { replan } from '../cli/route'
-import { kindOf, ownWords, parseOverrides, readTask } from '../core/classify'
+import { kindOf, ownWords, parseOverrides, unknownOverride, readTask } from '../core/classify'
 import { features, judgeOutcome, wrongDirection } from '../core/learn'
 import { EFFORTS, type Tier } from '../core/models'
 import { nothingShown, type Shown, showNote } from '../core/notices'
@@ -139,6 +139,8 @@ export function onUserText(c0: Conversation, text: string | null, st0: Settings,
     c.lastPromptAt = now
     const { overrides, rest } = parseOverrides(text)
     let task = c.task
+    const typo = unknownOverride(rest, overrides.length > 0)
+    if (typo) c = { ...c, notes: [...(c.notes ?? []), typo].slice(-10) }
     for (const o of overrides) {
       if (o.kind === 'tier') {
         // A stronger role asked for in the middle of a task: the pick was too weak for it.
@@ -269,7 +271,7 @@ function followUp(c: Conversation, words: string, st: Settings, now: number, pre
   const taskPick = task ? toPick(task.result, s) : null
   const messagePick = toPick(r.result, s)
   const learn = t.pick.learn ? { learn: t.pick.learn } : {}
-  const notes = [...(c.notes ?? []), ...r.notes].slice(-10)
+  const notes = [...(c.notes ?? []), ...r.notes.filter((n) => !c.notes?.includes(n))].slice(-10)
   return {
     ...c,
     task: { ...t, kept: r.kept, ...(taskPick ? { pick: { ...taskPick, ...learn } } : {}) },

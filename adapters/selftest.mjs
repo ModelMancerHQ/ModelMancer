@@ -6,8 +6,8 @@
 //
 //   node adapters/selftest.mjs
 
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -508,6 +508,58 @@ export default async function (api) {
     assert.equal(v.stdout.trim(), manifest)
   }
   assert.equal(cli(['-v']).stdout.trim(), manifest)
+}
+
+// ---- Shared files: parallel commands lose nothing, and a damaged file is kept beside the new one
+{
+  const dir = mkdtempSync(join(tmpdir(), 'mm-shared-'))
+  const env = { ...process.env, MODELMANCER_HOME: dir }
+  const cli = join(here, '..', 'cli', 'modelmancer.mjs')
+  const record = () => new Promise((ok) => spawn(process.execPath, [cli, 'record', '--provider', 'openai', '--model', 'gpt-6.2-sol', '--effort', 'high', '--category', 'coding', 'success'], { env, stdio: 'ignore' }).on('close', ok))
+  assert.deepEqual(await Promise.all(Array.from({ length: 12 }, record)), Array(12).fill(0))
+  const held = () => JSON.parse(readFileSync(join(dir, 'outcomes.json'), 'utf8')).cells['openai/gpt-6.2-sol/high'].coding.success
+  // Older outcomes count a little less (0.97 each): twelve of them, none lost.
+  assert.ok(Math.abs(held() - (1 - 0.97 ** 12) / 0.03) < 0.001)
+  writeFileSync(join(dir, 'outcomes.json'), '{"version":1,"cells":{')
+  await record()
+  assert.equal(held(), 1)
+  assert.equal(readFileSync(join(dir, 'outcomes.json.bad'), 'utf8'), '{"version":1,"cells":{')
+  // Damaged again: the first copy stays. And a lock whose process is gone holds nobody up, nor lets anybody write over another.
+  writeFileSync(join(dir, 'outcomes.json'), '{"second')
+  const ended = spawnSync(process.execPath, ['-e', '']).pid
+  writeFileSync(join(dir, 'outcomes.lock'), String(ended))
+  await Promise.all(Array.from({ length: 8 }, record))
+  assert.ok(Math.abs(held() - (1 - 0.97 ** 8) / 0.03) < 0.001)
+  assert.equal(readFileSync(join(dir, 'outcomes.json.bad'), 'utf8'), '{"version":1,"cells":{')
+  assert.equal(readFileSync(join(dir, 'outcomes.json.bad.2'), 'utf8'), '{"second')
+  // A last line cut short by a crash costs that line only.
+  writeFileSync(join(dir, 'opencode-receipts.jsonl'), '{"id":1}\n{"id":2,"cut')
+  store.writeReceipt({ tool: 'opencode', id: 3 }, dir)
+  store.writeReceipt({ tool: 'opencode', id: 4 }, dir)
+  assert.deepEqual(readFileSync(join(dir, 'opencode-receipts.jsonl'), 'utf8').split('\n').map((l) => l.slice(0, 7)), ['{"id":1', '{"id":2', '{"tool"', '{"tool"', ''])
+  assert.ok(!readdirSync(dir).some((f) => /\.(lock|tmp)$/.test(f)))
+  // The reader closes first (| head): no error text.
+  const piped = spawnSync('/bin/sh', ['-c', `"${process.execPath}" "${cli}" help | head -1`], { encoding: 'utf8', env })
+  assert.equal(piped.stderr, '')
+  rmSync(dir, { recursive: true, force: true })
+}
+
+// ---- Gemini CLI: an extension copied without its engine says so, once a session
+{
+  const dir = mkdtempSync(join(tmpdir(), 'mm-copied-'))
+  copyFileSync(join(here, 'gemini-cli', 'hook.mjs'), join(dir, 'hook.mjs'))
+  const run = (event, id = 'c') => {
+    const r = spawnSync(process.execPath, [join(dir, 'hook.mjs')], { input: JSON.stringify({ session_id: id, hook_event_name: event }), encoding: 'utf8', env: { ...process.env, MODELMANCER_HOME: dir } })
+    assert.equal(r.status, 0)
+    return JSON.parse(r.stdout)
+  }
+  assert.deepEqual(run('BeforeModel'), {})
+  assert.match(run('BeforeAgent').systemMessage, /^ModelMancer is not working here: its engine is not in .*gemini extensions link/)
+  assert.deepEqual(run('BeforeAgent'), {})
+  // Two sessions at once: each hears it once.
+  assert.ok(run('BeforeAgent', 'd').systemMessage)
+  assert.deepEqual([run('BeforeAgent'), run('BeforeAgent', 'd'), run('BeforeAgent')], [{}, {}, {}])
+  rmSync(dir, { recursive: true, force: true })
 }
 
 process.stdout.write(`modelmancer adapters self-test: ok (${files.length} files checked)\n`)

@@ -452,8 +452,10 @@ export function readPlan(files: readonly LogFile[], since: number, caps: { maxFi
   return { reads, leftOut: inWindow.length - reads.length, cappedFiles: inWindow.length > maxFiles && reads.length >= maxFiles, cappedBytes }
 }
 
-/** The arguments of `/mancer replay`: `all` for every project (default: this one) and a day window (default 30, at most 90). */
-export function replayArgs(args: readonly string[]): { all: boolean; days: number } {
+/** The arguments of `/mancer replay`: `all` for every project (default: this one) and a day window (default 30, at most 90); `bad`: the first word that is neither. */
+export function replayArgs(args: readonly string[]): { all: boolean; days: number; bad?: string } {
+  const bad = args.find((a) => !/^(all|everywhere|projects|days?|[1-9]\d{0,4}d?)$/i.test(a))
+  if (bad !== undefined) return { all: false, days: REPLAY_DAYS, bad: bad.slice(0, 40) }
   const all = args.some((a) => /^(all|everywhere|projects)$/i.test(a))
   const n = args.map((a) => Number.parseInt(a, 10)).find((x) => Number.isFinite(x) && x > 0)
   return { all, days: Math.min(REPLAY_MAX_DAYS, Math.max(1, n ?? REPLAY_DAYS)) }

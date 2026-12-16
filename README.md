@@ -54,8 +54,8 @@ flowchart LR
   O --> L
 ```
 
-- **Rules, not a model.** Classification is fast, local and deterministic. An optional
-  [second opinion](#settings) asks a small model about each new task. It is off until you say yes.
+- **Rules, not a model.** Classification is fast, local and deterministic. Optionally
+  a [small model reads each new task](#settings) too. That is off until you say yes.
 - **Quality first.** Never goes below your own model in the main conversation. Effort changes per
   message. Models change mostly at task boundaries, so the prompt cache survives. Within a task, a
   switch happens only for a reason (an escalation or a risky file), and at most once.
@@ -112,7 +112,7 @@ Three prompts to see what it does. Watch the status line and `/mancer receipt`:
 
 ModelMancer runs as a Claude Code hooks module (`hooks/`, TypeScript read by Claude Code
 itself): no shell scripts, no binaries, and no network requests apart from the daily version check
-(the version number only; you can turn it off) unless you switch on an optional feature.
+(its version number and two yes/no flags; you can turn it off) unless you switch on an optional feature.
 
 ## Features
 
@@ -134,7 +134,7 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 | **Asks once to switch on** | In observe mode, after 10 tasks where its pick would have differed from your setting, a row above the prompt says for how many it would have picked a lighter setting or more care, with **Turn on** and **Keep watching**. Shown only while Claude is not working; at most once a day and three times in all; never after you choose observe or off yourself. |
 | **Weekly report** | `/mancer week`: this week and last on this machine. What tasks cost against your own setting, where more care was chosen, what fixing earlier cheaper work cost (taken off the saving), how tasks went, where tokens went, and one tip. On the first session of a week, a one-line summary of last week. ModelMancer Pro adds every machine, six months of trends and CSV. |
 | **Fit check and forecast** | *"This task should need about 4–7% of your weekly limit; you have 9% left."* Predicts the work, not the prompt: task size from your words, the repository and Claude's own plan; cost per turn including context size. Blends in what your most similar finished tasks cost once you have a few. Your share of the limit is measured across all your sessions on the computer, so parallel windows don't inflate it, and the ranges recalibrate after every task (`/mancer fit` shows how the last 30 did). Corrects itself as the task runs, warns once if a task outgrows its estimate, and forecasts when your limit runs out. After a week of readings, `/mancer forecast` also gives the risk of that in percent. |
-| **Status line** | `this request: Opus high · data migration`: what this request runs on, and up to two reasons. Claude Code labels the line with the plugin name, and its own model picker beside it keeps showing your setting, which ModelMancer does not change. When the pick is the same as your setting the line reads `this request: Opus medium, your setting`; the desktop app shortens the line, so there it begins with the model; in observe mode, `would use Opus high`. Between messages in a long conversation it adds until when the prompt cache holds, `· cache until 14:32` (`statusCache`). Optionally adds the task's estimated cost, `· ~$0.40` (`statusCost`). |
+| **Status line** | `this request: Opus high · data migration`: what this request runs on, and up to two reasons. Claude Code labels the line with the plugin name, and its own model picker beside it keeps showing your setting, which ModelMancer does not change. When the pick is the same as your setting the line reads `this request: Opus medium, your setting`; the desktop app shortens the line, so there it begins with the model; in observe mode, `would use Opus high`. Between messages in a long conversation it adds until when the prompt cache holds, `· cache until 14:32` (`statusCache`). Optionally adds the task's estimated cost, `· task ~$0.40` (`statusCost`). |
 | **Receipts** | `/mancer receipt` shows what each task cost, which model it used and why. Turns under 8 requests are marked short and not learned from. |
 | **Learns from you** | Moves its starting point per repository and kind of work based on how tasks went, and learns your vocabulary from your corrections. It starts work cheaper only after [trying it](#trials-of-a-cheaper-start) on single tasks, and never below safety floors. ModelMancer Pro adds a deeper learner: it learns start levels per task size, helper models, escalation, splitting, estimate accuracy and risky folders. ModelMancer applies its advice only within the same safety floors, and the rules for that are in this repository ([core/advice.ts](core/advice.ts)). |
 | **Community learning** | Opt-in: pooled, noise-protected counts tune the defaults for everyone, and, where at least 30 installs contributed, feed research on which model and effort is good enough for which work. [Details](docs/PRIVACY.md#community-learning). |
@@ -149,9 +149,9 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 | Override | Effect |
 |---|---|
 | `m:fable` `m:opus` `m:sonnet` `m:haiku` | Pin a model until `m:auto` |
-| `m:low` … `m:max` | Pin an effort level |
+| `m:low` `m:medium` `m:high` `m:xhigh` `m:max` | Pin an effort level until `m:auto` |
 | `m:auto` | Clear pins |
-| `m:on` `m:observe` `m:off` | Change the mode |
+| `m:on` `m:observe` `m:off` | Change the mode for this session |
 | `m:wrong <note>` | Tell ModelMancer it picked badly: it learns, and drafts an anonymous report you can file |
 | `m:good` · `m:bad [reason]` | Rate the current task. Reasons: `too weak`, `cost too much`, `misunderstood`, `broke something` (for 👎); `quality`, `value` (for 👍) |
 
@@ -161,7 +161,7 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 |---|---|
 | `status`, `why` | Current pick and the reasons (also `/mancer` alone) |
 | `receipt [n]` | The last *n* finished tasks on this computer (3 unless you say, at most 20): cost, model, outcome; for a task it only watched, what its pick would have cost |
-| `week` | This week and last: cost against your own setting, outcomes, where tokens went |
+| `week` | This week and last, Monday to Sunday in your time zone: cost against your own setting, outcomes, where tokens went |
 | `replay [all] [days]` | What it would have picked in your past conversations against what ran, with the estimated cost difference ([details](#see-what-it-would-have-picked)) |
 | `forecast` | When your 5-hour and weekly limits run out at the current pace |
 | `reading [on\|off]` | Whether a small model reads each new task to see what kind of work it is; turn it on or off |
@@ -174,7 +174,8 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 | `share [on\|off\|preview\|reset]` | Community learning: where it stands, with the full wording when you have not answered; yes, no, the exact data (`preview`), a new install id |
 | `help` | Every command, one line each, grouped |
 | `handoff` | Claude writes a summary to continue from in a new conversation |
-| `on` · `observe` · `off` | Change the mode for this session |
+| `on` · `observe` · `off` | Change the mode, for this session and new ones |
+| `version` | Your version, the latest one, and whether the daily check is on |
 
 ### See what it would have picked
 
@@ -233,10 +234,11 @@ Change them in `/config` under ModelMancer.
 | `stretch` | `auto` | `auto` starts routine work one step cheaper near a subscription limit that would run out before it resets; `on`; `off` |
 | `feedback` | on | The 👍/👎 row after tasks that changed files |
 | `statusLine` | on | Shows the current pick |
-| `statusCost` | **off** | Adds the task's estimated cost at API prices to the status line (`· ~$0.40`), only when there is an estimate |
+| `statusCost` | **off** | Adds the task's estimated cost at API prices to the status line (`· task ~$0.40`), only when there is an estimate |
 | `secondOpinion` | **off** | Asks a small model (through your own Claude connection) what kind of work each new task is. At most 60 calls per session. ModelMancer asks you about it once, after a few tasks whose words did not say; `/mancer reading on` or `off` sets it any time |
 | `community` | `ask` | `ask` asks in the row above the prompt after a week and 15 tasks (at most twice); `share` opts in; `off` never shares. When the wording of the question changes, nothing is sent until you say yes again |
 | `statusCache` | on | In a conversation of 100k tokens or more, shows between messages until when the prompt cache holds (`· cache until 14:32`), and afterwards that it expired. A message before then reads the conversation at the cheap cached price |
+| `versionCheck` | on | Asks modelmancer.dev once a day whether a newer version is out; only the version number and two yes/no flags go out ([details](docs/PRIVACY.md)) |
 | `trials` | on | Tries cheaper starts for routine work that keeps going well, and keeps them only if they hold up. On mode only; [details](#trials-of-a-cheaper-start). Off: work never starts cheaper because of past results or an add-on's advice |
 
 ### Trials of a cheaper start
@@ -274,7 +276,8 @@ Commit this to a repository to apply rules for everyone working in it:
 }
 ```
 
-Invalid entries are ignored with a warning, never an error.
+Invalid entries are ignored with a warning, never an error. The same goes for a setting that holds a value it
+does not take: ModelMancer says so at the start of a session, and which value applies instead.
 
 With ModelMancer Team, admins can also set rules on the team dashboard: per path, at least a model
 and effort, a review before commit, or a higher risk; and an effort floor per kind of work. Pro
@@ -308,8 +311,9 @@ GPT-6 models, a Gemini session among Gemini models), and learns per provider fro
 
 All of them start in observe mode (they report what they would pick and change nothing) until you
 switch them on, and keep receipts in `~/.modelmancer/` without prompt text. They send nothing but
-the daily version check (the version number only; `MODELMANCER_VERSION_CHECK=off` turns it off)
-unless you turn on sharing or the second opinion.
+the daily version check (its version number and two yes/no flags; `MODELMANCER_VERSION_CHECK=off` turns it off)
+unless you turn on sharing or reading with a small model. The proxy too only watches until
+`modelmancer on`, or a start with `--on`.
 What each tool allows, with sources, is in [docs/MIDSESSION.md](docs/MIDSESSION.md).
 
 ### The command
@@ -331,7 +335,7 @@ lists the commands, and `modelmancer <command> --help` explains one.
 ```text
 Opus high (claude-opus-5-5)
   security · large task
-  size: says "entire"
+  size: you wrote "entire"
   about $1.40–$5.54 at API prices, 30–90 requests
   start: claude --model claude-opus-5-5 --effort high
   reminder: for this security-sensitive change: validate all inputs, keep secrets out of code and logs, check who is allowed to do what, and add a test for the failure path.
@@ -342,7 +346,7 @@ mind, or paste them with the task. Team rules and learning from an add-on (`MODE
 
 | Option | |
 |---|---|
-| `--provider` | Claude by who serves it (`anthropic`, `bedrock`, `vertex`, `foundry`, `mantle`, `gateway`; detected from the same variables Claude Code uses), or another provider: `openai`, `google`, `xai`, `mistral`, `deepseek`, `qwen` |
+| `--provider` | Claude by who serves it (`anthropic`, `bedrock`, `vertex`, `foundry`, `mantle`, `aws-platform`, `gateway`; detected from the same variables Claude Code uses), or another provider: `openai`, `google`, `xai`, `mistral`, `deepseek`, `qwen` |
 | `--tool` | The tool to start: `claude` (default), `codex` (default for OpenAI), `agy`, `copilot`, `aider`, `cline`, `kiro`, `opencode` |
 | `--format` | `text` (default), `args` (the tool's flags, e.g. `claude $(… --format args "…")`), `env`, `config` (where the tool documents them), `json` |
 | `--floor` | The lowest model allowed; other vendors' models by role, such as `sol` or `neon` |
@@ -448,8 +452,8 @@ it is more than 90 days old.
 
 ## FAQ
 
-**Does it make extra model calls?** Not by default. The optional second opinion does, at most 60
-small calls per session, one for each new task.
+**Does it make extra model calls?** Not by default. Reading each new task with a small model does, once you
+say yes: at most 60 small calls per session, one for each new task.
 
 **Will it pick a weaker model than mine?** Not in the main conversation. Helper agents doing
 read-only work (searching, summarizing) may use a smaller model, unless you set their model yourself.

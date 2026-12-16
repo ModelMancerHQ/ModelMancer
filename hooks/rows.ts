@@ -148,7 +148,7 @@ export async function keepMode($: any, mode: Mode): Promise<Kept> {
 }
 
 const MODE_NOW: Record<'on' | 'observe' | 'off', string> = {
-  on: 'ModelMancer is on: it picks the model and effort for each task. Override a task with m:opus, m:sonnet or m:high; m:auto hands it back.',
+  on: 'ModelMancer is on: it picks the model and effort for each task. Start a message with m:opus, m:sonnet or m:high to choose yourself; that stays until m:auto.',
   observe: 'ModelMancer is watching: the status line shows what it would pick, and nothing is changed. /mancer on lets it pick.',
   off: 'ModelMancer is off: your own model and effort run, and nothing is shown. /mancer on or /mancer observe brings it back.',
 }

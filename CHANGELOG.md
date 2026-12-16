@@ -5,6 +5,41 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-16
+
+### Changed
+- **The proxy watches until you switch it on**, like every other tool: `modelmancer on`, or a start with `--on`.
+  Before, it applied its picks from the first request.
+- **One cost per task, by name.** The status line (`task ~$0.40`), `/mancer status` and `/mancer fit` give the same
+  figure, which follows the task as it runs; the next best pick is compared in percent.
+- **Weeks start on Monday in your own time zone**, not at midnight UTC. All times use the 24-hour clock.
+- **Less at the start of a session**: one piece of news at a time, and shorter notices and status lines.
+- Help says how long `m:opus` and the like last (until `m:auto`), and lists every model and effort level.
+- What was called second opinion in some places and reading in others is now "reading with a small model".
+  The setting keeps its name.
+
+### Fixed
+- **Test results and helper reports are read right more often**: a check whose output went only to a file, a passing
+  Go or Python run whose log mentions errors, and helper reports in unusual words. What is unclear still counts as unclear,
+  and a formatter or build that failed before the tests passed still counts as failed.
+- A failed task in OpenCode, Gemini CLI or the proxy no longer leads to less effort on the same model next time.
+- **Damaged files are kept, not overwritten.** A stored receipt with missing parts is repaired, a damaged file in
+  `~/.modelmancer` is kept beside the new one as `.bad`, and several tools writing at once no longer drop each
+  other's records.
+- `modelmancer share off` while the weekly counts are being sent stays off.
+- **OpenCode, Gemini CLI and the proxy say why they changed nothing**: no usable model, a model that is not
+  switched on, a broken setup, a port in use, a request that is too large.
+- **Words it does not know are named instead of ignored**: `m:opsu`, `/mancer replay al`, a setting with a value it
+  does not take, a wrong model in `neverAuto`. `--option=value` works everywhere.
+- A limit that is used up says so; it no longer "lasts until it resets". Plans are taken as they are printed ("Max 5x").
+- A tool that closes the connection early no longer counts as a network failure or an oversized request in the proxy.
+- In the proxy, a request that asks for the model `modelmancer` is picked for even while it watches, and only that
+  request: the tool's other requests keep their own model.
+- The tip to start fresh sessions appears only when conversations really are long.
+
+### Added
+- `versionCheck` in the settings table and the welcome note; the plugin file names the two addresses it can reach.
+
 ## [0.8.1] - 2026-12-15
 
 ### Fixed

@@ -48,7 +48,7 @@ test('the welcome note says what it does and how to let it pick (on: how to over
   expect(w).toContain('/mancer on lets it pick')
   expect(w).not.toContain('m:auto')
   expect(welcomeNote('on', 'MODELMANCER_MODE=on', 'modelmancer receipt')).toContain('modelmancer receipt shows why')
-  expect(welcomeNote('on', 'MODELMANCER_MODE=on', 'modelmancer receipt')).toContain('m:auto hands it back')
+  expect(welcomeNote('on', 'MODELMANCER_MODE=on', 'modelmancer receipt')).toContain('that stays until m:auto')
   // Every point of the consent of record is in the lead: what is sent, what it is not, who uses it, deletion, never sold.
   for (const point of ['anonymous weekly counts', 'never', 'research', 'published reports', 'paid insights', '26 weeks', 'never sold']) {
     expect(SHARE_LEAD).toContain(point)

@@ -147,7 +147,10 @@ test('a run with one failing part is no pass, whatever its count of tests says',
 })
 
 test('words a passing program prints do not make its run a failed one', () => {
-  for (const said of ['FAIL safe mode on', '3 errors', 'cancelled 3 orders']) expect(`${said}: ${outputVerdict(`${said}\nTest Suites: 4 passed, 4 total\nTests:       9 passed, 9 total`)}`).toBe(`${said}: true`)
+  const read = (said: string) => outputVerdict(`${said}\nTest Suites: 4 passed, 4 total\nTests:       9 passed, 9 total`)
+  for (const said of ['FAIL safe mode on', 'found 3 errors in the form', 'cancelled 3 orders']) expect(`${said}: ${read(said)}`).toBe(`${said}: true`)
+  // A compiler sums up like this too: not a failure, and not a success either.
+  expect(read('3 errors')).toBeNull()
 })
 
 test('more ways a check says how it went', () => {
@@ -171,7 +174,7 @@ test('more ways a check says how it went', () => {
     ['npm run build | tail', false, '\u2713 Compiled successfully', true],
     ['npm run build | tail', false, '\u2713 Compiled successfully\nFailed to compile.', false],
   ] as const) expect(`${command} ${out}: ${passed(command, failed, out)}`).toBe(`${command} ${out}: ${want}`)
-  for (const said of ['    FAIL ./cache.json stale', '    Command failed with exit code 1 (expected)', '   2 problems (1 fixed)']) expect(`${said}: ${outputVerdict(`${said}\nTest Suites: 4 passed, 4 total\nTests:       9 passed, 9 total`)}`).toBe(`${said}: true`)
+  for (const said of ['    FAIL ./cache.json stale', '   2 problems (1 fixed)']) expect(`${said}: ${outputVerdict(`${said}\nTest Suites: 4 passed, 4 total\nTests:       9 passed, 9 total`)}`).toBe(`${said}: true`)
 })
 
 test('each printed exit code goes to its own check', () => {
@@ -199,4 +202,120 @@ test('a check that passes does not make good one that failed in the same line', 
   const ended = (command: string, out: string) => commandSignals({ checksPassedAtEnd: null } as never, command, false, out).checksPassedAtEnd
   expect(ended('npx tsc --noEmit; echo "tsc exit: $?"; npx eslint src; echo "eslint exit: $?"', 'error TS2322: x\ntsc exit: 2\neslint exit: 0')).toBe(false)
   expect(ended('npm test; echo "exit: $?"; npm test; echo "exit: $?"', 'exit: 1\nexit: 0')).toBe(true)
+})
+
+test('a check whose output went to a file is not judged by what another command prints', () => {
+  const one = (command: string, out: string, failed = false) => checkRuns(command, failed, out).at(-1)!.passed
+  for (const [command, out] of [
+    ['npm test > out.log 2>&1; git log --oneline -3', 'abc make 3 tests pass'], ['npm test > out.log 2>&1; git log --oneline -3', 'abc fix 2 failing tests'], ['npm test &> out.log; tail -3 other.log', 'Tests: 12 passed'],
+    ['npm test > /dev/null; cat README.md', '12 passed'], ['bash -c "npm test" > out.log; git log', '3 passed'],
+  ] as const) expect(`${command} ${out}: ${one(command, out)}`).toBe(`${command} ${out}: null`)
+  expect(one('npm test > out.log 2>&1; tail -3 out.log', 'Tests:       9 passed, 9 total')).toBe(true)
+  expect(one('npm test > out.log 2>&1; tail -3 out.log', 'Tests:       1 failed, 9 total')).toBe(false)
+  expect(one('npm test > out.log 2>&1 && echo OK || echo FAILED', 'FAILED')).toBe(false)
+  expect(one('npm test 2> err.log; echo done', '2 failed')).toBe(false)
+  expect(one('npm test > out.log 2>&1', '')).toBe(true)
+  expect(one('npm test > out.log 2>&1', '', true)).toBe(false)
+})
+
+test("errors in a passing run's log are not its result; another check's are", () => {
+  for (const good of ['handled 2 errors in the queue\nok  \tx\t0.1s', 'ERROR:root:1 failed\nRan 1 test in 0.1s\n\nOK', 'ERROR:root:2 failed to connect\n=== 3 passed in 0.1s ===', 'warning: 2 errors suppressed\ntest result: ok. 3 passed; 0 failed', 'Warning: 2 errors suppressed\n  12 passing (30ms)']) {
+    expect(`${good}: ${outputVerdict(good)}`).toBe(`${good}: true`)
+    expect(checkRuns('make lint | tail; make test | tail', false, good).some((r) => r.passed === true)).toBe(false)
+  }
+  for (const bad of ['ok  \tx\t0.1s\n3 errors found', 'ok  \tx\t0.1s\nFAIL\ty\t0.2s', 'Ran 2 tests in 0.1s\n\nFAILED (failures=1)', '=== 1 failed, 2 passed in 0.1s ===', '  12 passing (30ms)\n  1 failing', 'Found 2 errors.\n=== 3 passed in 0.1s ===', 'panic: x\nFAIL\tx\t0.1s\nok  \ty\t0.1s']) expect(`${bad}: ${outputVerdict(bad)}`).toBe(`${bad}: false`)
+})
+
+test('a step that failed before the tests passed is not hidden by their good last word', () => {
+  const one = (command: string, out: string) => checkRuns(command, false, out)[0]!.passed
+  const pytest = '============================== 12 passed in 0.31s =============================='
+  for (const [command, out] of [
+    ['nox 2>&1 | tail -40', `nox > black --check .\nwould reformat src/a.py\nnox > Session format failed.\n${pytest}`],
+    ['npm run check | tail', '[warn] Code style issues found in the above file. Run Prettier with --write to fix.\n\n  10 passing (20ms)\n'],
+    ['make test | tail', 'error: could not compile `a` (lib)\ntest result: ok. 5 passed; 0 failed; 0 ignored'],
+    ['make check | tail', 'BUILD FAILED\ntest result: ok. 5 passed; 0 failed; 0 ignored'],
+    ['make test | tail', 'Failed!  - Failed:     1, Passed:     4\n=== 3 passed in 0.1s ==='],
+  ] as const) expect(`${out}: ${one(command, out)}`).toBe(`${out}: false`)
+  // What may be a log's or a wrapper's word is never read as passed.
+  for (const [command, out] of [
+    ['npm run check | tail', '1 failed, 4 passed in 0.10s\n============ 3 passed in 0.11s ============='],
+    ['make check | tail', '2 errors\nok  \tx\t0.1s'], ['make check | tail', '3 errors, 0 warnings, 0 informations\n=== 3 passed in 0.1s ==='],
+    ['npm run check | tail', '  10 passing (20ms)\n\nERROR: "format" exited with 1.'],
+    ['just test | tail', `${pytest}\nerror: Recipe \`check\` failed on line 4 with exit code 1`],
+    ['task test | tail', `${pytest}\ntask: Failed to run task "test": exit status 1`],
+    ['go test ./... | tail', 'panic: boom\nok  \tx\t0.1s'],
+  ] as const) expect(`${out}: ${one(command, out)}`).toBe(`${out}: null`)
+})
+
+test('output that ends in a file is not read off the screen, however it gets there', () => {
+  const said = (command: string, out = 'All checks passed!\n') => checkRuns(command, false, out).map((r) => r.passed)
+  for (const c of [
+    'pytest -q 2>&1 | tail -40 > test.log; ruff check .', 'pytest -q 2>&1 | tee test.log > /dev/null; ruff check .', 'pytest -q >& test.log; ruff check .', 'pytest -q |& tail > test.log; ruff check .',
+    '(pytest -q) > test.log 2>&1; ruff check .', '{ pytest -q; } > test.log 2>&1; ruff check .', '(cd web; pytest -q) 2>&1 | tail > t.log; ruff check .', 'for d in a b; do pytest $d; done > t.log 2>&1; ruff check .',
+    'bash -c "pytest -q" > test.log 2>&1; ruff check .',
+  ]) expect(`${c}: ${said(c).join()}`).toBe(`${c}: ,true`)
+  // Read back, under any spelling of its name.
+  for (const c of ['npm test > ./out.log 2>&1; tail out.log', 'npm test > "$LOG" 2>&1; tail "${LOG}"', 'npm test 2>&1 | tee out.log > /dev/null; tail out.log', 'npm test 2>&1 | tee out.log', '(npm test 2>&1) | tail']) {
+    expect(`${c}: ${said(c, 'Tests:       9 passed, 9 total')}`).toBe(`${c}: true`)
+    expect(`${c}: ${said(c, 'Tests:       1 failed, 9 total')}`).toBe(`${c}: false`)
+  }
+  // Jest writes to standard error: with only the standard output gone, its failure is on the screen.
+  expect(said('npx jest > /dev/null; echo done', 'Tests:       1 failed, 5 passed, 6 total\ndone')).toEqual([false])
+  expect(said('npx jest > /dev/null 2>&1; echo done', 'Tests:       1 failed, 5 passed, 6 total\ndone')).toEqual([null])
+  expect(said('npx jest > /dev/null; ruff check .; echo', 'Found 2 errors.')[0]).toBe(null)
+  expect(shellCommands('npm test 2>&1 | tail').map((c) => c.away)).toEqual([undefined, undefined])
+  expect(shellCommands('npm test 2>&1 > out.log')[0]!.away).toEqual({ files: ['out.log'], errors: false })
+  expect(shellCommands('echo no >&2')[0]!.away).toBeUndefined()
+})
+
+test('a clean count of tests does not hide what failed around them', () => {
+  const one = (out: string) => checkRuns('npm run check 2>&1 | tail -30', false, out)[0]!.passed
+  const good = {
+    jest: 'Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\nTime:        0.5 s\nRan all test suites.',
+    vitest: ' Test Files  1 passed (1)\n      Tests  3 passed (3)\n   Duration  300ms',
+    node: 'ℹ tests 12\nℹ pass 12\nℹ fail 0\nℹ cancelled 0\nℹ duration_ms 40',
+    pytest: '=== 12 passed in 0.31s ===', go: 'ok  \tx\t0.1s\n?   \texample.com/failure\t[no test files]',
+  }
+  for (const [name, t] of Object.entries(good)) {
+    expect(`${name}: ${one(t)}`).toBe(`${name}: true`)
+    for (const bad of ['[warn] Code style issues found in 2 files. Run Prettier with --write to fix.', 'would reformat src/a.py', 'Would reformat: a.py', 'error: could not compile `a` (lib)', 'BUILD FAILED']) expect(`${name}, ${bad}: ${one(`${bad}\n\n${t}`)}`).toBe(`${name}, ${bad}: false`)
+    for (const bad of [
+      '2 errors, 0 warnings, 0 informations', '1 error in 0.10s', 'src/a.py:1:1: F401 `os` imported but unused', 'ERROR: /r/a.py Imports are incorrectly sorted and/or formatted.', 'cc1: error: unrecognized option', 'sh: ruff: command not found',
+      'ruff.....................................................................Failed\n- hook id: ruff\n- exit code: 1',
+    ]) expect(`${name}, ${bad}: ${one(`${bad}\n\n${t}`)}`).toBe(`${name}, ${bad}: null`)
+    for (const bad of ['error: Recipe `check` failed on line 4 with exit code 1', 'task: Failed to run task "test": exit status 1', 'ERROR: "lint" exited with 1.', 'src/a.py:1:1: F401 `os` imported but unused']) expect(`${name}, then ${bad}: ${one(`${t}\n${bad}`)}`).toBe(`${name}, then ${bad}: null`)
+    // A log's own words are no result.
+    for (const log of ['Failed to load cache, using defaults', '  Failed to connect, retrying in 1s', '  failed login is refused', 'Failed: 0']) expect(`${name}, ${log}: ${one(`${log}\n\n${t}`)}`).toBe(`${name}, ${log}: true`)
+  }
+  expect(one(`${good.jest}\n✖  1/3 targets failed`)).not.toBe(true)
+  // Two checks in one output: the clean count is the tests', not the linter's.
+  expect(checkRuns('npm run lint | tail; npm test | tail', false, `[warn] Code style issues found in 2 files.\n${good.jest}`).some((r) => r.passed)).toBe(false)
+})
+
+test('a group counts as its last command: its exit code, its redirect, what follows it', () => {
+  const run = (command: string, failed: boolean, out = '') => checkRuns(command, failed, out).map((r) => r.passed)
+  for (const c of ['(cd web && npm test) > /dev/null', '(cd web && npm test) > /dev/null 2>&1', '{ npm test; } > /dev/null', '(npm test)', '(npm test) > t.log && echo ok']) expect(`${c}: ${run(c, false)}`).toBe(`${c}: true`)
+  expect(run('(cd web && npm test) > /dev/null 2>&1', true)).toEqual([false])
+  for (const [out, passed] of [['exit 0', true], ['exit 1', false]] as const) expect(run('(pytest -q) > /dev/null 2>&1; echo "exit $?"', false, out)).toEqual([passed])
+  for (const c of ['(pytest -q) > t.log 2>&1', '{ pytest -q; } > t.log 2>&1', '(cd web && npm test) > /dev/null 2>&1']) for (const [out, passed] of [['OK', true], ['FAILED', false]] as const) expect(`${c} ${out}: ${run(`${c} && echo OK || echo FAILED`, false, out)}`).toBe(`${c} ${out}: ${passed}`)
+  expect(run('(npm test) || true', false, '')).toEqual([null])
+  // Groups inside loops and the other way round.
+  for (const c of [
+    'for x in a b; do if [ -d $x ]; then pytest $x; fi; done > t.log 2>&1; ruff check .', '(for x in a; do pytest $x; done) > t.log 2>&1; ruff check .', '{ if true; then pytest; fi; } > t.log 2>&1; ruff check .',
+    'case $x in a) pytest;; esac > t.log 2>&1; ruff check .', '((pytest)) > t.log 2>&1; ruff check .',
+  ]) expect(`${c}: ${run(c, false, 'All checks passed!')}`).toBe(`${c}: ,true`)
+  expect(shellWrites('echo hi >& 2').files).toEqual([])
+  expect(shellWrites('(echo hi) > a.txt').files).toEqual(['a.txt'])
+  expect(shellWrites('{ echo a; echo b; } > b.txt; echo c').files).toEqual(['b.txt'])
+})
+
+test('a crash of another program in the same line is not the check failing', () => {
+  const run = (command: string, out: string) => checkRuns(command, false, out).map((r) => r.passed)
+  const crash = 'TypeError: x is not a function\n    at a.mjs:3:1\n\nNode.js v26.15.0'
+  expect(run('claude plugin validate . 2>&1 | grep passed; node tool.mjs 2>&1 | tail -1', '\u2714 Validation passed\nNode.js v26.15.0')).toEqual([null])
+  expect(run('python3 edit.py; npm test | tail -3', 'Traceback (most recent call last):\n  File "edit.py", line 3\nKeyError: 1\n 12 pass\n 0 fail')).toEqual([null])
+  // With no other program, the crash is the check's own; and a failure it names itself stays one.
+  expect(run('npm test | tail -20', `12 passing (20ms)\n${crash}`)).toEqual([false])
+  expect(run('npm test | tail -20; node tool.mjs', `Tests: 1 failed, 2 passed, 3 total\n${crash}`)).toEqual([false])
+  expect(run('npm test | tail -20; node tool.mjs', crash)).toEqual([false])
 })

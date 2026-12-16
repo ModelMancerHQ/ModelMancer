@@ -11,6 +11,7 @@
 // Old evidence fades (decay), so the learners follow new habits and new models.
 
 import type { Category } from './models'
+import { kindName } from './words'
 
 // ---------------------------------------------------------------------------------------------
 // Outcomes
@@ -413,8 +414,8 @@ export function describeLearned(l: Learned, repo?: string): string[] {
     const [r, c] = key.split('|')
     if (repo && r !== repo) continue
     const total = Object.values(s.byShift).reduce((n, e) => n + e.n, 0)
-    if (s.shift !== 0) out.push(`${c} in ${r}: starts ${Math.abs(s.shift)} ${Math.abs(s.shift) === 1 ? 'level' : 'levels'} ${s.shift > 0 ? 'higher' : 'lower'} (${s.why})`)
-    else if (total >= 3) out.push(`${c} in ${r}: default start, ${Math.round(total)} tasks seen`)
+    if (s.shift !== 0) out.push(`${kindName(c ?? '')} in ${r}: starts ${Math.abs(s.shift)} ${Math.abs(s.shift) === 1 ? 'level' : 'levels'} ${s.shift > 0 ? 'higher' : 'lower'} (${s.why})`)
+    else if (total >= 3) out.push(`${kindName(c ?? '')} in ${r}: usual start, ${Math.round(total)} tasks seen`)
   }
   if (l.vocabUpdates) out.push(`vocabulary: learned from ${l.vocabUpdates} ${l.vocabUpdates === 1 ? 'correction' : 'corrections'}`)
   return out.length ? out : ['nothing learned yet']

@@ -20,7 +20,7 @@ import { diffId, needsReview, reviewRequest } from '../core/review'
 import { areaTerms } from '../core/scope'
 import { appHandoff, applied, commandFiles, contextAdvice, feedbackThanks, fitCheck, fitUpdate, freshNudge, levelOf, noteLift, noteRan, noteStartFit, nudgeAfterTask, onAgentSpawn, onClear, onCommand, onCopy, onFileChange, onHelperId, onHelperReport, onHelperStart, onHelperUsage, onMainResponse, onMainTool, onPlanTool, onPrompt, onReviewHeld, recordQuota, withCacheInfo, withImporters } from '../core/session'
 import { mancerCommand } from './command'
-import { available, change, type Ctx, env, live, log, MAX_ERRORS, modelId, newCtx, now, optionsOf, safe } from './context'
+import { available, change, type Ctx, env, live, log, MAX_ERRORS, modelId, newCtx, now, optionsNote, optionsOf, safe } from './context'
 import { agentModel, helperStep, POLICY_ID, policyFallback, sentRender } from './helpers'
 import { checkCost, importers, learnRework, logReading, logSpend, recordFinished, settleCommits, trackedFiles } from './learning'
 import { atRest, greet, show, toast, updatePathNow, working } from './notices'
@@ -104,6 +104,7 @@ function fileChanged($: any, c: Ctx, path: string): string[] {
 
 export const register: Register = (on, options) => {
   const c = newCtx(optionsOf(options))
+  c.settingsNote = optionsNote(options)
   live.c = c
   /** The session start has read what was stored. */
   let started = false
@@ -164,7 +165,7 @@ export const register: Register = (on, options) => {
         c.teamPaths = parsed.pathRules
         c.teamWarnings = parsed.warnings
       }
-      await $.command.register({ name: 'mancer', description: 'ModelMancer: status, receipt, week, forecast, plan, share and more (/mancer help lists them)', argumentHint: '[help|status|reading|receipt|week|forecast|fit|plan|stretch|replay|learned|verdict|share|forget|on|off|observe|handoff|log|export|wrong|version]' }).catch(() => {})
+      await $.command.register({ name: 'mancer', description: 'ModelMancer: status, receipt, week, forecast, plan, share and more (/mancer help lists them)', argumentHint: '[help|status|on|observe|off|week|receipt|fit|forecast|…]' }).catch(() => {})
       show($, c)
       await settleCommits($, c).catch(() => {})
       await syncInstall($, c).catch(() => {})
@@ -306,8 +307,12 @@ export const register: Register = (on, options) => {
     if (!e.agentId && c.s.mode !== 'off' && c.errors < MAX_ERRORS) {
       try {
         const own = tierOf(e.model)
+        if (!own && typeof e.model === 'string' && e.model && c.s.otherModel !== e.model) {
+          c.s = { ...c.s, otherModel: e.model }
+          show($, c)
+        }
         if (own) {
-          c.s = { ...c.s, baseTier: own, baseEffort: typeof e.effort === 'string' ? e.effort : null }
+          c.s = { ...c.s, otherModel: null, baseTier: own, baseEffort: typeof e.effort === 'string' ? e.effort : null }
           const a = applied(c.s, env(c))
           if (a && c.s.mode === 'on') {
             const ran = { tier: a.tier, effort: typeof e.effort === 'number' ? ('max' as const) : c.held ?? a.effort }

@@ -264,3 +264,22 @@ test('the service keeps a contribution whose only problem is a model it does not
   expect(Object.keys(kept.providers ?? {})).toEqual(Object.keys(ok.providers ?? {}))
   expect(withoutUnknownModels('x')).toBe('x')
 })
+
+test('failures never lead to less effort on the same model', () => {
+  const failing = times(15, emptyOutcomes(), (o) => recordProviderOutcome(o, 'openai', 'gpt-6.2-sol', 'high', 'debugging', 'failure'))
+  for (const need of [quality('debugging', 'opus', 'high'), quality('debugging', 'sonnet', 'medium')])
+    for (const balancedEffort of ['medium', 'high'] as const) {
+      const p = pickFor({ provider: 'openai', category: 'debugging', need, balancedEffort, local: failing })!
+      expect(p.model.id === 'gpt-6.2-sol' && ['low', 'medium', 'high'].includes(p.effort)).toBe(false)
+    }
+})
+
+test('where every effort of the strongest model has failed, its highest stays', () => {
+  for (const provider of PROVIDER_IDS) {
+    let o = emptyOutcomes()
+    for (const m of PROVIDER_TABLES[provider].models) for (const e of m.efforts) o = times(14, o, (x) => recordProviderOutcome(x, provider, m.id, e, 'security', 'failure'))
+    const p = pickFor({ provider, category: 'security', need: 60, local: o, hard: true })!
+    const tried = p.candidates.filter((c) => c.model.id === p.model.id).map((c) => EFFORTS.indexOf(c.effort as never))
+    expect(`${provider}: ${EFFORTS.indexOf(p.effort as never)}`).toBe(`${provider}: ${Math.max(...tried)}`)
+  }
+})

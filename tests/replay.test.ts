@@ -226,7 +226,9 @@ test('readPlan and replayArgs: window, newest first, caps on conversations and b
   expect(replayArgs([])).toEqual({ all: false, days: 30 })
   expect(replayArgs(['all', '60'])).toEqual({ all: true, days: 60 })
   expect(replayArgs(['365'])).toEqual({ all: false, days: 90 })
-  expect(replayArgs(['0', 'x'])).toEqual({ all: false, days: 30 })
+  expect(replayArgs(['0', 'x']).bad).toBe('0')
+  expect(replayArgs(['all', 'x']).bad).toBe('x')
+  expect(replayArgs(['14', 'days'])).toEqual({ all: false, days: 14 })
   expect(projectFolderName('/Users/me/my.repo')).toBe('-Users-me-my-repo')
 })
 

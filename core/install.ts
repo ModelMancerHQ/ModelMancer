@@ -67,6 +67,34 @@ export function parseShared(x: unknown): SharedCommunity {
 }
 
 /**
+ * The tools' own memory of asking (adapters/share.ts). The plugin never writes it, so a "share off" is
+ * kept here too (`off`): should the plugin write community.json at that very moment, the no still holds.
+ */
+export const ASK_FILE = 'share-asked.json'
+export function heldNo(s: SharedCommunity, asked: string | null): SharedCommunity {
+  try {
+    return s.cli.consent === 'yes' && JSON.parse(asked ?? 'null')?.off === true ? setCliConsent(s, false) : s
+  } catch {
+    return s
+  }
+}
+
+/**
+ * The shared file's text, as both senders read it. `damaged`: there is a file and it holds no JSON;
+ * the install id is kept where it can still be read, so this computer is not counted as a new one,
+ * and the weeks already sent, so none is sent twice.
+ * An answer to the sharing question is not: it is asked again.
+ */
+export function readSharedText(text: string | null): { shared: SharedCommunity; damaged: boolean } {
+  try {
+    return { shared: parseShared(JSON.parse(text ?? 'null')), damaged: false }
+  } catch {
+    const sent = Object.fromEntries([...(text ?? '').matchAll(/"(\d{4}-W\d{2})"\s*:\s*"(claude-code|cli)"/g)].map((m) => [m[1], m[2]]))
+    return { shared: parseShared({ install: text?.match(/"install"\s*:\s*"([^"]{1,80})"/)?.[1], sent }), damaged: true }
+  }
+}
+
+/**
  * The install id to use: the shared file's where it has one (adopted), else this sender's own, which is
  * then written to the file (`changed`). An own id that is not well formed is never written.
  */

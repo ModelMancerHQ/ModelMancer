@@ -166,7 +166,7 @@ const req = (path: string, body: unknown, headers: Record<string, string> = {}):
 function proxyWith(opts: Partial<ProxyOptions> = {}) {
   const logs: string[] = []
   const receipts: Receipt[] = []
-  const p = createProxy({ ...DEFAULT_PROXY, ...opts }, REPO, { log: (l) => logs.push(l), onReceipt: (r) => receipts.push(r), now: () => NOW })
+  const p = createProxy({ ...DEFAULT_PROXY, mode: 'on', ...opts }, REPO, { log: (l) => logs.push(l), onReceipt: (r) => receipts.push(r), now: () => NOW })
   return { p, logs, receipts }
 }
 
@@ -370,7 +370,7 @@ test('Gemini: other models and paths pass through; observe changes nothing; outc
   expect(out.headers['x-modelmancer']).toContain('would use gemini-')
   // m:bad after enough requests: an outcome record for Google's model, tagged with the proxy.
   const records: any[] = []
-  const rp = createProxy({ ...DEFAULT_PROXY }, REPO, { log: () => {}, onReceipt: () => {}, onRecord: (r) => records.push(r), now: () => NOW })
+  const rp = createProxy({ ...DEFAULT_PROXY, mode: 'on' }, REPO, { log: () => {}, onReceipt: () => {}, onRecord: (r) => records.push(r), now: () => NOW })
   const up3 = fakeUpstream()
   for (let i = 0; i < 9; i++) await rp.handle(req('/v1beta/models/gemini-4-neon:generateContent', other), up3.send, sink())
   await rp.handle(req('/v1beta/models/gemini-4-neon:generateContent', { contents: [...other.contents, { role: 'model', parts: [{ text: 'done' }] }, { role: 'user', parts: [{ text: 'm:bad too weak' }] }] }), up3.send, sink())
@@ -542,4 +542,36 @@ test('proxy helper requests: marked with x-modelmancer-parent, a helper\'s pick,
   p.flush()
   expect(receipts.length).toBe(1)
   expect(receipts[0]!.usage.requests).toBe(3)
+})
+
+test('while watching, a tool that leaves the model to ModelMancer still gets one; a big upload is passed on', async () => {
+  const { p, receipts } = proxyWith({ mode: 'observe' })
+  const up = fakeUpstream()
+  await p.handle(req('/v1/chat/completions', { model: 'modelmancer', messages: [{ role: 'user', content: 'rename the variable count to total' }] }, { expect: '100-continue' }), up.send, sink())
+  expect(String(up.seen[0]!.body.model)).toMatch(/^gpt-6/)
+  expect(up.seen[0]!.headers.expect).toBeUndefined()
+  await p.handle(req('/v1/chat/completions', { model: 'gpt-6.2-sol', messages: [{ role: 'user', content: 'add a retry to the http client' }] }), up.send, sink())
+  expect(up.seen[1]!.body.model).toBe('gpt-6.2-sol')
+  expect(up.seen[1]!.body.reasoning_effort).toBeUndefined()
+  p.flush()
+  expect(receipts.map((r) => !!(r as any).observe)).toEqual([false, true])
+})
+
+test('a request that leaves the model to ModelMancer decides for itself only', async () => {
+  const { p, receipts } = proxyWith({ mode: 'observe' })
+  const up = fakeUpstream()
+  const ask = (model: string, text: string, headers: Record<string, string> = {}) => p.handle(req('/v1/chat/completions', { model, messages: [{ role: 'user', content: text }] }, { session_id: 's1', ...headers }), up.send, sink())
+  await ask('gpt-6.1-terra', 'debug why the login test fails with a 500 in src/auth/session.ts')
+  // A helper of it, and then a message of its own, leave the choice to ModelMancer; the next request does not.
+  await ask('modelmancer', 'list every file that imports the session store', { session_id: 'h1', 'x-modelmancer-parent': 's1' })
+  await ask('gpt-6.1-terra', 'debug why the login test fails with a 500 in src/auth/session.ts')
+  await ask('modelmancer', 'write unit tests for the date parser in src/date.ts')
+  await ask('gpt-6.1-terra', 'find the race condition that drops jobs in src/queue.ts')
+  const sent = up.seen.map((x) => String(x.body.model))
+  expect([sent[0], sent[2], sent[4]]).toEqual(['gpt-6.1-terra', 'gpt-6.1-terra', 'gpt-6.1-terra'])
+  expect(sent[1]).not.toBe('modelmancer')
+  expect(sent[3]).not.toBe('modelmancer')
+  p.flush()
+  // Only the task that ran on the picks from its first request to its last counts as one.
+  expect(receipts.map((r: any) => !!r.observe)).toEqual([true, false, true])
 })

@@ -124,8 +124,8 @@ ModelMancer itself checks no license and ships no add-on; `.modelmancer.json` in
 ## The proxy
 
 ```bash
-node proxy/modelmancer-proxy.mjs                 # applies its picks from the start; http://127.0.0.1:4141, receipts in ~/.modelmancer/
-node proxy/modelmancer-proxy.mjs --observe       # report picks only, change nothing
+node proxy/modelmancer-proxy.mjs                 # watches: reports its picks, changes nothing; http://127.0.0.1:4141, receipts in ~/.modelmancer/
+node proxy/modelmancer-proxy.mjs --on            # applies them (modelmancer on does too)
 node proxy/modelmancer-proxy.mjs --help
 ```
 
@@ -180,7 +180,7 @@ What it does with each request:
   include prompt text, keys or headers. At a new task in a long conversation, the log also carries the
   Claude Code plugin's advice: start an unrelated task in a new conversation (from 150k tokens), or
   keep it smaller (from 180k).
-- **Checks for a newer version once a day** (at start and every 6 hours): the version number only, as
+- **Checks for a newer version once a day** (at start and every 6 hours): its version number and two yes/no flags only, as
   the Claude Code plugin's check; a newer version is logged once. Off with `MODELMANCER_VERSION_CHECK=off`
   ([PRIVACY.md](PRIVACY.md#the-same-check-from-the-command-line-tools)).
 - **Shares only if you turned it on** (`modelmancer share on`): the weekly counts, checked at start

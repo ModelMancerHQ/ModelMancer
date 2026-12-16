@@ -8,7 +8,7 @@ import type { ReplaySummary } from './replay'
 import type { Fit, Forecast, Receipt, State } from './session'
 import { type Rates, riskWords } from './ledger'
 import { isShortTurn, taskCost } from './estimate'
-import { AT_API_PRICES, cap, kindLabel, OUTCOME_WORDS, pctWords, pickLabel, plural, usd } from './words'
+import { aboutUsd, AT_API_PRICES, cap, kindLabel, kindName, localTime, OUTCOME_WORDS, pctText, pctWords, pickLabel, plural, usd, weekdayTime } from './words'
 
 const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 
@@ -21,6 +21,24 @@ export interface LogEntry {
   /** How many times in a row this same line happened (absent: once). */
   n?: number
 }
+
+/** What a log line is about, in words: its stored event names are for the code. */
+const LOG_WORDS: Record<string, string> = { step: 'request', second: 'reading', agent: 'helper', brief: 'helper', rework: 'fixed again', nudge: 'tip', wrong: 'your report', community: 'sharing', policy: 'delegation' }
+
+/** The last lines of the decision log, as /mancer log shows them. */
+export function logText(log: readonly LogEntry[], count = 25): string {
+  const lines = log.slice(-count).map((l) => `${localTime(l.at).slice(5)} ${LOG_WORDS[l.event] ?? l.event}: ${logDetail(l.detail)}${l.n && l.n > 1 ? ` (×${l.n})` : ''}`)
+  return lines.join('\n') || 'The log is empty: ModelMancer has not decided anything yet.'
+}
+/** Picks and kinds of work in a log line as everywhere else ("opus high" → "Opus high"); ids and the rest stay. */
+const logDetail = (x: string) =>
+  x
+    .replace(/(?<![\w./\\-])(haiku|sonnet|opus|fable)(?= (?:low|medium|high|xhigh|max|-)(?:\s|$))/g, (t) => cap(t))
+    // Only as a field of its own: a file or folder may be named so.
+    .replace(/(?<![\w./\\-])(small-edit|long-context)(?![\w/\\-]|\.\w)/g, (t) => kindName(t))
+    .replace(/ · good · /, ` · ${OUTCOME_WORDS.good} · `)
+    .replace(/ · bad · /, ` · ${OUTCOME_WORDS.bad} · `)
+    .replace(/ · unknown · /, ` · ${OUTCOME_WORDS.unknown} · `)
 
 /** The whole log keeps this many lines. */
 export const LOG_LIMIT = 300
@@ -55,15 +73,15 @@ export function receiptText(r: Receipt, costs = true): string {
   const lines = [
     `Task ${r.id} · ${kindLabel(r.category, r.reasons)} · ${r.reasons.join(', ')}`,
     `  ${r.observed ? 'ran on your setting' : 'model'}: ${claudeLabel(r.observed ? r.baseline || r.chosen : r.chosen)}${r.escalations ? (r.observed ? ` · would have raised it ${plural(r.escalations, 'time')}` : ` · raised ${plural(r.escalations, 'time')} during the task`) : ''} · ${OUTCOME_WORDS[r.outcome]}`,
-    costs ? `  ${plural(u.requests, 'request')} · ${k(u.input + u.cacheRead + u.cacheWrite)} tokens read, ${k(u.output)} written · ≈ ${usd(u.usd)} at API prices` : `  ${plural(u.requests, 'request')} · tokens and cost not known here`,
+    costs ? `  ${plural(u.requests, 'request')} · ${k(u.input + u.cacheRead + u.cacheWrite)} tokens read, ${k(u.output)} written · ${aboutUsd(u.usd)} at API prices` : `  ${plural(u.requests, 'request')} · tokens and cost not known here`,
   ]
-  if (r.observed) lines.push(`  ModelMancer only watched: its pick, ${claudeLabel(r.chosen)}, would have cost ≈ ${usd((r.pickUsd ?? u.usd) + (r.helperUsd ?? 0))} ${AT_API_PRICES}`)
+  if (r.observed) lines.push(`  ModelMancer only watched: its pick, ${claudeLabel(r.chosen)}, would have cost ${aboutUsd((r.pickUsd ?? u.usd) + (r.helperUsd ?? 0))} ${AT_API_PRICES}`)
   if (r.trial) lines.push('  a trial: started one step cheaper than usual, to see whether that is enough')
   if (r.redoes) lines.push(`  fixed files of task ${r.redoes.id}`)
   if (r.short) lines.push('  short turn: kept here, not used for learning or estimates')
-  if (r.helperUsd) lines.push(`  helper agents: ≈ ${usd(r.helperUsd)} more at API prices`)
+  if (r.helperUsd) lines.push(`  helper agents: ${aboutUsd(r.helperUsd)} more at API prices`)
   if (r.rival) lines.push(`  alternative considered: ${r.rival}`)
-  if (typeof r.percentUsed === 'number') lines.push(`  weekly limit used by this task: about ${r.percentUsed < 1 ? r.percentUsed.toFixed(2) : r.percentUsed.toFixed(1)}% (from its cost and the rate measured on this computer)`)
+  if (typeof r.percentUsed === 'number') lines.push(`  weekly limit used by this task: about ${pctText(r.percentUsed)} (from its cost and the rate measured on this computer)`)
   else if (r.quotaUsed !== null) lines.push(`  the weekly limit moved ${r.quotaUsed.toFixed(1)} points while it ran (other sessions included; no rate measured yet)`)
   if (r.billing) lines.push(`  paid from: ${r.billing === 'plan' ? 'your plan\'s included usage' : r.billing === 'credits' ? 'usage credits, at API rates' : 'API or cloud billing, per token'}`)
   return lines.join('\n')
@@ -73,17 +91,18 @@ export function receiptText(r: Receipt, costs = true): string {
 export function forecastText(f: Forecast | null, now: number, risk: number | null = null): string {
   if (!f) return 'Forecast: not enough usage readings yet (needs a subscription and about 15 minutes of activity).'
   const when = (t: number) => {
-    const d = new Date(t)
     const days = Math.round((t - now) / 86400_000)
-    return `${d.toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${days >= 1 ? ` (in ${days} day${days > 1 ? 's' : ''})` : ''}`
+    return `${weekdayTime(t)}${days >= 1 ? ` (in ${days} day${days > 1 ? 's' : ''})` : ''}`
   }
   const name = f.window === 'weekly' ? 'weekly limit' : '5-hour limit'
-  const chance = risk === null || f.used >= 100 ? '' : ` Risk of running out before it resets, going by your last days: ${riskWords(risk)}.`
+  if (f.used >= 100) return `Forecast: ${name} used up${f.resetsAt ? `; it resets ${when(f.resetsAt)}` : ''}.`
+  const chance = risk === null ? '' : ` Risk of running out before it resets, going by your last days: ${riskWords(risk)}.`
   if (f.runsOutAt) return `Forecast: ${name} ${f.used.toFixed(0)}% used, +${f.perHour.toFixed(1)}%/hour → runs out ${when(f.runsOutAt)}${f.resetsAt ? `, resets ${when(f.resetsAt)}` : ''}.${chance}`
   return `Forecast: ${name} ${f.used.toFixed(0)}% used; at this pace it lasts until it resets${f.resetsAt ? ` ${when(f.resetsAt)}` : ''}.${chance}`
 }
 
-export function statusText(s: State, line: string | null, extra: string[] = []): string {
+/** `cost`: what the whole task should cost as it stands (core/session-fit.ts fitCheck), as the status line and /mancer fit give it. */
+export function statusText(s: State, line: string | null, extra: string[] = [], cost: readonly [number, number] | null = s.task?.fitAtStart?.usd ?? null): string {
   const t = s.task
   const out = [line ?? 'ModelMancer is off for this session.']
   const mode = s.mode === 'on' ? 'on (it picks the model and effort)' : s.mode === 'observe' ? 'watching (it shows its picks and changes nothing)' : 'off'
@@ -91,7 +110,12 @@ export function statusText(s: State, line: string | null, extra: string[] = []):
   out.push(`mode: ${mode}${pinned ? ` · you pinned ${pinned} (m:auto hands it back)` : ''}`)
   if (t) {
     out.push(`task ${t.id}: ${kindLabel(t.category, t.read.reasons)}${t.phase === 'plan' ? ' (planning)' : ''} · ${t.read.reasons.join(', ')}`)
-    if (t.choice) out.push(`${s.mode === 'on' ? 'pick' : 'would pick'}: ${pickLabel(t.choice.tier, t.choice.effort)}, about ${usd(t.choice.cost)} ${AT_API_PRICES}${t.rival ? ` (next best: ${pickLabel(t.rival.tier, t.rival.effort)}, about ${usd(t.rival.cost)})` : ''}`)
+    // One amount for the task, the one the status line and the fit check give; the next best is compared, not priced again.
+    if (t.choice) out.push(`${s.mode === 'on' ? 'pick' : 'would pick'} for this task: ${pickLabel(t.choice.tier, t.choice.effort)}${t.rival ? ` · next best: ${pickLabel(t.rival.tier, t.rival.effort)}, ${t.choice.cost > 0 ? `costs ${pctWords(t.rival.cost, t.choice.cost)}` : 'costs about the same'}` : ''}`)
+    if (t.choice && s.messageEffort && s.messageEffort !== t.choice.effort && !s.pinEffort) out.push('this message only: less effort, because it asks how things stand')
+    else if (t.choice && s.messageEffortDelta < 0 && !s.pinEffort) out.push('this message only: one step less effort, because it is a quick reply')
+    const est = cost
+    if (est && est[0] > 0) out.push(`expected cost of the whole task: ${aboutUsd(est[0])}, seldom over ${usd(est[1])}, ${AT_API_PRICES}`)
     if (t.pathLabels.length) out.push(`touching: ${t.pathLabels.join(', ')}`)
     if (t.escalations) out.push(`raised during the task: ${plural(t.escalations, 'time')}`)
   }
@@ -144,14 +168,14 @@ export function fitText(f: Fit, now: number, verbose = false): string | null {
     if (!iso) return ''
     const t = Date.parse(iso)
     const mins = Math.round((t - now) / 60_000)
-    return mins < 90 ? ` (resets in ${mins} min)` : ` (resets ${new Date(t).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })})`
+    return mins < 90 ? ` (resets in ${mins} min)` : ` (resets ${weekdayTime(t)})`
   }
   const from = f.similar ? `from ${f.similar} similar past tasks` : ''
-  const money = f.usd ? `about $${f.usd[0].toFixed(2)}–$${f.usd[1].toFixed(2)} at API prices${from ? ` (${from})` : ''}` : null
+  const money = f.usd ? `${aboutUsd(f.usd[0])}, seldom over ${usd(f.usd[1])}, ${AT_API_PRICES}${from ? ` (${from})` : ''}` : null
   // Requests like it often stay a quick answer, and nothing in the words tells: both cases are said.
-  const quick = f.quick ? ` If it stays a quick answer, as about ${Math.round(f.quick.share * 10)} in 10 like it do, it costs about $${f.quick.usd.toFixed(2)}.` : ''
+  const quick = f.quick ? ` If it stays a quick answer, as about ${Math.round(f.quick.share * 10)} in 10 like it do, it costs ${aboutUsd(f.quick.usd)}.` : ''
   const fresh = f.freshSaving ? ` A fresh session (/mancer handoff) would make it about ${Math.round(f.freshSaving * 100)}% cheaper.` : ''
-  if (f.verdict === 'unknown') return verbose ? `Fit check: ${money ? `this task should cost ${money}; ` : ''}${f.basis}.${quick}${fresh}` : null
+  if (f.verdict === 'unknown') return verbose ? `Fit check: ${money ? `the whole task should cost ${money}; ` : ''}${f.basis}.${quick}${fresh}` : null
   if (f.verdict === 'fits' && !verbose) return null
   const need = f.need ? `~${pct(f.need[0])}–${pct(f.need[1])}% of the weekly limit` : 'unknown'
   const left = [f.weeklyLeft !== null ? `${pct(f.weeklyLeft)}% weekly left${when(f.resetsAt.weekly)}` : '', f.fiveHourLeft !== null ? `${pct(f.fiveHourLeft)}% of the 5-hour window left${when(f.resetsAt.fiveHour)}` : ''].filter(Boolean).join(', ')
@@ -192,11 +216,14 @@ export function accuracyText(receipts: readonly Receipt[], rates: Rates | null, 
 // ---------------------------------------------------------------------------------------------
 // Weekly report (feature): what the week cost against the person's own setting, and why
 
-/** Monday 00:00 UTC of the week holding `t`. */
-export function weekStart(t: number): number {
+/** Monday 00:00 of the week holding `t`, in the person's own time zone (`back`: so many weeks earlier). */
+export function weekStart(t: number, back = 0): number {
   const d = new Date(t)
-  d.setUTCHours(0, 0, 0, 0)
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7))
+  d.setHours(0, 0, 0, 0)
+  // By the calendar, not by hours: a week with a clock change has 167 or 169.
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7) - 7 * back)
+  // Where the clocks change at midnight, the day it lands on can begin at another hour.
+  d.setHours(0, 0, 0, 0)
   return d.getTime()
 }
 
@@ -213,6 +240,8 @@ export interface WeekSums {
   /** Tokens re-read from the conversation's cache, and all tokens. */
   cacheRead: number
   tokens: number
+  /** Requests answered: what a conversation's size is worked out from. */
+  requests: number
   stretched: number
   feedback: number
   /**
@@ -242,21 +271,21 @@ export function outcomeLine(s: Pick<WeekSums, 'good' | 'bad' | 'unknown' | 'feed
 export function costLine(s: WeekSums): string[] {
   const applied = s.tasks - s.observed.n
   const watched = s.observed.n
-    ? `ModelMancer only watched ${s.observed.n === s.tasks ? 'these' : plural(s.observed.n, 'task')}: they ran on your own setting${s.observed.n === s.tasks ? '' : ` (${usd(s.observed.usd)})`}; its picks would have cost ≈ ${usd(s.observed.pickUsd)}, ${than(s.observed.pickUsd, s.observed.usd)} what ran`
+    ? `ModelMancer only watched ${s.observed.n === s.tasks ? 'these' : plural(s.observed.n, 'task')}: they ran on your own setting${s.observed.n === s.tasks ? '' : ` (${usd(s.observed.usd)})`}; its picks would have cost ${aboutUsd(s.observed.pickUsd)}, ${than(s.observed.pickUsd, s.observed.usd)} what ran`
     : null
   if (!applied) return [`${plural(s.tasks, 'task')} · ${usd(s.usd)} ${AT_API_PRICES}`, watched!]
   const base = s.baselineUsd - s.observed.usd
   const spent = s.usd - s.observed.usd
-  const against = !s.redone.n ? `${than(spent, base)} your own setting (≈ ${usd(base)})`
+  const against = !s.redone.n ? `${than(spent, base)} your own setting (${aboutUsd(base)})`
     : base < 0.005 ? `all for fixing earlier cheaper work, so it comes off what that saved`
-    : `${than(spent, base)} your own setting (≈ ${usd(base)}), with ${usd(s.redone.usd)} for fixing earlier cheaper work counted against it`
+    : `${than(spent, base)} your own setting (${aboutUsd(base)}), with ${usd(s.redone.usd)} for fixing earlier cheaper work counted against it`
   const main = `${plural(s.observed.n ? applied : s.tasks, 'task')}${s.observed.n ? ' with its picks' : ''} · ${usd(spent)} ${AT_API_PRICES} · ${against}`
   return watched ? [main, watched] : [main]
 }
 
 /** Sums of the receipts that ended in [from, to). Short turns count for cost, not for outcomes. */
 export function weekSums(receipts: readonly Receipt[], from: number, to: number): WeekSums {
-  const s: WeekSums = { tasks: 0, usd: 0, baselineUsd: 0, raised: { n: 0, usd: 0, by: {} }, lowered: { n: 0, usd: 0 }, good: 0, bad: 0, unknown: 0, helperUsd: 0, cacheRead: 0, tokens: 0, stretched: 0, feedback: 0, observed: { n: 0, usd: 0, pickUsd: 0 }, redone: { n: 0, usd: 0 }, trials: { n: 0, good: 0, bad: 0 } }
+  const s: WeekSums = { tasks: 0, usd: 0, baselineUsd: 0, raised: { n: 0, usd: 0, by: {} }, lowered: { n: 0, usd: 0 }, good: 0, bad: 0, unknown: 0, helperUsd: 0, cacheRead: 0, tokens: 0, requests: 0, stretched: 0, feedback: 0, observed: { n: 0, usd: 0, pickUsd: 0 }, redone: { n: 0, usd: 0 }, trials: { n: 0, good: 0, bad: 0 } }
   for (const r of receipts) {
     if (r.endedAt < from || r.endedAt >= to) continue
     const cost = r.usage.usd + (r.helperUsd ?? 0)
@@ -289,6 +318,7 @@ export function weekSums(receipts: readonly Receipt[], from: number, to: number)
     if (!r.short || r.outcome === 'bad') s[r.outcome] += 1
     s.helperUsd += r.helperUsd ?? 0
     s.cacheRead += r.usage.cacheRead
+    s.requests += r.usage.requests
     s.tokens += r.usage.input + r.usage.output + r.usage.cacheRead + r.usage.cacheWrite
     if (r.stretched) s.stretched += 1
     if (r.trial) {
@@ -317,7 +347,7 @@ const than = (a: number, b: number) => {
 export function learnedLines(learned: Learned, start: number): string[] {
   return Object.entries(learned.starts)
     .filter(([, st]) => st.changedAt >= start && st.why)
-    .map(([key, st]) => `${key.split('|')[1]} in ${key.split('|')[0]}: ${st.shift === 0 ? 'back to the usual start' : `starts ${plural(Math.abs(st.shift), 'level')} ${st.shift > 0 ? 'higher' : 'lower'}`} (${st.why})`)
+    .map(([key, st]) => `${kindName(key.split('|')[1] ?? '')} in ${key.split('|')[0]}: ${st.shift === 0 ? 'back to the usual start' : `starts ${plural(Math.abs(st.shift), 'level')} ${st.shift > 0 ? 'higher' : 'lower'}`} (${st.why})`)
 }
 
 /**
@@ -327,7 +357,7 @@ export function learnedLines(learned: Learned, start: number): string[] {
 export function weekReport(receipts: readonly Receipt[], learned: Learned, now: number, opts: { rework?: number; label?: string; noCost?: string } = {}): string {
   const start = weekStart(now)
   const week = weekSums(receipts, start, now + 1)
-  const last = weekSums(receipts, start - 7 * 86400_000, start)
+  const last = weekSums(receipts, weekStart(now, 1), start)
   const day = (t: number) => new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
   const out = [`ModelMancer · ${opts.label ?? 'this machine'} · week since ${day(start)}`]
   if (!week.tasks) out.push('No finished tasks yet this week.')
@@ -339,7 +369,7 @@ export function weekReport(receipts: readonly Receipt[], learned: Learned, now: 
   } else {
     out.push(...costLine(week))
     if (week.raised.n) {
-      const top = Object.entries(week.raised.by).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, n]) => `${c} ${n}`).join(', ')
+      const top = Object.entries(week.raised.by).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, n]) => `${kindName(c)} ${n}`).join(', ')
       out.push(`Raised for quality: ${plural(week.raised.n, 'task')} (+${usd(week.raised.usd)}): ${top}`)
     }
     if (week.lowered.n) out.push(`Run cheaper: ${plural(week.lowered.n, 'task')} (−${usd(week.lowered.usd)})${week.stretched ? `, ${week.stretched} in stretch mode` : ''}`)
@@ -351,29 +381,33 @@ export function weekReport(receipts: readonly Receipt[], learned: Learned, now: 
     const reread = pct(week.cacheRead, week.tokens)
     const helpers = pct(week.helperUsd, week.usd)
     out.push(`Where it went: ${reread}% of tokens were the conversation being re-read${helpers ? ` · helper agents ${helpers}% of cost` : ''}`)
-    if (reread >= 90) out.push('Tip: start unrelated tasks in a fresh session (/mancer handoff writes a summary to paste); long conversations cost the most.')
+    // Only where conversations really are long: some re-reading is part of every one.
+    if (reread >= 90 && week.cacheRead / Math.max(1, week.requests) >= LONG_CONVERSATION) out.push('Tip: start unrelated tasks in a fresh session (/mancer handoff writes a summary to paste); long conversations cost the most.')
   }
   if (last.tasks) {
     const lastCost = opts.noCost
       ? ''
       : last.observed.n === last.tasks
-        ? ` · ${usd(last.usd)} on your own setting, its picks ≈ ${usd(last.observed.pickUsd)}`
-        : ` · ${usd(last.usd)} · ${than(last.usd, last.baselineUsd)} your own setting (≈ ${usd(last.baselineUsd)})`
+        ? ` · ${usd(last.usd)} on your own setting, its picks ${aboutUsd(last.observed.pickUsd)}`
+        : ` · ${usd(last.usd)} · ${than(last.usd, last.baselineUsd)} your own setting (${aboutUsd(last.baselineUsd)})`
     out.push(`Last week: ${plural(last.tasks, 'task')}${lastCost} · ${last.good} ${OUTCOME_WORDS.good} · ${last.bad} ${OUTCOME_WORDS.bad}`)
   }
   return out.join('\n')
 }
 
+/** Re-read tokens per request from which a week's conversations count as long. */
+const LONG_CONVERSATION = 100_000
+
 /** The short Monday note about last week, or null when last week had no finished tasks. `costs` false: without them. */
 export function weekNote(receipts: readonly Receipt[], now: number, costs = true): string | null {
   const start = weekStart(now)
-  const last = weekSums(receipts, start - 7 * 86400_000, start)
+  const last = weekSums(receipts, weekStart(now, 1), start)
   if (!last.tasks) return null
   const outcomes = `${last.good} ${OUTCOME_WORDS.good}, ${last.bad} ${OUTCOME_WORDS.bad}`
   if (!costs) return `ModelMancer last week: ${plural(last.tasks, 'task')}, ${outcomes}. /mancer week for details.`
   // Watched only: what ran was the person's setting; say what the picks would have cost.
-  if (last.observed.n === last.tasks) return `ModelMancer last week (watching only): ${plural(last.tasks, 'task')} on your own setting, ${usd(last.usd)} ${AT_API_PRICES}; its picks would have cost ≈ ${usd(last.observed.pickUsd)}. ${outcomes}. /mancer week for details.`
-  return `ModelMancer last week: ${plural(last.tasks, 'task')}, ${usd(last.usd)} ${AT_API_PRICES} (your own setting ≈ ${usd(last.baselineUsd)}), ${outcomes}. /mancer week for details.`
+  if (last.observed.n === last.tasks) return `ModelMancer last week (watching only): ${plural(last.tasks, 'task')} on your own setting, ${usd(last.usd)} ${AT_API_PRICES}; its picks would have cost ${aboutUsd(last.observed.pickUsd)}. ${outcomes}. /mancer week for details.`
+  return `ModelMancer last week: ${plural(last.tasks, 'task')}, ${usd(last.usd)} ${AT_API_PRICES} (your own setting ${aboutUsd(last.baselineUsd)}), ${outcomes}. /mancer week for details.`
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -421,11 +455,11 @@ export function replayText(sum: ReplaySummary, read: ReplayRead): string {
     return out.join('\n')
   }
   out.push(
-    `${plural(sum.tasks, 'task')} (${sum.short} short): ran ≈ ${usd(sum.usdRan)}, its picks ≈ ${usd(sum.usdPick)} (estimate at API prices, ${pctWords(sum.usdPick, sum.usdRan)}). More care on ${sum.more}, lighter on ${sum.lighter}.`,
+    `${plural(sum.tasks, 'task')} (${sum.short} short): ran ${aboutUsd(sum.usdRan)}, its picks ${aboutUsd(sum.usdPick)} (estimate at API prices, ${pctWords(sum.usdPick, sum.usdRan)}). More care on ${sum.more}, lighter on ${sum.lighter}.`,
   )
   out.push('')
   for (const kd of sum.kinds) {
-    out.push(`${kd.category}: ${plural(kd.tasks, 'task')}${kd.short ? ` (${kd.short} short)` : ''} · more care on ${kd.more}${kd.lighter ? `, lighter on ${kd.lighter}` : ''}`)
+    out.push(`${kindName(kd.category)}: ${plural(kd.tasks, 'task')}${kd.short ? ` (${kd.short} short)` : ''} · more care on ${kd.more}${kd.lighter ? `, lighter on ${kd.lighter}` : ''}`)
     out.push(`  ran ${mixText(kd.ran)} · would pick ${mixText(kd.pick)}`)
     out.push(`  est. ${usd(kd.usdRan)} ran → ${usd(kd.usdPick)} picked`)
   }

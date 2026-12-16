@@ -290,11 +290,11 @@ export function inTool(text: string, tool: AdapterTool): string {
   return text
     .replace(
       '/mancer on lets it pick, now and in new sessions.',
-      own ? 'modelmancer on lets it pick from its next session (or "mode": "on" in its options).' : tool === 'proxy' ? 'Start the proxy without --observe to let it pick.' : 'modelmancer on lets it pick (or MODELMANCER_MODE=on).',
+      own ? 'modelmancer on lets it pick from its next session (or "mode": "on" in its options).' : tool === 'proxy' ? 'Start the proxy with --on to let it pick.' : 'modelmancer on lets it pick (or MODELMANCER_MODE=on).',
     )
-    .replace('/mancer on lets it.', own ? 'modelmancer on lets it from its next session (or "mode": "on" in its options).' : tool === 'proxy' ? 'Start the proxy without --observe to let it.' : 'modelmancer on lets it.')
+    .replace('/mancer on lets it.', own ? 'modelmancer on lets it from its next session (or "mode": "on" in its options).' : tool === 'proxy' ? 'Start the proxy with --on to let it.' : 'modelmancer on lets it.')
     .replace('/mancer on switches it back.', own ? 'modelmancer on switches it back from its next session.' : tool === 'proxy' ? 'Restart the proxy to switch it back.' : 'modelmancer on switches it back.')
-    .replace('(/mancer on keeps it on in new sessions)', tool === 'proxy' ? '(start the proxy without --observe to keep it on)' : '(modelmancer on keeps it on)')
+    .replace('(/mancer on keeps it on in new sessions)', tool === 'proxy' ? '(start the proxy with --on to keep it on)' : '(modelmancer on keeps it on)')
     .replace('/mancer week for details.', 'modelmancer week shows the details.')
     .replace('(/mancer handoff writes a summary to paste)', own ? '(ask for a handoff summary and paste it into /new)' : '(ask for a handoff summary to paste there)')
     .replace(

@@ -2,7 +2,7 @@
 
 import { readToolReceipts, RECEIPT_TOOLS } from '../adapters/share'
 import { buildContribution, COMMUNITY_URL, CONSENT_VERSION, emptyFeatureCounts, hasCounts, isoWeek, mergeTallies, type PickCells, sharedOutcomes, tallyEstimates, tallyReceipts, tallyToolReceipts, type ToolReceipt, withEstimates, withEvidence, withFeatureCells, withinBudget, withLimitBands, withPicks, withProviderCells, withSliceCells } from '../core/community'
-import { claimWeek, cliSharing, parseShared, releaseWeek, SHARED_FILE, type SharedCommunity, weekFree, withInstall } from '../core/install'
+import { claimWeek, ASK_FILE, cliSharing, heldNo, readSharedText, releaseWeek, SHARED_FILE, type SharedCommunity, weekFree, withInstall } from '../core/install'
 import { ratesOf } from '../core/ledger'
 import { DATA_AS_OF } from '../core/models'
 import { parsePicks, PICKS_FILE, weekPicks } from '../core/picks'
@@ -73,22 +73,29 @@ export async function readRecorded($: any): Promise<unknown> {
 // the command line's sender (adapters/share.ts) in ~/.modelmancer/community.json.
 
 /** The shared file, or null where there is no home directory; `exists` is false when there is no file yet. */
-export async function readShared($: any): Promise<{ dir: string; shared: SharedCommunity; exists: boolean } | null> {
+export async function readShared($: any): Promise<{ dir: string; shared: SharedCommunity; exists: boolean; damaged: string | null } | null> {
   const dir = await modelmancerDir($)
   if (!dir) return null
   const raw = await $.fs.read(`${dir}/${SHARED_FILE}`).catch(() => null)
-  let parsed: unknown = null
-  try {
-    parsed = typeof raw === 'string' ? JSON.parse(raw) : null
-  } catch {
-    parsed = null
-  }
-  return { dir, shared: parseShared(parsed), exists: typeof raw === 'string' }
+  const text = typeof raw === 'string' ? raw : null
+  const { shared, damaged } = readSharedText(text)
+  const asked = shared.cli.consent === 'yes' ? await $.fs.read(`${dir}/${ASK_FILE}`).catch(() => null) : null
+  return { dir, shared: heldNo(shared, typeof asked === 'string' ? asked : null), exists: text !== null, damaged: damaged ? text : null }
 }
 
-/** Writes the shared file; false when it could not. (The plugin cannot set file modes: the command line makes it owner only.) */
-export async function writeShared($: any, dir: string, s: SharedCommunity): Promise<boolean> {
-  return $.fs.write(`${dir}/${SHARED_FILE}`, `${JSON.stringify(s)}\n`).then(() => true, () => false)
+/**
+ * Changes the shared file as it is at that moment, read right before it is written (null: leaves it
+ * alone), so the command line's answer given meanwhile is not written over with an older one. True when
+ * written. A damaged file is kept as community.json.bad. (The plugin cannot set file modes: the command
+ * line makes it owner only.)
+ */
+export async function changeShared($: any, f: (s: SharedCommunity, exists: boolean) => SharedCommunity | null): Promise<boolean> {
+  const now = await readShared($)
+  const next = now && f(now.shared, now.exists)
+  if (!now || !next) return false
+  const file = `${now.dir}/${SHARED_FILE}`
+  if (now.damaged !== null) await $.fs.write(`${file}.bad`, now.damaged).catch(() => null)
+  return $.fs.write(file, `${JSON.stringify(next)}\n`).then(() => true, () => false)
 }
 
 /**
@@ -110,8 +117,10 @@ export async function syncInstall($: any, c: Ctx) {
     return
   }
   if (!f.exists && !sharing(c) && !c.persisted.community.lastUpload) return
-  const r = withInstall(f.shared, own)
-  if (r.changed) await writeShared($, f.dir, r.shared)
+  await changeShared($, (s) => {
+    const r = withInstall(s, own)
+    return r.changed ? r.shared : null
+  })
 }
 
 /**
@@ -130,12 +139,18 @@ export async function communityUpload($: any, c: Ctx) {
   const body = contribution(c)
   c.tools = null
   if (!hasCounts(body)) return
-  if (f) await writeShared($, f.dir, claimWeek(withInstall(f.shared, c.persisted.community.install).shared, week, 'claude-code'))
+  let taken = false
+  if (f)
+    await changeShared($, (s) => {
+      // The last look before sending: the week, this plugin's answer, and the command line's, whose counts are in it.
+      taken = !weekFree(s, week) || !sharing(c) || cliSharing(s) !== cliSharing(f.shared)
+      return taken ? null : claimWeek(withInstall(s, c.persisted.community.install).shared, week, 'claude-code')
+    })
+  if (taken) return
   const res = await $.http.fetch(COMMUNITY_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
   if (!res?.ok && f) {
     // Give the week back (only this sender's claim): the command line, or the next session, may send it.
-    const again = await readShared($)
-    if (again?.exists) await writeShared($, f.dir, releaseWeek(again.shared, week, 'claude-code'))
+    await changeShared($, (s, exists) => (exists ? releaseWeek(s, week, 'claude-code') : null))
   }
   if (res?.ok) {
     const at = now()

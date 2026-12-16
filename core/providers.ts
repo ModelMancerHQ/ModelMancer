@@ -782,8 +782,13 @@ export function candidates(p: PickInput): Candidate[] {
       out.push({ model: m, effort: e, prior, evidence, reaches, usd: requestUsd(m, e, at, p.category), confidence: confidenceOf(prior, evidence) })
     }
   }
-  return out
+  // Where more effort on the same model failed, less of it is not expected to do, unless it was seen to.
+  return out.map((c) => (c.reaches && failedHigher(out, c) ? { ...c, reaches: false } : c))
 }
+
+/** The same model went badly at this effort or a higher one, and not well at this one. */
+const failedHigher = (all: readonly Candidate[], c: Candidate): boolean =>
+  c.evidence.verdict !== 'promoted' && all.some((x) => x.model.id === c.model.id && x.evidence.verdict === 'demoted' && idx(x.effort) >= idx(c.effort))
 
 /**
  * The provider's pick: the cheapest model and effort expected to reach the needed quality; when none
@@ -796,15 +801,17 @@ export function pickFor(p: PickInput): Pick | null {
   const meeting = all.filter((c) => c.reaches).sort((a, b) => a.usd - b.usd || (b.prior ?? 0) - (a.prior ?? 0))
   let chosen = meeting[0]
   if (!chosen) {
-    const ok = all.filter((c) => c.evidence.verdict !== 'demoted' && c.prior !== null)
+    const ok = all.filter((c) => !failedHigher(all, c) && c.prior !== null)
     const pool = ok.length ? ok : all
-    chosen = [...pool].sort((a, b) => (b.prior ?? -1) - (a.prior ?? -1) || (indexAt(b.model, b.effort) ?? -1) - (indexAt(a.model, a.effort) ?? -1) || a.usd - b.usd)[0]!
+    // Where everything has failed, a model's highest effort stays: going back down is no remedy.
+    const higher = (a: Candidate, b: Candidate) => (!ok.length && a.model.id === b.model.id ? idx(b.effort) - idx(a.effort) : 0)
+    chosen = [...pool].sort((a, b) => (b.prior ?? -1) - (a.prior ?? -1) || higher(a, b) || (indexAt(b.model, b.effort) ?? -1) - (indexAt(a.model, a.effort) ?? -1) || a.usd - b.usd)[0]!
     reasons.push(`no ${PROVIDER_TABLES[p.provider].name} model is expected to reach the quality this needs; using its strongest`)
   }
   // The provider's balanced default replaces a costlier pick, except for hard tasks or where it failed.
   const balancedId = PROVIDER_TABLES[p.provider].balanced
   if (balancedId && !p.hard && chosen.model.id !== balancedId) {
-    const own = all.filter((c) => c.model.id === balancedId && c.evidence.verdict !== 'demoted')
+    const own = all.filter((c) => c.model.id === balancedId && !failedHigher(all, c))
     const want = p.balancedEffort ?? chosen.effort
     const at = own.find((c) => c.effort === want) ?? [...own].sort((a, b) => idx(b.effort) - idx(a.effort)).find((c) => idx(c.effort) <= idx(want))
     if (at && at.usd < chosen.usd) {

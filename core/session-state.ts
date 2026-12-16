@@ -288,6 +288,45 @@ export interface Receipt {
  * A receipt as an older version stored it, completed: no `short` flag means it is judged by its
  * request count; no estimates or helper cost mean none were recorded.
  */
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+const isRange = (x: unknown): boolean => Array.isArray(x) && x.length === 2 && x.every(isNum)
+const USAGE_KEYS = ['input', 'output', 'cacheRead', 'cacheWrite', 'usd', 'requests'] as const
+
+/**
+ * A stored receipt made safe to show: a damaged or hand-edited one never breaks a report. What is
+ * missing or of the wrong kind gets its empty value; null when it holds no usage at all.
+ */
+export function soundReceipt(x: unknown): Receipt | null {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) return null
+  const r = x as Record<string, any>
+  if (typeof r.usage !== 'object' || r.usage === null) return null
+  const fix: Record<string, unknown> = {}
+  const keep = (k: string, good: boolean, empty: unknown) => {
+    if (!good) fix[k] = empty
+  }
+  if (!USAGE_KEYS.every((k) => isNum(r.usage[k]))) fix.usage = { ...r.usage, ...Object.fromEntries(USAGE_KEYS.map((k) => [k, isNum(r.usage[k]) ? r.usage[k] : 0])) }
+  keep('id', isNum(r.id), 0)
+  keep('category', typeof r.category === 'string', 'unknown')
+  keep('chosen', typeof r.chosen === 'string', 'unknown')
+  keep('startedAt', isNum(r.startedAt), isNum(r.endedAt) ? r.endedAt : 0)
+  keep('endedAt', isNum(r.endedAt), isNum(r.startedAt) ? r.startedAt : 0)
+  keep('reasons', Array.isArray(r.reasons) && r.reasons.every((w: unknown) => typeof w === 'string'), Array.isArray(r.reasons) ? r.reasons.filter((w: unknown) => typeof w === 'string') : [])
+  keep('outcome', ['good', 'bad', 'unknown'].includes(r.outcome), 'unknown')
+  keep('escalations', isNum(r.escalations), 0)
+  keep('quotaUsed', r.quotaUsed === null || isNum(r.quotaUsed), null)
+  keep('rival', r.rival === null || typeof r.rival === 'string', null)
+  keep('repo', typeof r.repo === 'string', '')
+  keep('baseline', typeof r.baseline === 'string', '')
+  keep('baselineUsd', isNum(r.baselineUsd), isNum(r.usage.usd) ? r.usage.usd : 0)
+  keep('size', ['small', 'medium', 'large'].includes(r.size), 'medium')
+  keep('files', isNum(r.files), 0)
+  keep('planSteps', r.planSteps === null || isNum(r.planSteps), null)
+  for (const k of ['predictedUsd', 'predictedRequests', 'predictedPercent']) keep(k, r[k] === null || (r[k] === undefined && k !== 'predictedUsd') || isRange(r[k]), null)
+  for (const k of ['percentUsed', 'helperUsd', 'pickUsd']) keep(k, r[k] === undefined || (k === 'percentUsed' && r[k] === null) || isNum(r[k]), undefined)
+  keep('redoes', r.redoes === undefined || (typeof r.redoes === 'object' && r.redoes !== null && isNum(r.redoes.id)), undefined)
+  return normaliseReceipt((Object.keys(fix).length ? { ...r, ...fix } : r) as Receipt)
+}
+
 export function normaliseReceipt(r: Receipt): Receipt {
   if (r.short !== undefined && r.helperUsd !== undefined && r.predictedRequests !== undefined && r.predictedPercent !== undefined) return r
   return { ...r, short: r.short ?? isShortTurn(r.usage?.requests ?? 0), helperUsd: r.helperUsd ?? 0, predictedRequests: r.predictedRequests ?? null, predictedPercent: r.predictedPercent ?? null }
@@ -320,6 +359,8 @@ export interface State {
   nextTaskId: number
   /** The person's own model and effort, as the engine resolved them on the last main request. */
   baseTier: Tier
+  /** The session runs on a model that is in no table: nothing is changed, and the status line says so. */
+  otherModel?: string | null
   baseEffort: Effort | null
   /** The model the main conversation actually ran on last. */
   currentTier: Tier | null

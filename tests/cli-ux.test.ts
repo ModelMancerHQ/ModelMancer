@@ -10,7 +10,7 @@ import { INSTALL_PLACEHOLDER, type ShareIO, shareCommand } from '../adapters/sha
 import { createAdapter, type IO } from '../adapters/opencode/adapter'
 import { showNotes } from '../adapters/opencode/notes'
 import { handle, type HookIO } from '../adapters/gemini-cli/hook'
-import { DEFAULT_PROXY, parseProxyArgs, PROXY_USAGE, PROXY_VERSION } from '../proxy/handler'
+import { DEFAULT_PROXY, startMode, parseProxyArgs, PROXY_USAGE, PROXY_VERSION } from '../proxy/handler'
 import { logLine } from '../proxy/rewrite'
 import { RELEASE } from '../core/release'
 import { emptyOutcomes, recordProviderOutcome } from '../core/providers'
@@ -268,7 +268,10 @@ test('proxy: the release version, --version and -v, the command\'s floor names, 
   expect((parseProxyArgs(['--obsrve']) as any).error).toContain('Did you mean --observe?')
   expect(PROXY_USAGE).toContain('--stretch auto|on|off')
   expect(PROXY_USAGE).toContain('luna, terra, sol, astra, hydrogen, neon, carbon')
-  expect(DEFAULT_PROXY.mode).toBe('on')
+  expect(DEFAULT_PROXY.mode).toBe('observe')
+  // As the other tools: the start line, then the mode chosen for all of them, else watching.
+  expect([startMode({ mode: 'observe' }, null), startMode({ mode: 'observe' }, 'on'), startMode({ mode: 'observe' }, 'off'), startMode({ mode: 'observe', modeSet: true }, 'on'), startMode({ mode: 'on', modeSet: true }, 'observe')]).toEqual(['observe', 'on', 'observe', 'observe', 'on'])
+  expect(parseProxyArgs(['--on'])).toMatchObject({ options: { mode: 'on', modeSet: true } })
   const line = logLine({ shape: 'openai-chat', requested: 'gpt-6.2-sol', pick: { model: 'gpt-6.3-astra', effort: 'high', category: 'data migration (handled as risky work)', size: 'large' }, observe: false, newTask: true, status: 200, ms: 12, tokens: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 } })
   expect(line).toBe('OpenAI chat request for gpt-6.2-sol: using gpt-6.3-astra high (new task: data migration (handled as risky work), large) · status 200 · 12 ms · tokens: 10 in, 2 out')
   expect(logLine({ shape: null, requested: null, pick: null, observe: false, newTask: false, status: 502, ms: 1, tokens: null })).toBe('other request for -: left as asked · status 502 · 1 ms')

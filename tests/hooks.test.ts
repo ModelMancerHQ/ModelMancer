@@ -505,7 +505,7 @@ test('a fix in a later session marks the earlier task bad once, and its start le
   // Counted once: the earlier task is no longer kept for rework.
   expect(saved.recent.some((r: any) => r.id === 7 && r.endedAt === endedAt)).toBe(false)
   const log: any = await $.command.run({ command: 'mancer', args: 'log' } as any)
-  expect(log.text).toContain('rework')
+  expect(log.text).toContain('fixed again: task')
 })
 
 test('a big app job: the note to hand it over, and the helper runs at the effort its model was picked for', { options: { mode: 'on' } }, async ($, on) => {

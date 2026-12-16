@@ -9,7 +9,7 @@
 // Everything is imported from here.
 
 import { adviceSplit, adviceStart, categoryHint, categoryInNote } from './advice'
-import { accepts, goAhead, greets, justThanks, kindOf, type MessageKind, ownWords, parseOverrides, readTask, resumes, satisfied, sensitiveStep, type TaskRead } from './classify'
+import { accepts, goAhead, greets, justThanks, kindOf, type MessageKind, ownWords, parseOverrides, readTask, resumes, satisfied, sensitiveStep, type TaskRead, unknownOverride } from './classify'
 import { type ReviewReason, startShift } from './community'
 import { isShortTurn } from './estimate'
 import { bigAppJob } from './kinds'
@@ -24,7 +24,7 @@ import { billingOf, CACHE_1H_MS, CACHE_5M_MS, type Env, type FinishedRef, initia
 import { reminderFor } from './session-work'
 import { proposeSplit, type SplitPlan } from './split'
 
-export { billingOf, CACHE_1H_MS, CACHE_5M_MS, CACHE_SHOW_TOKENS, cacheCold, cacheEnds, cacheNote, cacheTtl, defaultEnv, type Env, type FinishedRef, type HelperRun, initialState, type Mode, normaliseReceipt, type Receipt, REWORK_MS, soundsLikeFix, type State, type Task, teaches, type Usage, withCacheInfo } from './session-state'
+export { billingOf, CACHE_1H_MS, CACHE_5M_MS, CACHE_SHOW_TOKENS, cacheCold, cacheEnds, cacheNote, cacheTtl, defaultEnv, type Env, type FinishedRef, type HelperRun, initialState, type Mode, normaliseReceipt, type Receipt, REWORK_MS, soundsLikeFix, soundReceipt, type State, type Task, teaches, type Usage, withCacheInfo } from './session-state'
 export { type Applied, applied, atUsualStart, changeNote, comparedAs, costSuffix, learnWeight, noteLift, noteRan, pickLine, planTask, rungIndex, trialWanted, usualStart } from './session-pick'
 export { commandFiles, commandSignals, fileRisk, LATER_REWORK_MS, mentions, onCommand, onFileChange, raisedTask, reminderFor, thinkAboutFailure, thinkAboutRisk } from './session-work'
 export { appHandoff, onAgentSpawn, onCopy, onHelperDone, onHelperId, onHelperOwnEffort, onHelperReport, onHelperStart, onHelperUsage, onMainTool, reviewVerdict } from './session-helpers'
@@ -90,6 +90,8 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
   let wrong: { note: string } | undefined
   let feedback: { value: 'up' | 'down'; why: FeedbackReason | null } | undefined
   let pinnedNow: Tier | undefined
+  const typo = unknownOverride(rest, overrides.length > 0)
+  if (typo) notes.push(typo)
   for (const o of overrides) {
     if (o.kind === 'tier') {
       s = { ...s, pinTier: o.tier }

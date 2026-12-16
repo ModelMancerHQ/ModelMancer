@@ -78,7 +78,7 @@ test('weekly risk: the percentages come true', () => {
     const l = readings(Array.from({ length: 13 }, day), left)
     const used = l.points[l.points.length - 1]!.weekly
     const risk = weeklyRisk(l, NOW)
-    if (risk === null || used >= 100) continue
+    if (risk === null || used === null || used >= 100) continue
     let more = 0
     for (let d = 0; d < left; d++) more += day() * Math.min(1, left - d)
     const b = bins[risk < 0.2 ? 0 : risk < 0.8 ? 1 : 2]!

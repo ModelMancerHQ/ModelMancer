@@ -9,6 +9,13 @@ export interface ShellCommand {
   then: '' | ';' | '&&' | '||' | '|' | '&'
   /** Files its output goes to. */
   writes: string[]
+  /** Its standard output does not reach the screen: the files it goes to (its own, a later command's in the pipe, the group's), and whether its error output is gone too. */
+  away?: Away
+}
+
+export interface Away {
+  files: string[]
+  errors: boolean
 }
 
 const MAX_CHARS = 20_000
@@ -25,18 +32,52 @@ function withoutHeredocs(line: string): string {
   return out.join('\n')
 }
 
+/** What opens a group, with the word that closes it; several may stand before one command (`do if [ -f x ]`). */
+const CLOSER: Readonly<Record<string, string>> = { '{': '}', for: 'done', while: 'done', until: 'done', if: 'fi', case: 'esac' }
+const LEADS = /^(?:do|then|else|elif|!|\{|if|while|until)$/
+
+/** A command as read, before it is known where its output ends up. */
+interface Parsed {
+  words: string[]
+  then: ShellCommand['then']
+  writes: string[]
+  stdout?: string
+  /** Its error output: to a file, or along with the standard output into the pipe. */
+  errors?: 'file' | 'pipe'
+}
+
 /** The commands of a line, in order. */
 export function shellCommands(raw: string): ShellCommand[] {
   const s = withoutHeredocs(raw.slice(0, MAX_CHARS)).replace(/\\\r?\n/g, ' ')
-  const out: ShellCommand[] = []
+  const out: Parsed[] = []
+  // Groups (`( … )`, `{ …; }`, loops): their commands, and the command that holds their redirect or comes next in the pipe.
+  const open: { from: number; closer: string }[] = []
+  const groups: { from: number; to: number; away?: Away; errors: boolean; next: number }[] = []
+  let closed: { from: number; to: number } | null = null
+  const close = (closer: string) => {
+    const k = open.map((x) => x.closer).lastIndexOf(closer)
+    if (k < 0) return null
+    const from = open[k]!.from
+    open.length = k
+    return { from, to: out.length }
+  }
   let words: string[] = []
   let writes: string[] = []
   let word = ''
   let inWord = false
   let target = false
+  let stdout: string | undefined
+  let errors: Parsed['errors']
+  let errorsOnly = false
+  let both = false
   const endWord = () => {
     if (!inWord) return
     if (target) {
+      if (word === '&1' && errorsOnly) errors = stdout ? 'file' : 'pipe'
+      else if (word && !word.startsWith('&')) {
+        if (errorsOnly || both) errors = 'file'
+        if (!errorsOnly) stdout = word
+      }
       if (word && !word.startsWith('&') && !word.startsWith('/dev/')) writes.push(word)
     } else words.push(word)
     word = ''
@@ -45,9 +86,25 @@ export function shellCommands(raw: string): ShellCommand[] {
   }
   const endCommand = (then: ShellCommand['then']) => {
     endWord()
-    if (words.length || writes.length) out.push({ words, then, writes })
+    for (const w of words) {
+      if (CLOSER[w]) open.push({ from: out.length, closer: CLOSER[w]! })
+      if (!LEADS.test(w)) break
+    }
+    const first = words[0] ?? ''
+    // A `( … )` or `{ … }` is its last command as far as the rest of the line goes: what joins it, and its redirect. A loop or an `if` is not.
+    const whole = !words.length ? closed : first === '}' && words.length === 1 ? close('}') : null
+    const group = whole ?? (/^(?:done|fi|esac)$/.test(first) ? close(first) : null)
+    if (group) groups.push({ ...group, ...(stdout ? { away: { files: [stdout], errors: errors === 'file' } } : {}), errors: !!errors, next: then === '|' ? (whole ? out.length : out.length + 1) : -1 })
+    closed = null
+    const last = whole && whole.to > whole.from ? out[whole.to - 1] : undefined
+    if (last) {
+      last.then = then
+      last.writes.push(...writes)
+    } else if (words.length || writes.length || stdout) out.push({ words, then, writes, ...(stdout ? { stdout } : {}), ...(errors ? { errors } : {}) })
     words = []
     writes = []
+    stdout = undefined
+    errors = undefined
   }
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!
@@ -82,6 +139,8 @@ export function shellCommands(raw: string): ShellCommand[] {
       i++
     } else if (two === '&>' || ch === '>') {
       // `2>` and `1>`: the number is no argument. `2>&1` writes no file.
+      errorsOnly = two !== '&>' && inWord && word === '2'
+      both = two === '&>'
       if (inWord && /^\d$/.test(word)) {
         word = ''
         inWord = false
@@ -92,18 +151,32 @@ export function shellCommands(raw: string): ShellCommand[] {
       target = true
       if (s[i + 1] === '&') {
         i++
-        word = '&'
-        inWord = true
+        // `>&2`, `>& 2` and `>&-` name no file; `>& out.log` is `&> out.log`.
+        const gap = /^[ \t]*(?=(?:\d+|-)(?:[\s;|&)]|$))/.exec(s.slice(i + 1, i + 40))
+        if (gap) {
+          i += gap[0].length
+          word = '&'
+          inWord = true
+        } else both = true
       }
     } else if (ch === '<') {
       endWord()
       while (s[i + 1] === '<') i++
     } else if (ch === '|') {
+      endWord()
+      if (s[i + 1] === '&') {
+        i++
+        errors ??= 'pipe'
+      }
       endCommand('|')
-      if (s[i + 1] === '&') i++
     } else if (ch === '&') endCommand('&')
-    else if ((ch === '(' || ch === ')') && !inWord) endCommand(';')
-    else if (ch === ')') endCommand(';')
+    else if (ch === '(') {
+      endCommand(';')
+      open.push({ from: out.length, closer: ')' })
+    } else if (ch === ')') {
+      endCommand(';')
+      if (open.at(-1)?.closer === ')') closed = close(')')
+    }
     else if (/\s/.test(ch)) {
       if (!target || inWord) endWord()
     } else {
@@ -112,8 +185,23 @@ export function shellCommands(raw: string): ShellCommand[] {
     }
   }
   endCommand('')
-  return out
+  // From the end: a command in a pipe ends up where the next one does, else in its own redirect.
+  const away: (Away | undefined)[] = []
+  for (let i = out.length - 1; i >= 0; i--) {
+    const c = out[i]!
+    away[i] = c.stdout ? { files: [c.stdout], errors: c.errors === 'file' } : c.then === '|' ? through(out[i + 1], away[i + 1], !!c.errors) : undefined
+  }
+  // A group's redirect or pipe takes what its commands would have printed.
+  for (const g of groups) {
+    const to = g.away ?? (g.next < 0 ? undefined : through(out[g.next], away[g.next], g.errors))
+    if (to) for (let i = g.from; i < g.to; i++) away[i] ??= { files: to.files, errors: to.errors || !!out[i]!.errors }
+  }
+  return out.map(({ words, then, writes }, i) => ({ words, then, writes, ...(away[i] ? { away: away[i] } : {}) }))
 }
+
+/** Where what is piped into a command ends up, when that is not the screen; `tee` writes it to its files as well. */
+const through = (c: Parsed | undefined, to: Away | undefined, errors: boolean): Away | undefined =>
+  c && to ? { files: [...(c.words[0] === 'tee' ? c.words.slice(1).filter((w) => !w.startsWith('-')) : []), ...to.files], errors } : undefined
 
 const RUNNERS = new Set(['npx', 'bunx', 'pnpx', 'uvx', 'sudo', 'time', 'nice', 'nohup', 'env', 'command', 'exec', 'builtin', 'timeout', 'gtimeout', 'stdbuf', 'caffeinate', 'xvfb-run', 'dotenv', 'cross-env', 'then', 'do', 'else', 'if', 'while', 'until', '!', '{'])
 const RUN_PAIRS: Readonly<Record<string, readonly string[]>> = { uv: ['run'], poetry: ['run'], pipenv: ['run'], pdm: ['run'], hatch: ['run'], rye: ['run'], bundle: ['exec'], pnpm: ['exec', 'dlx'], yarn: ['exec', 'dlx'], npm: ['exec'], bun: ['x'], dotenvx: ['run'], direnv: ['exec'] }
@@ -240,7 +328,9 @@ export function allCommands(line: string, depth = 0): ShellCommand[] {
     const at = /^(ba|z|da|k)?sh$/.test(base(w[0] ?? '')) ? w.findIndex((x) => /^-[a-z]*c$/.test(x)) : -1
     const inner = at > 0 && depth < 2 && w[at + 1] ? allCommands(w[at + 1]!, depth + 1) : []
     if (!inner.length) return [c]
-    return [...inner.slice(0, -1), { ...inner[inner.length - 1]!, then: c.then, writes: [...inner[inner.length - 1]!.writes, ...c.writes] }]
+    const shown = inner.map((x) => (c.away && !x.away ? { ...x, away: c.away } : x))
+    const last = shown.at(-1)!
+    return [...shown.slice(0, -1), { ...last, then: c.then, writes: [...last.writes, ...c.writes] }]
   })
 }
 

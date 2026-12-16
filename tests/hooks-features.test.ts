@@ -397,7 +397,7 @@ test('keepMode: the choice goes to the plugin\'s mode row in /config, unless a t
   expect(await keepMode(fake([row()], 'another plugin refused').$, 'on')).toBe('not kept')
   expect(await keepMode(fake([row({ provider: { plugin: 'modelmancer-pro' } })]).$, 'on')).toBe('not kept')
   expect(await keepMode({}, 'on')).toBe('not kept')
-  expect(modeReply('on', 'kept')).toBe('ModelMancer is on: it picks the model and effort for each task. Override a task with m:opus, m:sonnet or m:high; m:auto hands it back. New sessions keep this.')
+  expect(modeReply('on', 'kept')).toBe('ModelMancer is on: it picks the model and effort for each task. Start a message with m:opus, m:sonnet or m:high to choose yourself; that stays until m:auto. New sessions keep this.')
   expect(modeReply('observe', 'locked')).toContain("This lasts for this session: your organization's settings choose the mode for new sessions.")
   expect(modeReply('off', 'not kept')).toContain('to keep it, set mode to off in /config under ModelMancer.')
 })

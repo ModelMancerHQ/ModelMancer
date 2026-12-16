@@ -216,7 +216,7 @@ process, so the command and your prompt never wait for it.
 - `modelmancer version` shows your version, the latest one heard of, and whether the check is on. It
   sends nothing.
 
-## Optional: second opinion
+## Optional: reading with a small model (the `secondOpinion` setting)
 
 Off until you say yes. After a few tasks whose words did not say what kind of work they are,
 ModelMancer asks once, in the row above the prompt, whether a small model may read each new task.

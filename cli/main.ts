@@ -2,13 +2,13 @@
 // All decisions are in cli/route.ts and the shared engine (core/).
 
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { providerFrom } from '../core/models'
 import { type ProviderOutcomes, validOutcomes } from '../core/providers'
-import { forgetLearning, readLearned, readMode, readPlan, readReceipts, readRouteReceipts, readSeenModels, realFinished, shareIO, takeNotes, writeMode, writePlan, writeRouteReceipt, writeSeenModels } from '../adapters/store'
+import { appendLine, forgetLearning, readLearned, readMode, readPlan, readReceipts, readRouteReceipts, readSeenModels, realFinished, shareIO, takeNotes, updateOutcomes, writeMode, writePlan, writeRouteReceipt, writeSeenModels } from '../adapters/store'
 import { fitNote, limitText, noticeModels, planEstimate, planSetText, planTextOther, receiptsText, REPORT_TOOLS, stretchByEstimate, verdictIds, verdictReport, weekText } from '../adapters/engine'
 import { accuracyText, exportLearned, learnedText, weekStart } from '../core/report'
 import { COMMUNITY_DEFAULTS } from '../core/community-defaults'
@@ -75,14 +75,6 @@ function readOutcomes(): ProviderOutcomes | null {
   }
 }
 
-function writeOutcomes(o: ProviderOutcomes): void {
-  const dir = home()
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const tmp = join(dir, `outcomes.json.${process.pid}.tmp`)
-  writeFileSync(tmp, `${JSON.stringify(o)}\n`, { mode: 0o600 })
-  renameSync(tmp, join(dir, 'outcomes.json'))
-}
-
 export async function main(argv: string[]): Promise<number> {
   const detected = {
     provider: providerFrom({
@@ -117,7 +109,7 @@ export async function main(argv: string[]): Promise<number> {
   if (p.command === 'week' || p.command === 'receipt') {
     // The tools' receipts on this machine (<tool>-receipts.jsonl), read because the person asked.
     const now = Date.now()
-    const from = p.command === 'week' ? weekStart(now) - 7 * 86400_000 : 0
+    const from = p.command === 'week' ? weekStart(now, 1) : 0
     // And the picks modelmancer route gave (route-receipts.jsonl).
     const routed = readRouteReceipts().map(validRouteReceipt).filter((r): r is RouteReceipt => !!r)
     if (p.tool === 'route') {
@@ -190,12 +182,11 @@ export async function main(argv: string[]): Promise<number> {
     return process.stdout.write(`${[verdictReport(p.model, readOutcomes(), seen), ...extra].join('\n\n')}\n`), 0
   }
   if (p.command === 'record') {
-    writeOutcomes(applyRecord(readOutcomes(), p.record))
+    updateOutcomes((o) => applyRecord(o, p.record))
     const r = p.record
     // With the tool named, the per-tool log keeps it too (the same line the tool adapters write).
     if (r.tool) {
-      mkdirSync(home(), { recursive: true, mode: 0o700 })
-      appendFileSync(join(home(), 'outcomes.jsonl'), `${JSON.stringify({ v: 1, at: Date.now(), tool: r.tool, provider: r.provider, model: r.model, effort: r.effort, category: r.category, outcome: r.outcome })}\n`, { mode: 0o600 })
+      appendLine(join(home(), 'outcomes.jsonl'), JSON.stringify({ v: 1, at: Date.now(), tool: r.tool, provider: r.provider, model: r.model, effort: r.effort, category: r.category, outcome: r.outcome }))
     }
     const said = r.outcome === 'success' ? OUTCOME_WORDS.good : r.outcome === 'failure' ? OUTCOME_WORDS.bad : 'needed a stronger model'
     return process.stdout.write(`recorded: ${routeLabel(r.provider, r.model, r.effort as Effort)} (${PROVIDER_TABLES[r.provider].name}), ${r.category}, ${r.outcome}: ${said}${r.tool ? ` (in ${r.tool})` : ''}\n`), 0
@@ -247,7 +238,7 @@ export async function main(argv: string[]): Promise<number> {
   const KEYS: Record<string, string> = { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', google: 'GEMINI_API_KEY (or GOOGLE_API_KEY)', xai: 'XAI_API_KEY', mistral: 'MISTRAL_API_KEY', deepseek: 'DEEPSEEK_API_KEY', qwen: 'DASHSCOPE_API_KEY' }
   const wanted = options.secondOpinion || process.env.MODELMANCER_SECOND_OPINION === 'on'
   const second = !wanted ? null : !oa ? 'not needed (too few words, only pasted text, or you named the model)' : !auth ? `not asked: ${KEYS[oa.provider] ?? `the ${oa.provider} key`} is not set` : opinion ? 'asked' : 'asked, no usable answer'
-  if (second) out = p.options.format === 'json' ? JSON.stringify({ ...JSON.parse(out), secondOpinion: second }, null, 2) : p.options.format === 'text' ? `${out}\n  second opinion: ${second}` : out
+  if (second) out = p.options.format === 'json' ? JSON.stringify({ ...JSON.parse(out), secondOpinion: second }, null, 2) : p.options.format === 'text' ? `${out}\n  reading with a small model: ${second}` : out
   // Models new in the tables since these tools last looked, as Claude Code notices them at a session's
   // start: in the answer for text and JSON, on standard error where a shell reads the answer.
   let fresh: string | null = null

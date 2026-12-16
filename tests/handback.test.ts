@@ -179,3 +179,45 @@ test('reports that did nothing, stopped short or were not checked', () => {
     ['read', 'ok', 'I was able to finish: it is in core/a.ts'],
   ] as const) expect(`${report}: ${state(job, report)}`).toBe(`${report}: ${want}`)
 })
+
+test('a report that says the change is unfinished or failing is never taken as done', () => {
+  const build = (r: string) => checkReport('build', 'Add the check to core/a.ts and run the tests', r)
+  for (const r of [
+    'The implementation is incomplete: core/a.ts checked.', 'The fix is incomplete, core/a.ts tests pass.', 'The change is not finished: core/a.ts, tests pass.', 'The refactor is only half-finished. core/a.ts tests pass',
+    'I was not able to get the tests to pass in core/a.ts.', "I'm unable to make core/a.ts compile.", "Couldn't finish: core/a.ts has test failures.", 'This task could not be completed because core/a.ts is read-only; checked.',
+    'Ich konnte core/a.ts nicht fertigstellen. Tests laufen.',
+  ]) expect(`${r}: ${build(r).bad}`).toBe(`${r}: true`)
+  for (const r of ['Tests are failing in core/a.ts after my change.', 'Edited core/a.ts but the build is broken.', 'Edited core/a.ts, tests do not pass.', "Edited core/a.ts. The tests didn't pass.", "I'm unable to run the tests; edited core/a.ts"]) expect(`${r}: ${build(r).missing.length}`).toBe(`${r}: 1`)
+  for (const r of [
+    'Edited core/a.ts. The tests did not pass at first; now all 12 pass.', 'The build was broken by core/a.ts; fixed, tests pass.', 'Edited core/a.ts. The change is not complete until you restart the server; tests pass.',
+    'Edited core/a.ts, 12/12 ok.', 'core/a.ts angepasst, Testlauf ohne Fehler.',
+  ]) expect(`${r}: ${build(r).missing.join()}`).toBe(`${r}: `)
+})
+
+test('what a search found about errors or an open task is no failure of the search', () => {
+  const read = (r: string) => checkReport('read', 'Find where errors are handled', r)
+  for (const r of ['Error: handling is done in core/errors.ts; connection errors are refused there.', 'Error: sessions are validated in core/session.ts, rate limit applies.', 'validateToken() in class AuthGuard']) expect(`${r}: ${read(r).missing.join()}`).toBe(`${r}: `)
+  expect(read('Status of the plan: the task is not done; core/a.ts lacks the check.').bad).toBe(false)
+  for (const r of ['Error: spawn ENOENT', "Error: Cannot find module './x.json'", "Error: Cannot read properties of undefined in core/a.ts, connection aborted", 'Error: request timed out; retry later', 'Error: prompt is too long: limit exceeded', 'Error: 529 overloaded', 'Now let me check core/auth.ts:', 'I have not finished; core/a.ts is next.']) expect(`${r}: ${read(r).bad}`).toBe(`${r}: true`)
+})
+
+test('a helper that says tests fail or were not run is not cleared by a good word about something else', () => {
+  const says = (r: string) => checkReport('build', 'Fix the parser and run the tests', `Changed src/parser.ts. ${r}`).missing.join()
+  for (const r of [
+    'Two tests are still failing. All the others pass.', '2 tests still fail. The rest all pass.', '2 failed, 10 passed. Before my change all 12 passed.', 'The build is still broken, but all unit tests pass.',
+    'The tests still fail: the fixed path should pass but does not.', 'Three tests are now failing. The build passes.', '3 of 12 tests fail with a timeout.', 'The suite is red.', 'The tests fail. The linter now passes.', 'Tests are still failing. The build passes now.',
+    '12 tests pass, 2 fail.', '10 passed, 2 failed.', 'npm test fails.', 'Tests currently fail.', 'The tests still fail with a timeout.', 'All tests pass except two.', 'npm test: 2 failing.', 'The build is now broken.', 'Typecheck fails with 3 errors.', 'Lint reports 3 errors.', '3 tests fail on Windows.', '2 tests fail unless the server runs.', 'Zwei Tests sind rot.', 'Die Tests laufen nicht durch.', 'Es schlagen noch 3 Tests fehl.', 'The build is still broken. The unit tests now pass.', 'One test still fails.', 'Der Build schl\u00e4gt fehl.', 'Die Tests schlagen noch fehl, die \u00fcbrigen Tests sind gr\u00fcn.',
+  ]) expect(`${r}: ${says(r)}`).toBe(`${r}: it says tests still fail`)
+  for (const r of [
+    'I could not run the tests, so I do not know whether they all pass.', 'I have not tested it. It should now pass.', 'I did not run the tests; CI will then pass or fail.', 'Not tested. Everything now compiles.',
+    'At first I was unable to run the tests. They should pass.', 'Die Tests wurden nicht ausgef\u00fchrt.', 'Ich konnte die Tests nicht ausf\u00fchren.',
+  ]) expect(`${r}: ${says(r)}`).toBe(`${r}: it says the change was not checked`)
+  for (const r of ['The tests did not pass at first; now all 12 pass.', 'Tests were failing because of the import. Fixed; all tests pass.', 'Initially I could not run the tests, then installed the deps; all 12 pass.', 'The tests do not pass without the fix; they now pass.', '2 tests fail without the fix; with it all 12 pass.', '2 tests fail without the fix and pass with it.', 'The code does not compile without the flag. npm test: all 12 tests pass.', 'I added a test that makes sure 2 tests fail on bad input. All 12 tests pass.', 'Without the fix 2 tests fail. With it all 12 pass.', 'Tests are failing in main because of the same bug. With this change they all pass.', 'The tests are broken into three files. All 12 tests pass.', 'If the cache is stale the tests fail. I clear it first; all 12 tests pass.', 'The build is broken in main; now it compiles and all tests pass.', 'Die Tests schlagen ohne den Fix fehl. Jetzt sind alle Tests gr\u00fcn.']) expect(`${r}: ${says(r)}`).toBe(`${r}: `)
+  expect(says('\n\nNow let me run the tests:')).toContain('it stops before the end')
+})
+
+test('a helper cut off by an error is a bad report though it names a file', () => {
+  const bad = (r: string) => checkReport('read', 'Find where the database connects', r).bad
+  for (const r of ['Error: The operation was aborted while reading src/db.ts', 'Error: Connection lost while reading src/db.ts', 'Error: stream timed out after src/db.ts', 'Error: overloaded while reading src/db.ts', 'Error: the response was interrupted at src/db.ts']) expect(`${r}: ${bad(r)}`).toBe(`${r}: true`)
+  for (const r of ['Error: the connection handler in src/db.ts swallows aborted requests.', 'Error: handling of lost connections is in src/db.ts', 'Error: Response is closed early in src/a.ts; I fixed it and all tests pass.']) expect(`${r}: ${bad(r)}`).toBe(`${r}: false`)
+})

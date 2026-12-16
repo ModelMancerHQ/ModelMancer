@@ -232,6 +232,9 @@ export function parseTeamRules(json: string): { rules: TeamRules; pathRules: Pat
       else warnings.push(`effortFloor["${c}"]: effort must be one of ${EFFORT_NAMES.join(', ')}`)
     }
   }
+  const strange = (Array.isArray(raw.neverAuto) ? raw.neverAuto : raw.neverAuto === undefined ? [] : [raw.neverAuto]).filter((t: unknown) => typeof t !== 'string' || !TIER_NAMES.includes(t))
+  if (strange.length || (raw.neverAuto !== undefined && !Array.isArray(raw.neverAuto))) warnings.push(`neverAuto: must be a list of models (${TIER_NAMES.join(', ')})${strange.length ? `; "${String(strange[0]).slice(0, 30)}" was ignored` : ''}`)
+  if (raw.commitReview !== undefined && !['risky', 'always', 'off'].includes(raw.commitReview)) warnings.push('commitReview: must be one of risky, always, off')
   if (Array.isArray(raw.neverAuto)) rules.neverAuto = raw.neverAuto.filter((t: unknown) => typeof t === 'string' && TIER_NAMES.includes(t))
   if (Array.isArray(raw.reminders)) rules.reminders = raw.reminders.filter((r: unknown) => typeof r === 'string').map((r: string) => r.slice(0, 200)).slice(0, 10)
   if (['risky', 'always', 'off'].includes(raw.commitReview)) rules.commitReview = raw.commitReview

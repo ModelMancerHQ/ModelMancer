@@ -36,7 +36,8 @@ import { PROVIDER_TABLES, type ProviderOutcomes, providerModel } from '../../cor
 import type { RepoFacts } from '../../cli/route'
 import type { TeamPolicy } from '../../core/policy'
 import type { AddonLearning } from '../addon'
-import { welcomeNote } from '../../core/words'
+import { toolCheckOff } from '../versioncheck'
+import { settingsNote, welcomeNote } from '../../core/words'
 
 /** How Gemini CLI switches ModelMancer on, said in its notes. */
 export const GEMINI_APPLY = 'modelmancer on applies it.'
@@ -287,6 +288,9 @@ export function handle(input: any, io: HookIO): Record<string, unknown> {
       }
     }
     if (fresh) c = { ...c, notes: [...(c.notes ?? []), fresh] }
+    // A variable set to something it does not take: said once a session, with what applies instead.
+    const wrong = c.lastPromptAt ? null : settingsNote([{ name: 'MODELMANCER_MODE', value: io.env.MODELMANCER_MODE, takes: ['on', 'observe', 'off'], used: 'observe' }])
+    if (wrong) c = { ...c, notes: [...(c.notes ?? []), wrong] }
     // Once a week, at the first session: Claude Code's line about last week, from Gemini CLI's receipts.
     if (!c.lastPromptAt && io.receipts && io.notedWeek && io.noteWeek) {
       try {
@@ -302,7 +306,7 @@ export function handle(input: any, io: HookIO): Record<string, unknown> {
     if (!c.lastPromptAt && io.welcomed && io.markWelcomed && io.env.MODELMANCER_NOTES !== 'off') {
       try {
         if (!io.welcomed()) {
-          welcome = welcomeNote(mode, 'modelmancer on', 'modelmancer receipt')
+          welcome = welcomeNote(mode, 'modelmancer on', 'modelmancer receipt', toolCheckOff(io.env) ? null : 'MODELMANCER_VERSION_CHECK=off')
           io.markWelcomed()
         }
       } catch {
@@ -324,7 +328,9 @@ export function handle(input: any, io: HookIO): Record<string, unknown> {
     c = atCliLevel(r.conversation)
     finish(r.finished, st, io)
     if (r.nudge) io.keepFreshNudge?.(r.nudge)
-    if (r.newTask && c.pick) io.log(pickLine(c.pick, mode === 'observe', true, null, GEMINI_APPLY))
+    // With what the message pinned: what runs, not only what ModelMancer would pick.
+    const runs = currentPick(c, st) ?? c.pick
+    if (r.newTask && runs) io.log(pickLine(runs, mode === 'observe', true, null, GEMINI_APPLY))
     // Observing because nothing was set: after enough watched tasks, the plugin's note on switching it on.
     if (r.newTask && io.watch && io.updateWatch) {
       const n = observeNote(io.watch(), st, io.env.MODELMANCER_MODE === 'observe', io.now())
@@ -341,8 +347,8 @@ export function handle(input: any, io: HookIO): Record<string, unknown> {
     c = shown.conversation
     io.writeConversation(id, c)
     // The pick line without the cost estimate unless asked for, as Claude Code's statusLine / statusCost options.
-    const status = r.newTask && c.pick && !c.off && io.env.MODELMANCER_STATUS_LINE !== 'off'
-    const lines = [...(welcome ? [welcome] : []), ...(status ? [pickLine(c.pick!, mode === 'observe', io.env.MODELMANCER_STATUS_COST === 'on', null, GEMINI_APPLY)] : []), ...shown.lines, ...(ask ? [ask.text] : [])]
+    const status = r.newTask && runs && !c.off && io.env.MODELMANCER_STATUS_LINE !== 'off'
+    const lines = [...(welcome ? [welcome] : []), ...(status ? [pickLine(runs!, mode === 'observe', io.env.MODELMANCER_STATUS_COST === 'on', null, GEMINI_APPLY)] : []), ...shown.lines, ...(ask ? [ask.text] : [])]
     if (welcome) io.log(welcome)
     if (ask) {
       io.log(ask.text)

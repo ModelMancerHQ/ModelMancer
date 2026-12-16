@@ -14,7 +14,7 @@ import type { NudgeMemory } from '../core/session'
 import { type Options, type RepoFacts, workLabel } from '../cli/route'
 import { FLOOR_HELP, floorOf } from '../cli/route'
 import { RELEASE } from '../core/release'
-import { notOneOf } from '../core/words'
+import { notOneOf, splitFlags } from '../core/words'
 import { type PolicyHolder, policyHolder } from '../adapters/addon'
 import { opinionAsk, type OpinionAsk } from '../adapters/engine'
 import { opinionReply, opinionRequest } from '../adapters/opinion'
@@ -22,7 +22,7 @@ import { type Opinion, parseOpinion } from '../core/second'
 import { helperPick, onHelper } from '../adapters/engine'
 import { answeredModel, type Conversation, estimateText, finishedRecords, finishOpen, learnFinished, learningOf, learnRanges, learnRework, lessonFor, type Finished, newConversation, noteAsked, notesFor, onAnswered, onCommand, onFileChanged, onMainTool, onPlanList, onUsage, onUserText, type OutcomeRecord, type Settings, takeRework, type TurnPick, workRef, type WorkRef } from '../adapters/engine'
 import { type ToolEvent, toolEventsOf } from './tools'
-import { effortIn, type Family, familyOf, firstUserText, geminiModelOf, geminiPathWith, lastUserText, logLine, modelFromJson, rewriteBody, shapeOf, type Tokens, UsageTap, usageFromJson } from './rewrite'
+import { effortIn, type Family, familyOf, firstUserText, geminiModelOf, geminiPathWith, lastUserText, logLine, modelFromJson, rewriteBody, SENTINEL, shapeOf, type Tokens, UsageTap, usageFromJson } from './rewrite'
 
 /** The proxy's version is the release's (core/release.ts), as the command's. */
 export const PROXY_VERSION = RELEASE
@@ -42,6 +42,8 @@ export interface ProxyOptions {
   stretch?: 'auto' | 'on' | 'off'
   /** Trials of a cheaper start for Claude picks, as in Claude Code (default on). */
   trials?: 'on' | 'off'
+  /** The start line chose the mode (--on, --observe): the saved one does not count. */
+  modeSet?: boolean
   /** observe: work out and report the pick (x-modelmancer header, log) without changing requests. */
   mode: 'on' | 'observe'
   /** Where finished tasks are appended as receipts (JSON lines), or null for none. Null: the default file. */
@@ -63,7 +65,7 @@ export const DEFAULT_PROXY: ProxyOptions = {
   floor: 'haiku',
   effort: null,
   fable: 'credits',
-  mode: 'on',
+  mode: 'observe',
   receipts: undefined,
   cwd: '.',
 }
@@ -86,10 +88,12 @@ Options:
                               weekly limit that would run out first (with API keys there is none, so it stays off)
   --trials on|off             Claude picks: when a kind of work keeps going well, 1 task in 5 tries one effort step
                               less, and that work starts lower only if those went well too (default on)
-  --observe                   watch only: report the pick (x-modelmancer header and log); change nothing
+  --on                        apply the picks: requests run on the model and effort ModelMancer chooses
+  --observe                   watch only: report the pick (x-modelmancer header and log); change nothing.
+                              Without either, the mode set with "modelmancer on" counts, else it watches
   --receipts <file>           JSON lines of finished tasks (default ~/.modelmancer/proxy-receipts.jsonl)
   --no-receipts
-  --second-opinion            each new task is classified by the provider's small model
+  --second-opinion            reading with a small model: the provider's small model reads each new task
                               (off by default: it sends those words in one more request, with your key)
   -C <dir>                    the repository, for its name and .modelmancer.json (default .)
   -v, --version               the version
@@ -105,10 +109,11 @@ Prompts and keys are never logged or stored. See docs/MIDSESSION.md.`
 export const isLoopback = (host: string) => LOOPBACK.includes(host)
 
 /** Parses the proxy's command line. */
-const PROXY_FLAGS = ['--port', '--host', '--openai-upstream', '--anthropic-upstream', '--google-upstream', '--floor', '--effort', '--fable', '--stretch', '--trials', '--observe', '--receipts', '--no-receipts', '--second-opinion', '-C', '--version', '--help']
+const PROXY_FLAGS = ['--port', '--host', '--openai-upstream', '--anthropic-upstream', '--google-upstream', '--floor', '--effort', '--fable', '--stretch', '--trials', '--on', '--observe', '--receipts', '--no-receipts', '--second-opinion', '-C', '--version', '--help']
 
-export function parseProxyArgs(argv: readonly string[], base: ProxyOptions = DEFAULT_PROXY): { options: ProxyOptions } | { help: true } | { version: true } | { error: string } {
+export function parseProxyArgs(args: readonly string[], base: ProxyOptions = DEFAULT_PROXY): { options: ProxyOptions } | { help: true } | { version: true } | { error: string } {
   const o: ProxyOptions = { ...base, upstream: { ...base.upstream } }
+  const argv = splitFlags(args, ['--port', '--host', '--openai-upstream', '--anthropic-upstream', '--google-upstream', '--floor', '--effort', '--fable', '--stretch', '--trials', '--receipts'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     const v = () => argv[++i]
@@ -147,7 +152,10 @@ export function parseProxyArgs(argv: readonly string[], base: ProxyOptions = DEF
       const f = v() ?? ''
       if (!['auto', 'on', 'off'].includes(f)) return { error: '--stretch needs one of on, off, auto' }
       o.stretch = f as 'auto' | 'on' | 'off'
-    } else if (a === '--observe') o.mode = 'observe'
+    } else if (a === '--on' || a === '--observe') {
+      o.mode = a === '--on' ? 'on' : 'observe'
+      o.modeSet = true
+    }
     else if (a === '--receipts') {
       const f = v()
       if (!f) return { error: '--receipts needs a file' }
@@ -171,6 +179,14 @@ export function upstreamUrl(raw: string | undefined): string | null {
 
 const PROVIDER_OF: Record<Family, ProviderId> = { claude: 'anthropic', openai: 'openai', google: 'google' }
 
+/**
+ * The mode to start in: the start line's, else the one chosen for every tool (`modelmancer on`, or
+ * MODELMANCER_MODE), else watching. Off has no proxy of its own: it watches and changes nothing.
+ */
+export function startMode(o: Pick<ProxyOptions, 'mode' | 'modeSet'>, chosen: string | null | undefined): ProxyOptions['mode'] {
+  return o.modeSet ? o.mode : chosen === 'on' ? 'on' : 'observe'
+}
+
 /** The table id of the model a tool asked for, for pricing requests the proxy did not change. */
 function servedModel(family: Family, model: string | null): string | null {
   if (!model) return null
@@ -186,6 +202,13 @@ function wireModel(p: TurnPick, claudeProvider: Provider): string {
   return (t && MODEL_IDS[claudeProvider][t]) || p.model
 }
 
+/** The network's own code for a failed request (ENOTFOUND, ECONNREFUSED), in brackets; nothing when there is none. */
+function codeOf(err: unknown): string {
+  const e = err as { code?: unknown; cause?: { code?: unknown } } | null
+  const code = e?.cause?.code ?? e?.code
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{2,40}$/.test(code) ? ` (${code})` : ''
+}
+
 /** FNV-1a: a short in-memory key for a conversation, so its text is not kept as the key. */
 function fnv(s: string): string {
   let h = 0x811c9dc5
@@ -194,7 +217,7 @@ function fnv(s: string): string {
 }
 
 // Headers that describe one connection, not the request: not forwarded either way.
-const HOP = new Set(['host', 'connection', 'keep-alive', 'proxy-authorization', 'proxy-authenticate', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length', 'accept-encoding', 'origin', 'x-modelmancer-parent'])
+const HOP = new Set(['host', 'connection', 'keep-alive', 'proxy-authorization', 'proxy-authenticate', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length', 'accept-encoding', 'origin', 'expect', 'x-modelmancer-parent'])
 const HOP_BACK = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'content-encoding'])
 
 export interface ProxyRequest {
@@ -219,6 +242,8 @@ export interface Sink {
   end(): void
   /** True once the answer has started (headers sent). */
   readonly started: boolean
+  /** True once the tool hung up (Esc): nothing is left to answer. */
+  readonly gone?: boolean
   /** Drops the connection (a stream broke halfway). */
   fail(): void
 }
@@ -291,9 +316,15 @@ async function opinionVia(send: Upstream, provider: ProviderId, ask: OpinionAsk,
 export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (line: string) => void; onReceipt: (r: Receipt) => void; onRecord?: (r: OutcomeRecord) => void; outcomes?: () => ProviderOutcomes | null; learned?: () => Learned | null; updateLearned?: (f: (l: Learned) => Learned | null) => void; ranges?: (provider: ProviderId) => RangeCals | null; updateRanges?: (provider: ProviderId, f: (r: RangeCals) => RangeCals | null) => void; onLesson?: (l: Lesson) => void; /** The command line's sharing answer, for an add-on (adapters/addon.ts shareAnswer). */ shareAnswer?: () => 'yes' | 'no' | 'unasked'; freshNudge?: () => NudgeMemory | null; keepFreshNudge?: (m: NudgeMemory) => void; recent?: () => WorkRef[] | null; addRecent?: (ref: WorkRef) => void; dropRecent?: (ref: WorkRef) => void; now?: () => number }): Proxy {
   const now = hooks.now ?? (() => Date.now())
   const claudeProvider = providerFrom({ baseUrl: o.upstream.anthropic })
+  // A request that leaves the model to ModelMancer (it asks for "modelmancer") runs on the picks even
+  // while the proxy only watches: no API has a model of that name. Only that request: a tool's other
+  // ones keep their own model.
+  const modeFor = (requested: string | null): ProxyOptions['mode'] => (requested?.toLowerCase() === SENTINEL ? 'on' : o.mode)
+  // Per conversation, whether every request of its task so far ran on the picks: only such a task says something about them.
+  const ranOnPicks = new Map<string, { task: number; all: boolean }>()
   // Team rules from an add-on: effort floors, the team's model per kind of work, and path rules on the files the tool changes (read from its tool calls).
   const policy = policyHolder({ shareAnswer: hooks.shareAnswer })
-  const settingsFor = (provider: ProviderId): Settings => ({ tool: 'proxy', provider, mode: o.mode, floor: o.floor, effort: o.effort, fable: o.fable, repo, outcomes: safeOutcomes(), only: null, policy: policy.get(), ...learningOf(policy.learning), learned: provider === 'anthropic' ? safeLearned() : null, ranges: safeRanges(provider), stretch: o.stretch ?? 'auto', trials: o.trials ?? 'on', recent: safeRecent() })
+  const settingsFor = (provider: ProviderId, mode: ProxyOptions['mode'] = o.mode): Settings => ({ tool: 'proxy', provider, mode, floor: o.floor, effort: o.effort, fable: o.fable, repo, outcomes: safeOutcomes(), only: null, policy: policy.get(), ...learningOf(policy.learning), learned: provider === 'anthropic' ? safeLearned() : null, ranges: safeRanges(provider), stretch: o.stretch ?? 'auto', trials: o.trials ?? 'on', recent: safeRecent() })
   const safeRecent = () => {
     try {
       return hooks.recent?.() ?? null
@@ -324,13 +355,14 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
   }
   const conversations = new Map<string, Conversation>()
 
-  const finish = (f: Finished | null) => {
+  const finish = (f: Finished | null, key: string) => {
     if (!f) return
     try {
-      const st = settingsFor(f.task.pick.provider)
+      const ran = ranOnPicks.get(key)
+      const st = settingsFor(f.task.pick.provider, ran?.task === f.task.id ? (ran.all ? 'on' : 'observe') : o.mode)
       const { receipt, record } = finishedRecords(f, st, now())
       // In observe mode, or in a conversation that stepped back to observing, the tool's own model ran.
-      const on = o.mode === 'on' && !f.task.observed
+      const on = st.mode === 'on' && !f.task.observed
       // Tools behind the proxy call the API with their own key: billed per token.
       if (receipt) hooks.onReceipt({ ...receipt, provider: receipt.provider === 'anthropic' ? claudeProvider : receipt.provider, billing: 'api', ...(on ? {} : { observe: true }) } as Receipt)
       // Then nothing is taught about the pick.
@@ -356,8 +388,9 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
     conversations.set(key, c) // most recently used last
     if (conversations.size > MAX_CONVERSATIONS) {
       const [oldKey, old] = conversations.entries().next().value as [string, Conversation]
-      finish(finishOpen(old).finished)
+      finish(finishOpen(old).finished, oldKey)
       conversations.delete(oldKey)
+      ranOnPicks.delete(oldKey)
     }
     return c
   }
@@ -441,12 +474,14 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
     let newTask = false
     let conv: { key: string; taskId: number | null; helper?: true } | null = null
     let observing = o.mode === 'observe'
+    let mode = o.mode
     let answered: string | null = null
     try {
       const parsed = shape && body.length ? (JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>) : null
       // Gemini names the model in the path, the other APIs in the body.
       requested = shape === 'gemini-generate' ? geminiModelOf(req.path) : parsed && typeof parsed.model === 'string' ? parsed.model : null
       family = parsed ? familyOf(shape!, requested) : null
+      mode = modeFor(requested)
       if (shape && parsed && family) {
         const provider = PROVIDER_OF[family]
         const sid = header('session_id') ?? header('x-session-id') ?? header('conversation_id')
@@ -464,7 +499,7 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
           let hp = helperPicks.get(hk)
           if (hp === undefined) {
             const parentConv = conversationFor(parentKey, provider)
-            hp = first ? helperPick(first, parentConv.pick?.model ?? null, settingsFor(provider), parentConv.task?.kept ?? null) : null
+            hp = first ? helperPick(first, parentConv.pick?.model ?? null, settingsFor(provider, mode), parentConv.task?.kept ?? null) : null
             if (helperPicks.size >= 200) helperPicks.delete(helperPicks.keys().next().value!)
             helperPicks.set(hk, hp)
             if (parentConv.task) conversations.set(parentKey, onHelper(parentConv))
@@ -472,7 +507,7 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
           const parentNow = conversations.get(parentKey)
           conv = { key: parentKey, taskId: parentNow?.task?.id ?? null, helper: true }
           pick = hp
-          observing = o.mode === 'observe' || !!parentNow?.observing
+          observing = mode === 'observe' || !!parentNow?.observing
           if (pick) wire = wireModel(pick, claudeProvider)
           if (pick && wire && !observing) {
             body = encoder.encode(JSON.stringify(rewriteBody(shape, parsed, wire, pick.effort)))
@@ -485,7 +520,7 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
         applyTools(key, provider, toolEventsOf(shape, parsed), true)
         const conv0 = conversations.get(key)!
         const userText = lastUserText(shape, parsed)
-        const st0 = { ...settingsFor(provider), secondOpinion: !!o.secondOpinion }
+        const st0 = { ...settingsFor(provider, mode), secondOpinion: !!o.secondOpinion }
         // A second opinion on a new task (off unless --second-opinion), before the pick.
         const ask = o.secondOpinion ? opinionAsk(conv0, userText, st0) : null
         const base = shape === 'anthropic-messages' ? o.upstream.anthropic : shape === 'gemini-generate' ? o.upstream.google : o.upstream.openai
@@ -494,10 +529,10 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
         const r0 = onUserText(conv0, userText, opinion ? { ...st0, opinion } : st0, started)
         // The model and effort the tool asked for, at the task's first request: the person's own setting, for the receipt.
         const r = { ...r0, conversation: noteAsked(r0.conversation, requested, effortIn(shape, parsed)) }
-        finish(r.finished)
+        finish(r.finished, key)
         if (r.nudge) hooks.keepFreshNudge?.(r.nudge)
         // A correction of a Claude pick (a pin mid-task, m:wrong) teaches the vocabulary, as in Claude Code.
-        if (r.teach && o.mode === 'on' && hooks.updateLearned) {
+        if (r.teach && mode === 'on' && hooks.updateLearned) {
           const t = r.teach
           hooks.updateLearned((l) => learnVocabFrom(l, t.features, t.direction))
         }
@@ -506,10 +541,14 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
         for (const line of said.notes) hooks.log(line)
         conversations.set(key, said.conversation)
         conv = { key, taskId: r.conversation.task?.id ?? null }
+        if (conv.taskId !== null) {
+          const ran = ranOnPicks.get(key)
+          ranOnPicks.set(key, { task: conv.taskId, all: mode === 'on' && (ran?.task !== conv.taskId || ran.all) })
+        }
         pick = r.pick
         newTask = r.newTask
         // A conversation whose picks were answered by other models only observes (onAnswered).
-        observing = o.mode === 'observe' || !!said.conversation.observing
+        observing = mode === 'observe' || !!said.conversation.observing
         if (pick) wire = wireModel(pick, claudeProvider)
         if (pick && wire && !observing) {
           body = encoder.encode(JSON.stringify(rewriteBody(shape, parsed, wire, pick.effort)))
@@ -568,11 +607,13 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
         tokens = usageFromJson(text)
         answered = modelFromJson(text)
       }
-    } catch {
-      if (!out.started) {
+    } catch (err) {
+      // The tool hung up: no failure of the network, and nobody to tell.
+      if (out.gone) (status = 499), out.fail()
+      else if (!out.started) {
         out.head(502, { 'content-type': 'application/json' })
         const flag = anthropic ? '--anthropic-upstream' : google ? '--google-upstream' : '--openai-upstream'
-        await out.write(json(JSON.stringify({ error: { message: `modelmancer proxy: could not reach ${upstreamBase || 'the upstream API'}. Check the network, or point the proxy elsewhere with ${flag} <url>.` } })))
+        await out.write(json(JSON.stringify({ error: { message: `modelmancer proxy: could not reach ${upstreamBase || 'the upstream API'}${codeOf(err)}. Check the network, or point the proxy elsewhere with ${flag} <url>.` } })))
         out.end()
       } else out.fail()
     }
@@ -582,7 +623,7 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
     // The model that answered a request ModelMancer set, as Claude Code checks it: a different one is
     // not picked again here, and after two this conversation only observes (engine.ts onAnswered).
     if (conv && !conv.helper && latest && pick && !observing && status < 300 && answered) {
-      const st = settingsFor(latest.provider)
+      const st = settingsFor(latest.provider, mode)
       const said = notesFor(onAnswered(latest, pick.model, answered, st), null)
       for (const line of said.notes) hooks.log(line)
       latest = said.conversation
@@ -602,7 +643,7 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
     handle,
     policy,
     flush() {
-      for (const c of conversations.values()) finish(finishOpen(c).finished)
+      for (const [key, c] of conversations) finish(finishOpen(c).finished, key)
       conversations.clear()
     },
   }

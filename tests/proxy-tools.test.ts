@@ -95,7 +95,7 @@ test('the proxy handles the tool\'s calls as Claude Code does: failing checks es
   const receipts: Receipt[] = []
   const logs: string[] = []
   const added: unknown[] = []
-  const p = createProxy({ ...DEFAULT_PROXY, cwd: '/w/app' }, { name: 'app', files: null, teamRules: null }, { log: (l) => logs.push(l), onReceipt: (r) => receipts.push(r), addRecent: (r) => added.push(r), now: () => NOW })
+  const p = createProxy({ ...DEFAULT_PROXY, mode: 'on', cwd: '/w/app' }, { name: 'app', files: null, teamRules: null }, { log: (l) => logs.push(l), onReceipt: (r) => receipts.push(r), addRecent: (r) => added.push(r), now: () => NOW })
   await p.handle(req({ model: 'gpt-6.2-sol', input: [user] }), send, out())
   // The same failure twice: a retry, then more effort (core/failures.ts nextStep), each counted once
   // though every request repeats the history.

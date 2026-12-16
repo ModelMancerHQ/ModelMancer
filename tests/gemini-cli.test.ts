@@ -77,6 +77,8 @@ test('observe, off and proxy: nothing is switched', () => {
 test('m:off and pins: the person decides', () => {
   const s = io({ MODELMANCER_MODE: 'on' })
   handle({ ...base, hook_event_name: 'BeforeAgent', prompt: 'm:opus ' + DEBUG }, s.x)
+  // What it says is what runs.
+  expect(s.logs.join('\n')).toContain('using Gemini 4 Carbon')
   expect(handle(model('auto'), s.x)).toMatchObject({ hookSpecificOutput: { llm_request: { model: 'gemini-4-carbon' } } })
   handle({ ...base, hook_event_name: 'BeforeAgent', prompt: 'm:off' }, s.x)
   expect(handle(model('auto'), s.x)).toEqual({})

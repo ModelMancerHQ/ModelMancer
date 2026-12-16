@@ -13,6 +13,9 @@ if (major < 22 || (major === 22 && minor < 18)) {
   process.exit(1)
 }
 
+// The reader went away (modelmancer log | head): not an error.
+for (const s of [process.stdout, process.stderr]) s.on('error', (e) => process.exit(e?.code === 'EPIPE' ? 0 : 1))
+
 registerHooks({ resolve, load })
 const { main } = await import('./main.ts')
 process.exitCode = await main(process.argv.slice(2))

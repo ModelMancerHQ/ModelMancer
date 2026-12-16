@@ -274,13 +274,10 @@ test('status line: the pick in words, no meter or name (the app labels the line)
 })
 
 test('costSuffix: the task estimate with two decimals, nothing without one', () => {
-  const s = taskState('Fix the failing login test in auth.ts')
-  expect(costSuffix(s)).toBe('')
-  expect(costSuffix(initialState('on'))).toBe('')
-  expect(costSuffix({ ...s, task: { ...s.task!, fitAtStart: { verdict: 'unknown', usd: null } } })).toBe('')
-  expect(costSuffix({ ...s, task: { ...s.task!, fitAtStart: { verdict: 'fits', usd: [0.4, 1.1] } } })).toBe(' · ~$0.40')
-  expect(costSuffix({ ...s, task: { ...s.task!, fitAtStart: { verdict: 'fits', usd: [2.346, 5] } } })).toBe(' · ~$2.35')
-  expect(costSuffix({ ...s, task: { ...s.task!, fitAtStart: { verdict: 'fits', usd: [Number.NaN, 1] } } })).toBe('')
+  expect(costSuffix(null)).toBe('')
+  expect(costSuffix([0.4, 1.1])).toBe(' · task ~$0.40')
+  expect(costSuffix([2.346, 5])).toBe(' · task ~$2.35')
+  expect(costSuffix([Number.NaN, 1])).toBe('')
 })
 
 test('onAgentSpawn: cheap for reading, nothing when off', () => {

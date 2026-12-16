@@ -115,8 +115,8 @@ test('proxy: Claude picks read and update the learned starts', async () => {
   const strength = (b: any) => TIERS.indexOf((['haiku', 'sonnet', 'opus', 'fable'].find((t) => String(b.model).includes(t)) ?? 'haiku') as any) * 10 + EFFORTS.indexOf(b.output_config?.effort ?? 'medium')
   let learned: Learned | null = wentBadly()
   const updated: Learned[] = []
-  const p = createProxy({ ...DEFAULT_PROXY }, REPO, { log: () => {}, onReceipt: () => {}, learned: () => learned, updateLearned: (f) => { const n = f(learned ?? emptyLearned()); if (n) updated.push((learned = n)) }, now: () => NOW })
-  const plain = createProxy({ ...DEFAULT_PROXY }, REPO, { log: () => {}, onReceipt: () => {}, now: () => NOW })
+  const p = createProxy({ ...DEFAULT_PROXY, mode: 'on' }, REPO, { log: () => {}, onReceipt: () => {}, learned: () => learned, updateLearned: (f) => { const n = f(learned ?? emptyLearned()); if (n) updated.push((learned = n)) }, now: () => NOW })
+  const plain = createProxy({ ...DEFAULT_PROXY, mode: 'on' }, REPO, { log: () => {}, onReceipt: () => {}, now: () => NOW })
   const up = upstream()
   const up2 = upstream()
   const first = [{ role: 'user', content: CODING }]
@@ -1165,7 +1165,7 @@ test('observe nudge: the plugin\'s note and limits, in each tool\'s terms; never
   const head = plugin.replace(' /mancer on lets it pick, now and in new sessions.', '')
   expect(observeNote(m, watchSettings('opencode'), false, now).note).toBe(`${head} modelmancer on lets it pick from its next session (or "mode": "on" in its options).`)
   expect(observeNote(m, watchSettings('gemini-cli'), false, now).note).toBe(`${head} modelmancer on lets it pick (or MODELMANCER_MODE=on).`)
-  expect(observeNote(m, watchSettings('proxy'), false, now).note).toBe(`${head} Start the proxy without --observe to let it pick.`)
+  expect(observeNote(m, watchSettings('proxy'), false, now).note).toBe(`${head} Start the proxy with --on to let it pick.`)
   const n = observeNote(m, watchSettings('opencode'), false, now)
   expect(n.next).toEqual({ ...m, nudge: { shown: 1, lastAt: now, optedOut: false } })
   // Once a day, three times in all, as in the plugin.

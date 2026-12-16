@@ -8,7 +8,7 @@ import type { Provider, Tier } from '../core/models'
 import { parsePlan, PLAN_NAMES, PLANS, planText } from '../core/plan'
 import { providerOfModel } from '../core/providers'
 import { RELEASE as VERSION } from '../core/release'
-import { accuracyText, exportLearned, fitText, forecastText, learnedText, receiptText, statusText, weekReport, weekStart } from '../core/report'
+import { accuracyText, exportLearned, fitText, forecastText, learnedText, logText, receiptText, statusText, weekReport, weekStart } from '../core/report'
 import { applied, emptyWatched, fitCheck, forecast, HANDOFF_PROMPT, stretchWanted } from '../core/session'
 import { currentPicks, modelVerdict, tableModels, verdictText } from '../core/verdict'
 import { storedCheckMemory, VERSION_CHECK_KEY, versionText } from '../core/versioncheck'
@@ -19,7 +19,7 @@ import { toast, versionCheckOff } from './notices'
 import { chooseReading, READING_COMMAND, readingOn } from './reading'
 import { replay, replayShare } from './replay'
 import { answerShare, chooseMode, SHARE_NO, SHARE_THANKS } from './rows'
-import { contribution, readRecorded, readShared, readToolData, writeShared } from './sharing'
+import { changeShared, contribution, readRecorded, readShared, readToolData } from './sharing'
 import { readStore, save } from './stored'
 
 const ADDON_GIFT_WORDS: Record<AddonGift, string> = {
@@ -55,30 +55,42 @@ const MANCER_COMMANDS = ['help', 'status', 'why', 'on', 'off', 'observe', 'readi
 /** /mancer help: one line per command, grouped. */
 const MANCER_HELP = [
   'ModelMancer commands (/mancer <command>):',
+  '',
   'What it does now',
-  '  status (or why)            the pick for this task and why',
-  '  on · observe · off         let it pick · only watch · stop (new sessions keep it)',
-  '  reading [on|off]           a small model reads each new task, for a better pick',
-  '  stretch [on|off|auto]      routine work one step cheaper when a limit would run out',
+  '  status                       the pick for this task and why (also: why)',
+  '  on · observe · off           let it pick · only watch · stop (new sessions keep it)',
+  '  reading [on|off]             a small model reads each new task, for a better pick',
+  '  stretch [on|off|auto]        routine work one step cheaper when a limit would run out',
+  '',
   'Your usage',
-  '  receipt [n]                the last n finished tasks (3 unless you say, at most 20)',
-  '  week                       this week and last: cost against your own setting, outcomes',
-  '  forecast                   when your limits run out at this pace',
-  '  fit                        whether the current task fits the usage left',
-  '  plan [name|unset]          your plan, for limit estimates (pro, max5, max20, team-standard …)',
-  '  replay [all] [days]        what it would have picked in past conversations (local only)',
+  '  receipt [n]                  the last n finished tasks (3 unless you say, at most 20)',
+  '  week                         this week and last: cost against your own setting, outcomes',
+  '  fit                          what the current task should cost, and whether your limits allow it',
+  '  forecast                     when your limits run out at this pace',
+  '  plan [name|unset]            your plan, for limit estimates (pro, max5, max20, team-standard …)',
+  '  replay [all] [days]          what it would have picked in past conversations (local only)',
+  '',
   'Learning',
-  '  learned                    what it has learned on this computer',
-  '  verdict [model]            how a model does on your own results',
-  '  forget                     clear what it learned (asks first)',
-  '  wrong                      the last m:wrong report, ready to email',
+  '  learned                      what it has learned on this computer',
+  '  verdict [model]              how a model does on your own results',
+  '  forget                       clear what it learned (asks first)',
+  '  wrong                        the last m:wrong report, ready to email',
+  '',
   'Sharing (off until you say yes)',
-  '  share [on|off|preview|reset]  anonymous weekly counts: where it stands, yes, no, exactly what is sent',
-  '  replay share preview|send  share your past weeks once, after a yes',
+  '  share                        where it stands; share on, off, preview (exactly what is sent), reset',
+  '  replay share preview|send    share your past weeks once, after a yes',
+  '',
   'Other',
-  '  handoff                    a summary to continue in a fresh session',
-  '  log · export · version     decisions · what it learned as JSON · version and updates',
-  'In a message: m:opus, m:sonnet, m:haiku, m:high … pick for this task; m:auto hands it back; m:on, m:observe, m:off; m:good or m:bad rates the task, m:wrong says the pick was wrong.',
+  '  handoff                      a summary to continue in a fresh session',
+  '  log · export · version       decisions · what it learned as JSON · version and updates',
+  '',
+  'At the start of a message',
+  '  m:fable m:opus m:sonnet m:haiku          the model, until m:auto',
+  '  m:low m:medium m:high m:xhigh m:max      the effort, until m:auto',
+  '  m:auto                                   hands the choice back',
+  '  m:on m:observe m:off                     for this session only',
+  '  m:good m:bad                             how the task went',
+  '  m:wrong <what was needed>                the pick was wrong',
 ].join('\n')
 
 /** Answers /mancer and its words. */
@@ -106,7 +118,7 @@ export async function mancerCommand($: any, c: Ctx, e: { args: string }) {
           `reading tasks with a small model: ${readingOn(c) ? `on (asked ${plural(c.secondStats.asked, 'time')}, changed ${plural(c.secondStats.changed, 'pick')}${c.secondStats.failed ? `, ${c.secondStats.failed} failed` : ''})` : 'off (/mancer reading on turns it on)'}`,
           `learning: ${c.advice ? 'built in, plus advice from ModelMancer Pro' : 'built in'} · ${plural(c.persisted.lessons.length, 'lesson')} kept on this computer`,
           ...(c.addonGave.length ? [addonLine(c)] : []),
-        ]),
+        ], fitCheck(c.s, c.persisted.fit, env(c)).usd),
       )
     case 'receipt': {
       // The saved receipts (every session on this computer), newest last; this session's are among them.
@@ -169,7 +181,7 @@ export async function mancerCommand($: any, c: Ctx, e: { args: string }) {
           : 'No m:wrong report in this session yet. When a pick is wrong, type m:wrong and what would have been right (for example m:wrong opus was needed); ModelMancer learns from it and drafts an anonymous report here.',
       )
     case 'log':
-      return reply(c.persisted.log.slice(-25).map((l) => `${localTime(l.at).slice(5)} ${l.event}: ${l.detail}${l.n && l.n > 1 ? ` (×${l.n})` : ''}`).join('\n') || 'The log is empty: ModelMancer has not decided anything yet.')
+      return reply(logText(c.persisted.log))
     case 'export':
       return reply(exportLearned(c.persisted.learned, VERSION))
     case 'handoff':
@@ -240,8 +252,7 @@ export async function mancerCommand($: any, c: Ctx, e: { args: string }) {
         change(c, (p) => ({ ...p, community: { ...fresh, consent: p.community.consent, asked: true, version: p.community.version, askedVersion: p.community.askedVersion, historySent: p.community.historySent } }))
         await save($, c)
         // The command line uses the new id too: one install per machine.
-        const f = await readShared($).catch(() => null)
-        if (f?.exists) await writeShared($, f.dir, { ...f.shared, install: fresh.install })
+        await changeShared($, (s, exists) => (exists ? { ...s, install: fresh.install } : null)).catch(() => false)
         return reply('New random install id: earlier contributions can no longer be linked to this install.')
       }
       // In plain words: on or off, and why; the full wording when there is a question to answer.

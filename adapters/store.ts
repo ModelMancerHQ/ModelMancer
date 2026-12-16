@@ -21,7 +21,7 @@
 //   state/<tool>-<id>.json    a conversation's open task, for tools whose hooks run as separate processes
 //   community.json            install id, the command line's sharing answer, who sent each week (core/install.ts)
 
-import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
@@ -36,7 +36,7 @@ import { envWithMode, type AdapterReceipt, type AdapterTool, type Conversation, 
 import { freshNudgeMemory, LATER_REWORK_MS, type NudgeMemory } from '../core/session'
 import { type CostCheck, validCostChecks } from '../core/ledger'
 
-declare const process: { env: Record<string, string | undefined>; pid: number }
+declare const process: { env: Record<string, string | undefined>; pid: number; kill(pid: number, signal: number): boolean }
 
 export const home = (): string => process.env.MODELMANCER_HOME || join(homedir(), '.modelmancer')
 
@@ -44,8 +44,126 @@ function ensure(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
 }
 
+/** How many damaged copies of one file are kept; after that the last one is replaced. */
+const BAD_KEPT = 9
+
+/** A file that cannot be read any more, kept next to the new one as <name>.bad (then .bad.2, .bad.3 …) instead of being lost. */
+function keepBad(file: string): void {
+  try {
+    let n = 1
+    const at = () => `${file}.bad${n > 1 ? `.${n}` : ''}`
+    while (n < BAD_KEPT && existsSync(at())) n++
+    renameSync(file, at())
+  } catch {
+    // not there
+  }
+}
+
+/** Whether the process that wrote this number has ended; unsure counts as still there. */
+function gone(text: string): boolean {
+  const pid = /^\d{1,10}$/.test(text) ? Number(text) : 0
+  if (!pid || pid === process.pid) return false
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (e) {
+    return (e as { code?: string }).code === 'ESRCH'
+  }
+}
+
+/** Adds a line to a log of lines (owner only); where the last one was cut short by a crash, on a line of its own. */
+export function appendLine(file: string, line: string): void {
+  ensure(dirname(file))
+  let cut = false
+  try {
+    const fd = openSync(file, 'r')
+    try {
+      const size = fstatSync(fd).size
+      const last = new Uint8Array(1)
+      cut = size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    // a new file
+  }
+  appendFileSync(file, `${cut ? '\n' : ''}${line}\n`, { mode: 0o600 })
+}
+
+const sleeper = new Int32Array(new SharedArrayBuffer(4))
+
+/** Whether a lock file counts no more: its process is gone, or it is older than 5 seconds. */
+const leftOver = (lock: string): boolean => gone(readFileSync(lock, 'utf8')) || Date.now() - statSync(lock).mtimeMs > 5000
+
+/**
+ * Takes a left-over lock away, one process at a time: it looks again once nobody else is at it, so
+ * the lock another one has just made in its place is never taken away. False: somebody else is at it.
+ */
+function clear(lock: string): boolean {
+  const turn = `${lock}.lock`
+  try {
+    writeFileSync(turn, '', { flag: 'wx', mode: 0o600 })
+  } catch {
+    if (Date.now() - statSync(turn).mtimeMs > 5000) rmSync(turn, { force: true })
+    return false
+  }
+  try {
+    if (leftOver(lock)) rmSync(lock, { force: true })
+    return true
+  } finally {
+    rmSync(turn, { force: true })
+  }
+}
+
+/**
+ * Runs a read-change-write of one shared file with nobody else in between: several tools, hooks and
+ * commands write the same files. A lock file with the process's number is held meanwhile; one left by
+ * a process that is gone counts no more, any other for 5 seconds. After a second of waiting it goes
+ * ahead anyway: a tool is never held up for longer.
+ */
+export function locked<T>(dir: string, name: string, f: () => T): T {
+  ensure(dir)
+  const lock = join(dir, `${name}.lock`)
+  let mine = false
+  for (let i = 0; i < 100 && !mine; i++) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
+      mine = true
+    } catch (e) {
+      if ((e as { code?: string }).code !== 'EEXIST') break
+      try {
+        if (!leftOver(lock) || !clear(lock)) Atomics.wait(sleeper, 0, 0, 10)
+      } catch {
+        // released just now
+      }
+    }
+  }
+  try {
+    return f()
+  } finally {
+    try {
+      // One taken over meanwhile (this took longer than 5 seconds) is somebody else's.
+      if (mine && readFileSync(lock, 'utf8') === String(process.pid)) rmSync(lock, { force: true })
+    } catch {
+      // gone already
+    }
+  }
+}
+
+/** Whether a file is there and holds no JSON. */
+function broken(file: string): boolean {
+  try {
+    JSON.parse(readFileSync(file, 'utf8'))
+    return false
+  } catch (e) {
+    return (e as { code?: string }).code === undefined
+  }
+}
+
 export function writeAtomic(file: string, text: string): void {
   ensure(dirname(file))
+  // A conversation's state is short-lived; everything else is worth keeping when it was damaged.
+  if (file.endsWith('.json') && basename(dirname(file)) !== 'state' && broken(file)) keepBad(file)
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`
   writeFileSync(tmp, text, { mode: 0o600 })
   renameSync(tmp, file)
@@ -61,13 +179,26 @@ export function readOutcomes(dir = home()): ProviderOutcomes | null {
   }
 }
 
+/** The recorded outcomes to add to: a file that is there but not well-formed is kept as outcomes.json.bad, never overwritten. */
+function outcomesToChange(dir: string): ProviderOutcomes {
+  const held = readOutcomes(dir)
+  if (!held) keepBad(join(dir, 'outcomes.json'))
+  return held ?? emptyOutcomes()
+}
+
+/** Applies a change to the recorded outcomes, read fresh (`modelmancer record`). */
+export function updateOutcomes(f: (o: ProviderOutcomes) => ProviderOutcomes, dir = home()): void {
+  return locked(dir, 'outcomes', () => writeAtomic(join(dir, 'outcomes.json'), `${JSON.stringify(f(outcomesToChange(dir)))}\n`))
+}
+
 /** Records one outcome: the pick learns from it at once (outcomes.json), and the per-tool log keeps it. */
 export function writeRecord(r: OutcomeRecord, dir = home()): void {
-  // With the tool, so the per-tool cells (slices) count it too.
-  const next = recordProviderOutcome(readOutcomes(dir) ?? emptyOutcomes(), r.provider, r.model, r.effort, r.category, r.outcome, { tool: r.tool })
-  writeAtomic(join(dir, 'outcomes.json'), `${JSON.stringify(next)}\n`)
-  ensure(dir)
-  appendFileSync(join(dir, 'outcomes.jsonl'), `${JSON.stringify(r)}\n`, { mode: 0o600 })
+  return locked(dir, 'outcomes', () => {
+    // With the tool, so the per-tool cells (slices) count it too.
+    const next = recordProviderOutcome(outcomesToChange(dir), r.provider, r.model, r.effort, r.category, r.outcome, { tool: r.tool })
+    writeAtomic(join(dir, 'outcomes.json'), `${JSON.stringify(next)}\n`)
+    appendLine(join(dir, 'outcomes.jsonl'), JSON.stringify(r))
+  })
 }
 
 /** The start shifts learned on this machine, or null when there are none or the file is not well-formed. */
@@ -82,8 +213,12 @@ export function readLearned(dir = home()): Learned | null {
 
 /** Applies one finished task to the start shifts, read fresh (engine.ts learnFinished); null changes nothing. */
 export function updateLearned(f: (l: Learned) => Learned | null, dir = home()): void {
-  const next = f(readLearned(dir) ?? emptyLearned())
-  if (next) writeAtomic(join(dir, 'learned.json'), `${JSON.stringify(next)}\n`)
+  return locked(dir, 'learned', () => {
+    const held = readLearned(dir)
+    const next = f(held ?? emptyLearned())
+    if (next && !held) keepBad(join(dir, 'learned.json'))
+    if (next) writeAtomic(join(dir, 'learned.json'), `${JSON.stringify(next)}\n`)
+  })
 }
 
 /** Range calibration tables beyond this many (tool and provider pairs) are dropped, the least learned first. */
@@ -122,28 +257,32 @@ export function readCostChecks(key: string, dir = home()): CostCheck[] {
 
 /** Applies one session's comparison, read fresh (core/ledger.ts recordCostCheck); null changes nothing. */
 export function updateCostChecks(key: string, f: (l: CostCheck[]) => CostCheck[] | null, dir = home()): void {
-  if (!COST_KEY.test(key)) return
-  const all = readCostFile(dir)
-  const next = f(validCostChecks(all[key]))
-  if (!next) return
-  const out: Record<string, CostCheck[]> = {}
-  for (const [k, v] of Object.entries(all)) if (COST_KEY.test(k)) out[k] = validCostChecks(v)
-  out[key] = validCostChecks(next)
-  writeAtomic(join(dir, 'cost-checks.json'), `${JSON.stringify(out)}\n`)
+  return locked(dir, 'cost-checks', () => {
+    if (!COST_KEY.test(key)) return
+    const all = readCostFile(dir)
+    const next = f(validCostChecks(all[key]))
+    if (!next) return
+    const out: Record<string, CostCheck[]> = {}
+    for (const [k, v] of Object.entries(all)) if (COST_KEY.test(k)) out[k] = validCostChecks(v)
+    out[key] = validCostChecks(next)
+    writeAtomic(join(dir, 'cost-checks.json'), `${JSON.stringify(out)}\n`)
+  })
 }
 
 /** Applies one finished task to a tool's range calibration, read fresh (engine.ts learnRanges); null changes nothing. */
 export function updateRanges(key: string, f: (r: RangeCals) => RangeCals | null, dir = home()): void {
-  if (!/^[a-z-]{1,20}\|[a-z-]{1,20}$/.test(key)) return
-  const all = readRangeFile(dir)
-  const next = f(validRanges(all[key]))
-  if (!next) return
-  const tables: Record<string, RangeCals> = {}
-  for (const [k, v] of Object.entries(all)) if (/^[a-z-]{1,20}\|[a-z-]{1,20}$/.test(k)) tables[k] = validRanges(v)
-  tables[key] = next
-  const learned = (r: RangeCals) => Object.values(r).reduce((n, c) => n + c.n, 0)
-  const kept = Object.entries(tables).sort((a, b) => (a[0] === key ? -1 : b[0] === key ? 1 : learned(b[1]) - learned(a[1]))).slice(0, RANGE_TABLES)
-  writeAtomic(join(dir, 'ranges.json'), `${JSON.stringify(Object.fromEntries(kept))}\n`)
+  return locked(dir, 'ranges', () => {
+    if (!/^[a-z-]{1,20}\|[a-z-]{1,20}$/.test(key)) return
+    const all = readRangeFile(dir)
+    const next = f(validRanges(all[key]))
+    if (!next) return
+    const tables: Record<string, RangeCals> = {}
+    for (const [k, v] of Object.entries(all)) if (/^[a-z-]{1,20}\|[a-z-]{1,20}$/.test(k)) tables[k] = validRanges(v)
+    tables[key] = next
+    const learned = (r: RangeCals) => Object.values(r).reduce((n, c) => n + c.n, 0)
+    const kept = Object.entries(tables).sort((a, b) => (a[0] === key ? -1 : b[0] === key ? 1 : learned(b[1]) - learned(a[1]))).slice(0, RANGE_TABLES)
+    writeAtomic(join(dir, 'ranges.json'), `${JSON.stringify(Object.fromEntries(kept))}\n`)
+  })
 }
 
 /** A tool's receipts that ended at or after `from` (<tool>-receipts.jsonl); lines that are not receipts are skipped. */
@@ -179,15 +318,17 @@ export function readNotedWeek(tool: AdapterTool, dir = home()): string | null {
 
 /** Keeps the week a tool gave its weekly note. */
 export function writeNotedWeek(tool: AdapterTool, week: string, dir = home()): void {
-  if (!/^\d{4}-W\d{2}$/.test(week)) return
-  let all: Record<string, string> = {}
-  try {
-    const x = JSON.parse(readFileSync(join(dir, 'weeks.json'), 'utf8'))
-    if (typeof x === 'object' && x !== null && !Array.isArray(x)) for (const [k, v] of Object.entries(x)) if (/^[a-z-]{1,20}$/.test(k) && typeof v === 'string' && /^\d{4}-W\d{2}$/.test(v)) all[k] = v
-  } catch {
-    all = {}
-  }
-  writeAtomic(join(dir, 'weeks.json'), `${JSON.stringify({ ...all, [tool]: week })}\n`)
+  return locked(dir, 'weeks', () => {
+    if (!/^\d{4}-W\d{2}$/.test(week)) return
+    let all: Record<string, string> = {}
+    try {
+      const x = JSON.parse(readFileSync(join(dir, 'weeks.json'), 'utf8'))
+      if (typeof x === 'object' && x !== null && !Array.isArray(x)) for (const [k, v] of Object.entries(x)) if (/^[a-z-]{1,20}$/.test(k) && typeof v === 'string' && /^\d{4}-W\d{2}$/.test(v)) all[k] = v
+    } catch {
+      all = {}
+    }
+    writeAtomic(join(dir, 'weeks.json'), `${JSON.stringify({ ...all, [tool]: week })}\n`)
+  })
 }
 
 /**
@@ -219,19 +360,21 @@ export function readWatch(tool: AdapterTool, dir = home()): WatchMemory {
 
 /** Applies a change to a tool's entry, read fresh; null changes nothing. Counts only, never text. */
 export function updateWatch(tool: AdapterTool, f: (m: WatchMemory) => WatchMemory | null, dir = home()): void {
-  let all: Record<string, unknown> = {}
-  try {
-    const x = JSON.parse(readFileSync(join(dir, 'observe.json'), 'utf8'))
-    if (typeof x === 'object' && x !== null && !Array.isArray(x)) all = x
-  } catch {
-    all = {}
-  }
-  const next = f(validWatch(all[tool]))
-  if (!next) return
-  const kept: Record<string, WatchMemory> = {}
-  for (const [k, v] of Object.entries(all)) if (/^[a-z-]{1,20}$/.test(k)) kept[k] = validWatch(v)
-  kept[tool] = next
-  writeAtomic(join(dir, 'observe.json'), `${JSON.stringify(kept)}\n`)
+  return locked(dir, 'observe', () => {
+    let all: Record<string, unknown> = {}
+    try {
+      const x = JSON.parse(readFileSync(join(dir, 'observe.json'), 'utf8'))
+      if (typeof x === 'object' && x !== null && !Array.isArray(x)) all = x
+    } catch {
+      all = {}
+    }
+    const next = f(validWatch(all[tool]))
+    if (!next) return
+    const kept: Record<string, WatchMemory> = {}
+    for (const [k, v] of Object.entries(all)) if (/^[a-z-]{1,20}$/.test(k)) kept[k] = validWatch(v)
+    kept[tool] = next
+    writeAtomic(join(dir, 'observe.json'), `${JSON.stringify(kept)}\n`)
+  })
 }
 
 /** Route receipts kept (route-receipts.jsonl): the newest 500. */
@@ -259,9 +402,11 @@ export function readRouteReceipts(dir = home()): unknown[] {
 
 /** Keeps a pick `modelmancer route` gave (the newest 500, owner only): labels and numbers only. */
 export function writeRouteReceipt(r: object, dir = home()): void {
-  ensure(dir)
-  const kept = [...readRouteReceipts(dir), r].slice(-ROUTE_RECEIPTS_KEPT)
-  writeAtomic(join(dir, 'route-receipts.jsonl'), kept.map((x) => JSON.stringify(x)).join('\n') + '\n')
+  return locked(dir, 'route-receipts', () => {
+    ensure(dir)
+    const kept = [...readRouteReceipts(dir), r].slice(-ROUTE_RECEIPTS_KEPT)
+    writeAtomic(join(dir, 'route-receipts.jsonl'), kept.map((x) => JSON.stringify(x)).join('\n') + '\n')
+  })
 }
 
 /** Tasks finished in OpenCode, Gemini CLI and the proxy in the last 90 days (their receipts): when to ask about sharing. */
@@ -315,12 +460,16 @@ export function readRecent(repo: string, now: number, dir = home()): WorkRef[] {
 
 /** A finished task that changed files, for noticing rework (recent.json). Paths and labels only. */
 export function addRecent(ref: WorkRef, now: number, dir = home()): void {
-  keepRecent([...recentAll(dir).filter((r) => !(r.tool === ref.tool && r.repo === ref.repo && r.id === ref.id && r.endedAt === ref.endedAt)), ref], now, dir)
+  return locked(dir, 'recent', () => {
+    keepRecent([...recentAll(dir).filter((r) => !(r.tool === ref.tool && r.repo === ref.repo && r.id === ref.id && r.endedAt === ref.endedAt)), ref], now, dir)
+  })
 }
 
 /** A task counted as reworked: dropped, so it is counted once. */
 export function dropRecent(ref: WorkRef, now: number, dir = home()): void {
-  keepRecent(recentAll(dir).filter((r) => !(r.tool === ref.tool && r.repo === ref.repo && r.id === ref.id && r.endedAt === ref.endedAt)), now, dir)
+  return locked(dir, 'recent', () => {
+    keepRecent(recentAll(dir).filter((r) => !(r.tool === ref.tool && r.repo === ref.repo && r.id === ref.id && r.endedAt === ref.endedAt)), now, dir)
+  })
 }
 
 const validNudge = (x: unknown): NudgeMemory | null => {
@@ -340,15 +489,17 @@ export function readFreshNudge(tool: AdapterTool, dir = home()): NudgeMemory | n
 
 /** Keeps a tool's fresh-session advice memory (nudges.json): times and a count only. */
 export function writeFreshNudge(tool: AdapterTool, m: NudgeMemory, dir = home()): void {
-  let all: Record<string, NudgeMemory> = {}
-  try {
-    const x = JSON.parse(readFileSync(join(dir, 'nudges.json'), 'utf8'))
-    if (typeof x === 'object' && x !== null && !Array.isArray(x)) for (const [k, v] of Object.entries(x)) if (/^[a-z-]{1,20}$/.test(k) && validNudge(v)) all[k] = validNudge(v)!
-  } catch {
-    all = {}
-  }
-  const keep = validNudge(m) ?? freshNudgeMemory()
-  writeAtomic(join(dir, 'nudges.json'), `${JSON.stringify({ ...all, [tool]: { lastAt: keep.lastAt, ignored: keep.ignored, snoozeUntil: keep.snoozeUntil } })}\n`)
+  return locked(dir, 'nudges', () => {
+    let all: Record<string, NudgeMemory> = {}
+    try {
+      const x = JSON.parse(readFileSync(join(dir, 'nudges.json'), 'utf8'))
+      if (typeof x === 'object' && x !== null && !Array.isArray(x)) for (const [k, v] of Object.entries(x)) if (/^[a-z-]{1,20}$/.test(k) && validNudge(v)) all[k] = validNudge(v)!
+    } catch {
+      all = {}
+    }
+    const keep = validNudge(m) ?? freshNudgeMemory()
+    writeAtomic(join(dir, 'nudges.json'), `${JSON.stringify({ ...all, [tool]: { lastAt: keep.lastAt, ignored: keep.ignored, snoozeUntil: keep.snoozeUntil } })}\n`)
+  })
 }
 
 /** What the command-line tools last saw in the model tables (models.json), or null before the first look. */
@@ -421,12 +572,14 @@ export const LESSONS_KEPT = 500
  * lessons.jsonl, the last LESSONS_KEPT kept. Hashed word features only, never the words.
  */
 export function writeLesson(l: Lesson, dir = home()): void {
-  const file = join(dir, 'lessons.jsonl')
-  let lines: string[] = []
-  try {
-    lines = readFileSync(file, 'utf8').split('\n').filter(Boolean)
-  } catch {}
-  writeAtomic(file, `${[...lines, JSON.stringify(l)].slice(-LESSONS_KEPT).join('\n')}\n`)
+  return locked(dir, 'lessons', () => {
+    const file = join(dir, 'lessons.jsonl')
+    let lines: string[] = []
+    try {
+      lines = readFileSync(file, 'utf8').split('\n').filter(Boolean)
+    } catch {}
+    writeAtomic(file, `${[...lines, JSON.stringify(l)].slice(-LESSONS_KEPT).join('\n')}\n`)
+  })
 }
 
 /** The lessons that ended after `after` (lessons.jsonl); lines that are not lessons are skipped. */
@@ -448,8 +601,7 @@ export function readLessons(after = 0, dir = home()): Lesson[] {
 }
 
 export function writeReceipt(r: AdapterReceipt, dir = home()): void {
-  ensure(dir)
-  appendFileSync(join(dir, `${r.tool}-receipts.jsonl`), `${JSON.stringify(r)}\n`, { mode: 0o600 })
+  appendLine(join(dir, `${r.tool}-receipts.jsonl`), JSON.stringify(r))
 }
 
 /** The repository's name and its .modelmancer.json (team rules), from the working folder. */
@@ -499,8 +651,9 @@ export function writeConversation(tool: AdapterTool, id: string, c: Conversation
 const SHARE_READ_BYTES = 4 * 1024 * 1024
 
 /** The files community sharing uses (adapters/share.ts), under ~/.modelmancer: owner only. */
-export function shareIO(dir = home()): { read(name: string): string | null; write(name: string, text: string): void; newId(): string } {
+export function shareIO(dir = home()): { read(name: string): string | null; write(name: string, text: string): void; newId(): string; locked<T>(name: string, f: () => T): T } {
   return {
+    locked: (name, f) => locked(dir, name, f),
     read(name) {
       let fd: number | null = null
       try {
@@ -564,9 +717,11 @@ function writeNotes(tool: AdapterTool, notes: ToolNote[], dir: string): void {
 
 /** Keeps a note to show; the same text still unshown is not kept twice. */
 export function addNote(tool: AdapterTool, text: string, now: number, ask = false, dir = home()): void {
-  const notes = readNotes(tool, dir)
-  if (notes.some((n) => !n.shown && n.text === text)) return
-  writeNotes(tool, [...notes, { at: now, text, ...(ask ? { ask: true as const } : {}) }], dir)
+  return locked(dir, 'notes', () => {
+    const notes = readNotes(tool, dir)
+    if (notes.some((n) => !n.shown && n.text === text)) return
+    writeNotes(tool, [...notes, { at: now, text, ...(ask ? { ask: true as const } : {}) }], dir)
+  })
 }
 
 /**
@@ -574,11 +729,13 @@ export function addNote(tool: AdapterTool, text: string, now: number, ask = fals
  * calls this shows them. Read and written in one go, so two readers do not show a note twice.
  */
 export function takeNotes(tool: AdapterTool, max = 5, dir = home()): ToolNote[] {
-  const notes = readNotes(tool, dir)
-  const fresh = notes.filter((n) => !n.shown).slice(-max)
-  if (!fresh.length) return []
-  writeNotes(tool, notes.map((n) => (n.shown ? n : { ...n, shown: true as const })), dir)
-  return fresh
+  return locked(dir, 'notes', () => {
+    const notes = readNotes(tool, dir)
+    const fresh = notes.filter((n) => !n.shown).slice(-max)
+    if (!fresh.length) return []
+    writeNotes(tool, notes.map((n) => (n.shown ? n : { ...n, shown: true as const })), dir)
+    return fresh
+  })
 }
 
 /** Whether a tool showed its welcome note (welcomed.json: the tools that did). */
@@ -592,12 +749,14 @@ export function readWelcomed(tool: AdapterTool, dir = home()): boolean {
 }
 
 export function markWelcomed(tool: AdapterTool, dir = home()): void {
-  let tools: string[] = []
-  try {
-    const x = JSON.parse(readFileSync(join(dir, 'welcomed.json'), 'utf8'))
-    if (Array.isArray(x?.tools)) tools = x.tools.filter((t: unknown): t is string => typeof t === 'string' && t.length <= 20).slice(0, 20)
-  } catch {
-    // none yet
-  }
-  if (!tools.includes(tool)) writeAtomic(join(dir, 'welcomed.json'), `${JSON.stringify({ v: 1, tools: [...tools, tool] })}\n`)
+  return locked(dir, 'welcomed', () => {
+    let tools: string[] = []
+    try {
+      const x = JSON.parse(readFileSync(join(dir, 'welcomed.json'), 'utf8'))
+      if (Array.isArray(x?.tools)) tools = x.tools.filter((t: unknown): t is string => typeof t === 'string' && t.length <= 20).slice(0, 20)
+    } catch {
+      // none yet
+    }
+    if (!tools.includes(tool)) writeAtomic(join(dir, 'welcomed.json'), `${JSON.stringify({ v: 1, tools: [...tools, tool] })}\n`)
+  })
 }

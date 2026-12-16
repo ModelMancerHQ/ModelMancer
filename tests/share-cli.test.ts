@@ -236,3 +236,45 @@ test('the command line leaves Monday to Wednesday to a plugin that sent last wee
   expect(mergeTallies(t, t).providers['openai/gpt-6.2-sol/high']!.coding!.tasks).toBe(2)
   expect(mergeTallies(t, { cats: {}, providers: {}, slices: {} })).toEqual(t)
 })
+
+test('"share off" during the weekly send stays a no, and nothing is sent', async () => {
+  const yes = JSON.stringify({ v: 1, install: ID_A, cli: { consent: 'yes', version: CONSENT_VERSION, asked: 0 }, sent: {} })
+  // The answer changes while the counts are put together (the outcomes are read in between).
+  const m = memory({ 'community.json': yes, 'outcomes.json': outcomes() })
+  const off: ShareIO = { ...m.io, read: (n) => { if (n === 'outcomes.json') shareCommand(m.io, 'off', NOW); return m.io.read(n) } }
+  const a = sends()
+  expect(await maybeShare(off, a.send, NOW, fixed)).toBe('off')
+  expect(a.seen).toHaveLength(0)
+  expect(m.shared().cli.consent).toBe('no')
+  // While it is being sent, and the send fails: the week is given back, the no stays.
+  const n = memory({ 'community.json': yes, 'outcomes.json': outcomes() })
+  expect(await maybeShare(n.io, async () => (shareCommand(n.io, 'off', NOW), { ok: false }), NOW, fixed)).toBe('failed')
+  expect(n.shared().cli.consent).toBe('no')
+  expect(weekFree(n.shared(), isoWeek(NOW))).toBe(true)
+  // The plugin took the week meanwhile.
+  const p = memory({ 'community.json': yes, 'outcomes.json': outcomes() })
+  const taken: ShareIO = { ...p.io, read: (x) => { if (x === 'outcomes.json') p.io.write('community.json', JSON.stringify(claimWeek(p.shared(), isoWeek(NOW), 'claude-code'))); return p.io.read(x) } }
+  expect(await maybeShare(taken, sends().send, NOW, fixed)).toBe('taken')
+  expect(p.shared().sent[isoWeek(NOW)]).toBe('claude-code')
+})
+
+test('"share off" holds even where the plugin writes the shared file at that very moment', async () => {
+  const m = memory({ 'outcomes.json': outcomes() })
+  shareCommand(m.io, 'on', NOW)
+  const before = m.f['community.json']!
+  shareCommand(m.io, 'off', NOW)
+  // The plugin had read the file before, and writes it after.
+  m.f['community.json'] = before
+  expect(readShared(m.io).cli.consent).toBe('no')
+  const a = sends()
+  expect(await maybeShare(m.io, a.send, NOW, fixed)).toBe('off')
+  expect(a.seen).toHaveLength(0)
+  shareCommand(m.io, 'on', NOW)
+  expect(cliSharing(readShared(m.io))).toBe(true)
+  // A damaged file keeps the weeks already sent.
+  expect(await maybeShare(m.io, a.send, NOW, fixed)).toBe('sent')
+  m.f['community.json'] = m.f['community.json']!.trim().slice(0, -1)
+  shareCommand(m.io, 'on', NOW)
+  expect(await maybeShare(m.io, a.send, NOW, fixed)).toBe('taken')
+  expect(a.seen).toHaveLength(1)
+})

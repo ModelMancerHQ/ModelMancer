@@ -53,7 +53,7 @@ const RUN_FAILED = [
   /^(?:zsh: |bash: line \d+: +\d+ )?(?:[Ss]egmentation fault|Killed)\b/,
   /^(?:✖ )?Failed to compile|error during build|^\[!\] \S*Error\b|error TS\d+|^[^\s:]+\.go:\d+:\d+: /, // compilers and bundlers
   /^npm (?:ERR!|error)|ELIFECYCLE/,
-  /[1-9]\d* problems? \([1-9]\d* errors?|ESLint found too many warnings|^Found [1-9]\d* errors? in /, // linters and type checks
+  /[1-9]\d* problems? \([1-9]\d* errors?|ESLint found too many warnings|^Found [1-9]\d* errors?(?: in |\.?[ \t]*(?:\(|\[|$))/, // linters and type checks
   // Another runner's or wrapper's last word, behind a clean count.
   /^=+ [^\n]{0,80}\b[1-9]\d* (?:failed|errors?)\b[^\n]{0,80}=+[ \t]*$|^[ \t]*[1-9]\d* (?:failed|interrupted|did not run|uncaught exceptions?|unhandled rejections?)[ \t]*$/,
   /^\W{0,6}\d+ passed, [1-9]\d* failed|^[ \t]*(?:(?:Type )?Errors|Test Files)[ \t]+[1-9]\d* (?:errors?|failed)|^[ \t]*not ok \d+(?![^\n]*# (?:TODO|SKIP))/,
@@ -63,15 +63,17 @@ const RUN_FAILED = [
 ]
 const SAYS_FAILED = anyOf('im', [
   ...RUN_FAILED,
-  /\b[1-9]\d* (?:tests? )?(?:fail|failed|failing|failures?|errors?)\b|^\s*(?:FAIL|FAILED)\b|^--- FAIL|test result: FAILED|\bFAILED \(/,
+  /\b[1-9]\d* (?:tests? )?(?:fail|failed|failing|failures?|errors?)\b|^[ \t]*(?:FAIL|FAILED)\b|^--- FAIL|test result: FAILED|\bFAILED \(/,
   /^\S* ?fail [1-9]|^✖ failing tests|^Failed! |\b(?:Failures|Errors): [1-9]/,
   /BUILD FAIL(?:ED|URE)|\*\* (?:TEST|BUILD) FAILED \*\*|error\[E\d+\]|could not compile|^make(?:\[\d+\])?: \*\*\*/,
   /^E {3,}(?:assert|\w*Error)\b|^Traceback \(most recent call last\)/,
-  /Code style issues found|\bwould reformat\b/,
+  /Code style issues found|\bwould reformat\b|^Would reformat: /,
 ])
+/** The same as the tools write it: "Failed to load cache" in a log is none of them. */
+const SAYS_FAILED_EXACTLY = new RegExp(SAYS_FAILED.source, 'm')
 const SAYS_PASSED = anyOf('im', [
   /\b\d+ (?:tests? )?(?:pass|passed|passing)\b|test result: ok|^ok\s+\S+|^OK(?: \(|, but there were issues|$)|^\S* ?fail 0\s*$|^Passed! /,
-  /BUILD SUCCE(?:SS|EDED)|^\s*Finished .*profile/,
+  /BUILD SUCCE(?:SS|EDED)|^[ \t]*Finished .*profile/,
   /All checks passed|Validation passed|Success: no issues found|All matched files use|\d+ files? (?:would be|already|left) (?:left )?(?:unchanged|formatted)/,
   /Found 0 errors|\b0 (?:fail|failed|failures|errors)\b/,
 ])
@@ -83,16 +85,58 @@ const ANY_TROUBLE = /error|fail|exit(?:ed|ing)|unhandled|cannot|could not|couldn
 /** A test that passed, by its name. */
 const PASSED_LINE = /^[ \t]*(?!\W{0,6}\d+ passed, [1-9]\d* failed)(?:✔|✓|√|ok \d+|\(pass\)|PASS\b|--- PASS)[^\n]*$|^[^\n]{0,500}(?:\.\.\. ok|\bPASSED)[ \t]*(?:\[[^\]\n]{0,20}\])?[ \t]*$/gm
 /** The runner's own count of tests: none failed, or some did. */
-const COUNTS_NONE = /^\W{0,6}fail(?:ed|ures?)?:? 0[ \t]*$|^[ \t]*0 fail[ \t]*$|^Tests:[ \t]+(?:\d+ (?:skipped|todo|passed), )*\d+ passed, \d+ total|^[ \t]*Tests[ \t]+\d+ passed \(\d+\)|^ok \| \d+ passed \| 0 failed/m
+const COUNTS_NONE = /^\W{0,6}fail(?:ed|ures?)?:? 0[ \t]*$|^[ \t]*0 fail[ \t]*$|^Tests:[ \t]+(?:\d+ (?:skipped|todo|passed), )*\d+ passed, \d+ total|^[ \t]*Tests[ \t]+\d+ passed \(\d+\)|^ok \| \d+ passed \| 0 failed[^\n]*/gm
 const COUNTS_SOME = anyOf('m', [...RUN_FAILED, /^\W{0,6}fail(?:ed|ures?)?:? [1-9]|^[ \t]*[1-9]\d* fail\b|^Tests:[^\n]{0,80}\b[1-9]\d* failed|\d fail\n(?:[^\n]*expect\(\) calls[ \t]*\n)?[ \t]*[1-9]\d* errors?[ \t]*$/])
 
-/** What a check's own output says: failed (false), passed (true), or nothing clear (null). */
-export function outputVerdict(output: string): boolean | null {
+/** A runner's word that something failed, wherever it stands: a later package that passed does not undo it. */
+const RUNNER_FAILED = /^(?:--- )?FAIL(?:ED)?\b|^panic:|test result: FAILED|^E {3,}\S|^[ \t]*[1-9]\d* failing\b|^Traceback \(most recent call last\)/m
+/** A runner's last word that all went well: Go's `ok pkg 0.1s`, unittest's `OK`, and the summaries of pytest, cargo and mocha. */
+const RUNNER_OK = anyOf('gm', [
+  /^ok[ \t]+\S+[ \t]+(?:[\d.]+s|\(cached\))[^\n]*$/,
+  /^Ran [1-9]\d* tests? in [\d.]+s\n+OK(?: \([^)\n]*\))?[ \t]*$/,
+  /^=+ [^\n]{0,80}\b\d+ passed\b[^\n]{0,120} in [\d.]+m?s[^\n]{0,40}=+[ \t]*$/,
+  /^test result: ok\.[^\n]*$/,
+  /^[ \t]*\d+ passing \([\d.]+m?s\)[ \t]*$/,
+])
+
+/** Before a runner's good last word: a step that failed on its own terms, though a log could hold such words too. Then nothing is clear. */
+const MAYBE_FAILED = anyOf('im', [
+  /^\W{0,6}[1-9]\d* (?:tests? )?(?:fail|failed|failing|failures?)\b|\b[1-9]\d* (?:failed|failures?), \d|\b(?:Failures|Errors): [1-9]|\bFAILED \(/,
+  /^\W{0,4}[1-9]\d* errors?(?:, \d+ warnings?\b[^\n]*| generated\.?)?[ \t]*$/,
+  /\b(?:exit(?:ed)?|failed)\b[^\n]{0,30}\b(?:code|status|with):? [1-9]|^nox > [^\n]*\bfailed\b|\bbuild failed\b/,
+  /^\W{0,6}[1-9]\d* errors? in [\d.]+m?s|\bcommand not found\b|^[^\n]{1,100}\.{3,}(?:\([^)\n]{0,40}\))?Failed[ \t]*$/,
+  // A compiler's or linter's line about a place in a file, or its own name before the error.
+  /^[\w./\\-]{1,200}\.[a-z]\w{0,4}:\d+:\d+:? |^(?:[^\s:]{1,200}: )?[\w.+-]{1,40}: (?:fatal )?error: |^ERROR: [^\n]*\b(?:incorrectly|not formatted|violations?)\b/,
+])
+/** What a count of errors in a log looks like; every other sign of a failure is a tool's own word. */
+const COUNTED_ERRORS = /\b[1-9]\d* (?:tests? )?(?:fail|failed|failing|failures?|errors?)\b|\b(?:Failures|Errors): [1-9]/gi
+/** After a runner's good last word: the script or task runner around it speaks of a failure. */
+const WRAPPER_TROUBLE = /^(?:error|fatal)\b|(?<![\w./\\-])fail(?:ed|ure)\b(?![\w/\\-]|\.\w| to exit gracefully)|\bexit(?:ed)?\b[^\n]{0,20}\b(?:code|status|with):? [1-9]/im
+
+/**
+ * What a check's own output says: failed (false), passed (true), or nothing clear (null). `alone`: it is
+ * one check's output, so words about errors before the runner's last word are its log, not another check's result.
+ */
+export function outputVerdict(output: string, alone = true): boolean | null {
   const o = output.slice(-20_000).replace(/\x1b\[[\d;]*m/g, '').replace(/\r\n/g, '\n')
   const rest = o.replace(PASSED_LINE, '')
-  // A runner's own count decides before any other words: a test may be named "shows 2 errors".
-  if (COUNTS_NONE.test(o) && !COUNTS_SOME.test(rest)) return true
-  return SAYS_FAILED.test(rest) ? false : SAYS_PASSED.test(o) || (STEP_PASSED.test(o) && !ANY_TROUBLE.test(o)) ? true : null
+  const ends = (what: RegExp) => [...rest.matchAll(what)].at(-1)
+  const [count, word] = [ends(COUNTS_NONE), ends(RUNNER_OK)]
+  // A runner's last good word, its count of tests or its summary. It stands for the tests, not for what ran around them.
+  const last = !count || (word && word.index! > count.index!) ? word : count
+  const after = last ? rest.slice(last.index! + last[0].length) : ''
+  if (last && !COUNTS_SOME.test(rest) && (count || !RUNNER_FAILED.test(rest)) && !SAYS_FAILED.test(after)) {
+    const before = rest.slice(0, last.index!)
+    // Only a count of errors can be a log's; a formatter, compiler or build that failed before the tests still failed.
+    // With a count of its own, a line that begins with FAIL is a program's word: the runner would have counted it.
+    if (SAYS_FAILED_EXACTLY.test((last === count ? before.replace(/^[ \t]*FAIL(?:ED)?\b[^\n]*/gm, '') : before).replace(COUNTED_ERRORS, ''))) return false
+    if (MAYBE_FAILED.test(before) || MAYBE_FAILED.test(after) || WRAPPER_TROUBLE.test(after)) return null
+    // With several checks in one output, a count of errors may be another one's.
+    return alone || !SAYS_FAILED.test(before) ? true : null
+  }
+  if (SAYS_FAILED.test(rest)) return false
+  if (last && (RUNNER_FAILED.test(rest) || WRAPPER_TROUBLE.test(after))) return null
+  return SAYS_PASSED.test(o) || (STEP_PASSED.test(o) && !ANY_TROUBLE.test(o)) ? true : null
 }
 
 const shortHash = (text: string): string => {
@@ -129,6 +173,29 @@ function printedExit(all: readonly ShellCommand[], i: number, output: string): b
   return printed.length === same.length ? Number(printed[same.findIndex((x) => x.k === at)]![1]) === 0 : null
 }
 
+/** Where Node.js or Python says that a program crashed, not which one. */
+const CRASH_LINE = /^(?:Node\.js v\d|Traceback \(most recent call last\))[^\n]*$/gm
+/** A program of one's own, or one that starts such a program. */
+const PROGRAM = /^(?:node|deno|bun|tsx|npx|npm|pnpm|yarn|uv|python[\d.]*|bash|sh|zsh|\.{0,2}\/\S+)$/
+
+const READS_BACK = /^(?:tail|head|cat|less|more|grep|egrep|fgrep|rg|sed|awk|tac|bat)$/
+
+/** One file, however it is written: `./out.log`, `${LOG}`. */
+const fileName = (w: string) => w.replace(/^(?:\.\/)+/, '').replace(/\$\{(\w+)\}/g, '$$$1')
+
+/**
+ * Its own output went to a file, and nothing after it reads that file back: what was printed is another
+ * command's. Words printed only for how it ended (`npm test > log && echo OK || echo FAILED`) still count.
+ */
+function unseen(all: readonly ShellCommand[], i: number): boolean {
+  const { away, then } = all[i]!
+  if (!away) return false
+  const files = away.files.map(fileName)
+  const after = all.slice(i + 1)
+  if (/^(?:&&|\|\|)$/.test(then) && after.every((c) => PRINTS.test(c.words[0] ?? ''))) return false
+  return !after.some((c) => READS_BACK.test(bareWords(c.words)[0] ?? '') && c.words.some((w) => files.includes(fileName(w))))
+}
+
 /** The folder it was to run in is not there: the check never ran. */
 const NO_FOLDER = /^[^\n]{0,60}\bcd:[^\n]{0,200}(?:no such file or directory|not a directory)/im
 
@@ -146,16 +213,20 @@ export function checkRuns(command: string, failed: boolean, output: string): Che
   const pipefail = /\bset\s+-[a-z]*o\s+pipefail\b/.test(command)
   const stops = /\bset\s+-[a-z]*e/.test(command)
   // An exit code it printed and nobody could place: then a good count is not the last word.
-  const read = outputVerdict(output)
+  let read = outputVerdict(output, at.length === 1)
+  // A crash among good results, where another program ran too: it may be that program's, so nothing is clear.
+  if (read === false && all.some((c) => !checkOf(c) && PROGRAM.test(bareWords(c.words)[0] ?? '')) && outputVerdict(output.replace(CRASH_LINE, ''), at.length === 1) === true) read = null
   const said = read && /\$\?|PIPESTATUS/.test(command) && PRINTED_FAILURE.test(output) ? null : read
   if (failed && said === null && NO_FOLDER.test(output) && all.slice(0, at[0]!.i).some((c) => c.words[0] === 'cd')) return at.map((x) => ({ key: x.key, scope: x.scope, passed: null }))
+  // With only its standard output gone, a failure on the screen is still its own where it is the only check (Jest writes to standard error).
+  const saidOf = (i: number) => (!unseen(all, i) || (said === false && at.length === 1 && !all[i]!.away!.errors) ? said : null)
   // From the check to the end, does its failure reach the exit code?
   const reaches = (i: number) => all.slice(i, -1).every((c) => c.then === '&&' || (c.then === '|' && pipefail) || (c.then === ';' && stops))
   const here = at.filter((x) => all[x.i]!.then !== '&')
   const printed = here.map((x) => (failed || turned(all[x.i]!) || reaches(x.i) ? null : printedExit(all, x.i, output)))
-  const runs: CheckRun[] = here.map((x, i) => ({ key: x.key, scope: x.scope, passed: failed ? null : turned(all[x.i]!) ? said : reaches(x.i) ? true : printed[i] ?? said }))
+  const runs: CheckRun[] = here.map((x, i) => ({ key: x.key, scope: x.scope, passed: failed ? null : turned(all[x.i]!) ? saidOf(x.i) : reaches(x.i) ? true : printed[i] ?? saidOf(x.i) }))
   const last = here.at(-1)
-  if (last && turned(all[last.i]!)) return runs.map((r, i) => (i < runs.length - 1 ? r : { ...r, passed: said ?? (last.i === all.length - 1 && all[last.i]!.words[0] === '!' ? failed : null) }))
+  if (last && turned(all[last.i]!)) return runs.map((r, i) => (i < runs.length - 1 ? r : { ...r, passed: saidOf(last.i) ?? (last.i === all.length - 1 && all[last.i]!.words[0] === '!' ? failed : null) }))
   if (!failed || !runs.length) {
     // With one output for several checks, it cannot say which of them failed: the last one speaks.
     return runs.length > 1 && said === false ? runs.map((r, i) => (r.passed === false && printed[i] === null && i < runs.length - 1 ? { ...r, passed: null } : r)) : runs
@@ -166,7 +237,8 @@ export function checkRuns(command: string, failed: boolean, output: string): Che
   const who = first >= 0 ? first : runs.length - 1
   // Nothing but the check can have failed, or the output says it did. (A grep behind it also ends with 1 when it finds nothing.)
   const others = all.slice(here[here.length - 1]!.i + 1).some((c) => !/^(echo|printf|true|tail|head|cat|tee|sed|awk|wc|sort)$/.test(bareWords(c.words)[0] ?? ''))
-  const result = said === true && others ? true : said === null && others ? null : false
+  const own = saidOf(here[who]!.i)
+  const result = own === true && others ? true : own === null && others ? null : false
   const led = (i: number) => all.slice(here[i]!.i, here[who]!.i).every((c) => c.then === '&&')
   return runs.map((r, i) => (i === who ? { ...r, passed: result } : i < who && led(i) ? { ...r, passed: true } : r))
 }

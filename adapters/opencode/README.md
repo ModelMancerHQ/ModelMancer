@@ -65,7 +65,7 @@ does in Claude Code. Checked against OpenCode v2.5.1 (released 2026-12-09) on 20
 - **Cost cross-check:** every 10 steps, once a session reaches $1, ModelMancer compares its cost of
   each step with the cost OpenCode reports, and scales its own per provider where the two drift past
   5% (`~/.modelmancer/cost-checks.json`).
-- **Second opinion** (off unless you turn it on), as in Claude Code: each new task
+- **Reading with a small model** (second opinion; off unless you turn it on), as in Claude Code: each new task
   is classified by the provider's small model before the pick, with the provider's key from the
   environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`,
   `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY` or `DASHSCOPE_API_KEY`; no key, no call). What the words found risky stays risky; at most 60 a
@@ -101,8 +101,8 @@ does in Claude Code. Checked against OpenCode v2.5.1 (released 2026-12-09) on 20
   `outcomes.jsonl`, and for Claude picks the learned starting levels in `learned.json`; how the cost
   ranges compared with what tasks used in `ranges.json` (so the estimate in the log line comes to mean
   what it says, as in Claude Code); one line per pick in `~/.modelmancer/opencode.log`. No prompt text, keys or
-  headers in any of them. What is sent: the daily version check (the version number only, once a
-  day; off with `MODELMANCER_VERSION_CHECK=off`, see
+  headers in any of them. What is sent: the daily version check (its version number and two yes/no
+  flags, once a day; off with `MODELMANCER_VERSION_CHECK=off`, see
   [docs/PRIVACY.md](../../docs/PRIVACY.md#the-same-check-from-the-command-line-tools)),
   and community counts only if you turn sharing on (below).
 - **Observe by default.** It only writes what it would pick to the log until you switch it on. As in
@@ -132,11 +132,14 @@ then add `~/.config/opencode/tui/modelmancer-tui.ts` to the `"plugins"` list of 
 
 Without it, `modelmancer week` and `modelmancer receipt` show the notes OpenCode could not (once each).
 
-Switch it on (it observes until then) with one command, kept for every next session:
+Switch it on (it observes until then) with one command, kept for every next session, run in the repository folder:
 
 ```bash
-modelmancer on                    # or observe | off (~/.modelmancer/mode.json; shared with Gemini CLI)
+node cli/modelmancer.mjs on       # or observe | off (~/.modelmancer/mode.json; shared with Gemini CLI)
 ```
+
+Everywhere below and in its notes, `modelmancer` is short for `node <this repository>/cli/modelmancer.mjs`: an alias
+in your shell profile makes it one word, `alias modelmancer="node $PWD/cli/modelmancer.mjs"` (with the full path).
 
 Or in the shell that starts OpenCode (a set variable wins over the saved mode, and the plugin's
 `"mode"` option wins over both):
@@ -147,8 +150,15 @@ export MODELMANCER_FLOOR=sonnet   # optional: the lowest role it may pick (haiku
 export MODELMANCER_EFFORT=high    # optional: your usual effort, kept as a minimum above medium
 ```
 
-A repository's `.modelmancer.json` (team rules) applies as in Claude Code. To remove it, delete
-`~/.config/opencode/plugins/modelmancer.ts`.
+A repository's `.modelmancer.json` (team rules) applies as in Claude Code.
+
+To remove ModelMancer from OpenCode:
+
+1. Delete `~/.config/opencode/plugins/modelmancer.ts` (or the file in the project's `.opencode/plugins/`).
+2. If you added the screen part, delete `~/.config/opencode/tui/modelmancer-tui.ts` and take its line out of
+   `"plugins"` in `~/.config/opencode/cli.json`.
+3. Optional: `~/.modelmancer` holds its receipts and what it learned, shared by every tool. Delete the folder
+   only when no other tool uses ModelMancer.
 
 ## Team rules
 

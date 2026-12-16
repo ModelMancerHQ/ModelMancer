@@ -10,6 +10,7 @@
 // for example `claude $(modelmancer route --format args "…")`; cli/tools.ts has the flags for
 // each tool.
 
+import { weekStart } from '../core/report'
 import { RELEASE } from '../core/release'
 import { COMMUNITY_DEFAULTS } from '../core/community-defaults'
 import { emptyCalibration, type FableAccess, type Limits } from '../core/planner'
@@ -28,7 +29,7 @@ import { applied, applyRead, atUsualStart, emptyFitHistory, type Env, fitCheck, 
 import { merge as mergeOpinion, type Opinion, opinionModel, promptFor as opinionPrompt, SECOND_OPINION_DEFAULTS, shouldAsk, SYSTEM as OPINION_SYSTEM } from '../core/second'
 import { ownWords, parseOverrides, readTask } from '../core/classify'
 import { type Tool, TOOL_IDS, type ToolId, toolModelId, TOOLS } from './tools'
-import { cap, localTime, notOneOf, pickLabel, plural, range, usd, AT_API_PRICES } from '../core/words'
+import { cap, localTime, notOneOf, pickLabel, plural, range, usd, AT_API_PRICES, splitFlags, kindName } from '../core/words'
 
 export const CLI_VERSION = RELEASE
 
@@ -179,7 +180,7 @@ export const FLOOR_HELP = 'haiku|sonnet|opus|fable, or another vendor\'s model b
 export const USAGE = `modelmancer ${CLI_VERSION}: picks the model and effort for a coding task, for Claude or another provider, and the flags to start a coding tool with it.
 
 Usage:
-  modelmancer route [options] "<task>"      the pick for a task (the task as an argument)
+  modelmancer route [options] "<task>"       the pick for a task (the task as an argument)
   modelmancer route [options] -              the task from standard input
   modelmancer mode [on|observe|off]          whether OpenCode and Gemini CLI apply their picks (on), only show them
                                              (observe, the start) or stay out (off), from their next session;
@@ -210,11 +211,16 @@ Usage:
   -v, --version                              the version number alone
 
 Options for route:
-  --floor <model>                   lowest model allowed (default haiku): ${FLOOR_HELP}
-  --effort low|medium|high|xhigh|max   your usual effort; above medium it is kept as a minimum
+  --floor <model>                   lowest model allowed (default haiku): haiku, sonnet, opus or fable;
+                                    another vendor's model by role: luna, terra, sol, astra, hydrogen,
+                                    neon, carbon; or any model id in the tables
+  --effort low|medium|high|xhigh|max
+                                    your usual effort; above medium it is kept as a minimum
   --fable included|credits|off      how Fable is paid for (default credits: suggested, not chosen)
-  --provider anthropic|bedrock|vertex|foundry|mantle|gateway       Claude, by who serves it
-             openai|google|xai|mistral|deepseek|qwen               another provider's models
+  --provider anthropic|bedrock|vertex|foundry|mantle|aws-platform|gateway
+                                    Claude, by who serves it
+             openai|google|xai|mistral|deepseek|qwen
+                                    another provider's models;
                                     default: from CLAUDE_CODE_USE_BEDROCK and similar, or the tool's
   --tool claude|codex|agy|copilot|aider|cline|kiro|opencode
                                     the coding tool to start (default claude; codex for openai)
@@ -223,8 +229,9 @@ Options for route:
                                     env: its environment variables; config: its settings file
   --stretch auto|on|off             stretch mode: on starts routine work one step cheaper; auto (default)
                                     only near a weekly limit that would run out first. Also MODELMANCER_STRETCH
-  --second-opinion                  ask the provider's small model what kind of work the task
-                                    is (your key: ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY,
+  --second-opinion                  reading with a small model: ask the provider's small model what
+                                    kind of work the task is (your key:
+                                    ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY,
                                     XAI_API_KEY, MISTRAL_API_KEY, DEEPSEEK_API_KEY or DASHSCOPE_API_KEY);
                                     also MODELMANCER_SECOND_OPINION=on. Off by default
   --no-repo                         do not read the repository (git) for the size of the work
@@ -236,7 +243,7 @@ security-sensitive code, money logic, infrastructure). Team rules from an add-on
 apply as in Claude Code.
 
 route recommends and never changes a tool's settings. Nothing is sent anywhere, except the task's words to your
-provider's small model when you turn the second opinion on. Outcomes you record stay in
+provider's small model when you turn on reading with it (--second-opinion). Outcomes you record stay in
 ~/.modelmancer/outcomes.json (or $MODELMANCER_HOME).`
 
 /** The commands, in the order help lists them. */
@@ -252,12 +259,12 @@ const MODE_SAID = {
 export function modeText(mode: 'on' | 'observe' | 'off' | null, changed: boolean, envMode?: string): string {
   const head = changed && mode ? MODE_SAID[mode] : mode ? `The mode for OpenCode and Gemini CLI: ${mode}. modelmancer on, observe or off changes it.` : 'No mode chosen yet: OpenCode and Gemini CLI watch (observe) and change nothing. modelmancer on lets them pick.'
   const env = envMode === 'on' || envMode === 'observe' || envMode === 'off' ? ` MODELMANCER_MODE=${envMode} is set here, so tools started from this shell use ${envMode}.` : ''
-  return `${head}${env} A MODELMANCER_MODE variable or OpenCode's "mode" option still wins where set. Claude Code has its own: /mancer on. The proxy follows how it is started (--observe).`
+  return `${head}${env} A MODELMANCER_MODE variable or OpenCode's "mode" option still wins where set. Claude Code has its own: /mancer on. The proxy reads it when it starts, unless started with --on or --observe.`
 }
 
 /** One command's help: its lines from USAGE (and route's options). */
 export function commandHelp(command: string): string {
-  if (command === 'route') return USAGE.slice(USAGE.indexOf('Usage:')).split('\n  modelmancer record')[0]! + '\n\n' + USAGE.slice(USAGE.indexOf('Options for route:'))
+  if (command === 'route') return USAGE.slice(USAGE.indexOf('Usage:')).split('\n  modelmancer mode')[0]! + '\n\n' + USAGE.slice(USAGE.indexOf('Options for route:'))
   const lines = USAGE.split('\n')
   const i = lines.findIndex((l) => l.startsWith(`  modelmancer ${command}`))
   if (i < 0) return USAGE
@@ -277,6 +284,9 @@ const FORMATS: readonly Format[] = ['text', 'json', 'args', 'env', 'config']
 const OUTCOMES: readonly OutcomeKind[] = ['success', 'escalation', 'failure']
 /** route's options, for "did you mean" on a mistyped one. */
 const ROUTE_FLAGS = ['--floor', '--effort', '--fable', '--provider', '--tool', '--format', '--stretch', '--second-opinion', '--no-repo', '-C', '--help', '--']
+
+/** Options that take a value: also written --option=value. */
+const VALUE_FLAGS = ['--floor', '--effort', '--fable', '--provider', '--tool', '--format', '--stretch', '--model', '--category']
 
 /** Floor names users of other vendors know, mapped to the Claude tier with the same role. */
 export const FLOOR_NAMES: Record<string, Tier> = { luna: 'haiku', terra: 'haiku', sol: 'sonnet', astra: 'opus', hydrogen: 'haiku', neon: 'sonnet', carbon: 'opus' }
@@ -377,7 +387,8 @@ const asksHelp = (rest: readonly string[]): boolean => {
 }
 
 /** Parses the command line. `detected` holds defaults detected from the environment. */
-export function parseArgs(argv: readonly string[], detected: Partial<Options> = {}): Parsed {
+export function parseArgs(args: readonly string[], detected: Partial<Options> = {}): Parsed {
+  const argv = splitFlags(args, VALUE_FLAGS)
   const [command, ...rest] = argv
   if (!command || command === '--help' || command === '-h') return { command: 'help' }
   if (command === 'help') return rest[0] && (COMMANDS as readonly string[]).includes(rest[0]) ? { command: 'help', topic: rest[0] } : { command: 'help' }
@@ -805,7 +816,7 @@ export function routeReceiptsText(list: readonly RouteReceipt[], count: number, 
 function byKind(list: readonly RouteReceipt[]): string {
   const by: Record<string, number> = {}
   for (const r of list) by[r.category] = (by[r.category] ?? 0) + 1
-  return Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`).join(', ')
+  return Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${kindName(k)}`).join(', ')
 }
 
 /**
@@ -813,7 +824,7 @@ function byKind(list: readonly RouteReceipt[]): string {
  * when there were none in either.
  */
 export function routeWeekLine(list: readonly RouteReceipt[], weekFrom: number, now: number): string | null {
-  const last = list.filter((r) => r.at >= weekFrom - 7 * 86400_000 && r.at < weekFrom)
+  const last = list.filter((r) => r.at >= weekStart(weekFrom, 1) && r.at < weekFrom)
   const week = list.filter((r) => r.at >= weekFrom && r.at <= now)
   if (!week.length && !last.length) return null
   const kinds = (l: readonly RouteReceipt[]) => (l.length ? ` (${byKind(l)})` : '')

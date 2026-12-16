@@ -5,6 +5,7 @@ import { COMMUNITY_URL } from '../core/community'
 import { buildHistory, historyPreviewText, historyShareBlock } from '../core/history'
 import { DATA_AS_OF } from '../core/models'
 import { RELEASE as VERSION } from '../core/release'
+import { notOneOf } from '../core/words'
 import { type LogFile, parseLog, projectFolderName, readPlan, replayArgs, type ReplayTask, replayTasks, summarizeReplay } from '../core/replay'
 import { replayText } from '../core/report'
 import type { Env } from '../core/session'
@@ -79,7 +80,8 @@ interface ReplayRun {
  * is a plain answer for when nothing could be read.
  */
 async function runReplay($: any, c: Ctx, args: string[]): Promise<ReplayRun | string> {
-  const { all, days } = replayArgs(args)
+  const { all, days, bad } = replayArgs(args)
+  if (bad !== undefined) return replayWords(bad)
   const scope = all ? ('all projects' as const) : ('this project' as const)
   const folders = await transcriptFolders($, c)
   if (!folders) return 'ModelMancer replay: could not find where Claude Code keeps conversations on this machine (no home folder). Nothing was read.'
@@ -121,6 +123,9 @@ async function runReplay($: any, c: Ctx, args: string[]): Promise<ReplayRun | st
   return { scope, all, days, tasks, read, skipped, unreadable, leftOut: plan.leftOut, capped: plan.cappedFiles || plan.cappedBytes || plan.leftOut > 0, since }
 }
 
+/** The answer to a word replay does not take: guessing would read other conversations than meant. */
+const replayWords = (bad: string) => notOneOf(bad, 'something /mancer replay takes', ['all', 'share'], 'It takes all (every project) and a number of days, for example /mancer replay all 60 (at most 90).')
+
 /** /mancer replay [all] [days]: the summary, then one line on how the person may share it (never automatic). */
 export async function replay($: any, c: Ctx, args: string[]): Promise<string> {
   const run = await runReplay($, c, args)
@@ -143,7 +148,8 @@ export async function replayShare($: any, c: Ctx, what: string, rest: string[]):
   const cm = c.persisted.community
   const block = historyShareBlock({ consent: cm.consent, version: cm.version, setting: c.opt.community, url: COMMUNITY_URL })
   if (block) return block
-  const { all, days } = replayArgs(args)
+  const { all, days, bad } = replayArgs(args)
+  if (bad !== undefined) return replayWords(bad)
   const key = `${all ? 'all' : 'here'}|${days}|${again ? 'again' : 'new'}`
   if (what === 'send') {
     const held = c.historyDraft

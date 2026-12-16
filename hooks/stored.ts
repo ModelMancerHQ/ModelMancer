@@ -10,7 +10,7 @@ import { MODEL_IDS, tierOf } from '../core/models'
 import { validPlan } from '../core/plan'
 import { type Calibration, emptyCalibration } from '../core/planner'
 import type { LogEntry } from '../core/report'
-import { emptyFitHistory, emptyWatched, type FinishedRef, type FitHistory, freshNudgeMemory, LATER_REWORK_MS, normaliseReceipt, type NudgeMemory, type ObserveNudgeMemory, observeNudgeMemory, type Receipt, type Watched } from '../core/session'
+import { emptyFitHistory, emptyWatched, type FinishedRef, type FitHistory, freshNudgeMemory, LATER_REWORK_MS, type NudgeMemory, type ObserveNudgeMemory, observeNudgeMemory, type Receipt, soundReceipt, type Watched } from '../core/session'
 import { validSeen } from '../core/verdict'
 import { type Ctx, finiteNumber, freshCommunity, isObject, listOf, now, type Persisted } from './context'
 import { LESSON_LIMIT } from './learning'
@@ -132,10 +132,10 @@ export function fromStored(saved: unknown): Persisted | null {
     dataAgeWeek: typeof v.dataAgeWeek === 'string' && v.dataAgeWeek.length <= 10 ? v.dataAgeWeek : '',
     reading: ['asked', 'yes', 'no'].includes(v.reading) ? v.reading : 'unasked',
     cal,
-    log: listOf<LogEntry>(v.log, isObject),
+    log: listOf<LogEntry>(v.log, (l) => isObject(l) && finiteNumber(l.at) && typeof l.event === 'string' && typeof l.detail === 'string').map((l) => (typeof l.repo === 'string' ? l : { ...l, repo: '' })),
     reviewed: listOf<string>(v.reviewed, (x) => typeof x === 'string'),
     fit,
-    receipts: listOf<Receipt>(v.receipts, (r) => isObject(r) && isObject(r.usage)).map(normaliseReceipt),
+    receipts: (Array.isArray(v.receipts) ? (v.receipts as unknown[]) : []).map(soundReceipt).filter((r): r is Receipt => r !== null),
     community: storedCommunity(v.community),
     models: validSeen(v.models) ?? { seen: [], fresh: [] },
     ledger: validLedger(v.ledger),

@@ -5,7 +5,7 @@
 import { expect, test } from 'claude-code/testing'
 import { COMMUNITY_URL, CONSENT_VERSION, isoWeek } from '../core/community'
 import { parseShared } from '../core/install'
-import { maybeShare, type ShareIO } from '../adapters/share'
+import { maybeShare, shareCommand, type ShareIO } from '../adapters/share'
 import { emptyOutcomes, recordProviderOutcome } from '../core/providers'
 
 const NOW = Date.now()
@@ -18,7 +18,7 @@ const receipt = (i: number) => ({ id: i, repo: 'repo', category: 'coding', reaso
 const sharingCommunity = { consent: 'yes', install: PLUGIN_ID, lastUpload: 0, asked: true, version: CONSENT_VERSION, askedVersion: CONSENT_VERSION }
 const notSharing = { consent: 'no', install: PLUGIN_ID, lastUpload: 0, asked: true, version: 1, askedVersion: CONSENT_VERSION }
 
-function world(on: any, opts: { files?: Record<string, string>; community: unknown; ok?: boolean }) {
+function world(on: any, opts: { files?: Record<string, string>; community: unknown; ok?: boolean; sending?: (files: Record<string, string>) => void }) {
   const files: Record<string, string> = { ...opts.files }
   const w = { files, fetches: [] as any[], writes: [] as string[], stored: { receipts: [receipt(1), receipt(2)], community: opts.community } as any }
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
@@ -35,7 +35,7 @@ function world(on: any, opts: { files?: Record<string, string>; community: unkno
   })
   on('process.run', (): any => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
   on('http.fetch', (_: any, e: any) => {
-    if (String(e.url) === COMMUNITY_URL) w.fetches.push(JSON.parse(e.init?.body ?? 'null'))
+    if (String(e.url) === COMMUNITY_URL) w.fetches.push(JSON.parse(e.init?.body ?? 'null')), opts.sending?.(files)
     return { value: { status: opts.ok === false ? 500 : 204, ok: opts.ok !== false, headers: {}, text: '' } }
   })
   on('store.get', (_: any, e: any) => (e.isVersioned ? { value: e.key === 'persisted' ? w.stored : undefined, version: 1 } : { value: e.key === 'persisted' ? w.stored : undefined }))
@@ -147,4 +147,23 @@ test('without the command line\'s yes, the plugin\'s send leaves the other tools
   // Its cells come from outcomes.json as before; no evidence or estimate from the receipt.
   expect(w.fetches[0].providers['openai/gpt-6.2-sol/high'].coding.wk).toBeUndefined()
   expect(Object.keys(w.fetches[0].est ?? {}).some((k: string) => k.startsWith('openai|'))).toBe(false)
+})
+
+test('a damaged shared file keeps its install id in the plugin too, and the old file beside it', async ($, on) => {
+  const cut = `{"v":1,"install":"${CLI_ID}","cli":{"consent":"no","version":2,"asked":2},"sent":{"2026-W50":"cli"`
+  const w = world(on, { community: sharingCommunity, files: { [`${DIR}/outcomes.json`]: outcomesFile(), [`${DIR}/community.json`]: cut } })
+  await start($)
+  expect(shared(w.files).install).toBe(CLI_ID)
+  expect(w.fetches[0].install).toBe(CLI_ID)
+  expect(w.files[`${DIR}/community.json.bad`]).toBe(cut)
+})
+
+test('the command line says no while the plugin sends: the no stays', async ($, on) => {
+  const files: Record<string, string> = { [`${DIR}/outcomes.json`]: outcomesFile() }
+  const io = cliIO(files)
+  io.write('community.json', JSON.stringify({ v: 1, install: PLUGIN_ID, cli: { consent: 'yes', version: CONSENT_VERSION }, sent: {} }))
+  const w = world(on, { community: sharingCommunity, files, ok: false, sending: (f) => void shareCommand(cliIO(f), 'off', NOW) })
+  await start($)
+  expect(w.fetches).toHaveLength(1)
+  expect(shared(w.files).cli.consent).toBe('no')
 })

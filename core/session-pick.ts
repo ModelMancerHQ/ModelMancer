@@ -8,6 +8,7 @@ import { costOf, effortRank, maxEffort, maxTier, minEffort, type Option, plan, r
 import { effortFloorFor, policyFloors, reachableTier, teamModelFor } from './policy'
 import { SECOND_OPINION_DEFAULTS } from './second'
 import { CACHE_1H_MS, cacheCold, cacheTtl, type Env, limitsFor, type Receipt, type State, stepEffort, type Task } from './session-state'
+import { kindName } from './words'
 
 /** The rung index the task aims at right now (0: the lowest of its kind of work's ladder). */
 export function rungIndex(t: Task, env: Env): number {
@@ -193,13 +194,13 @@ export function learnWeight(r: Pick<Receipt, 'weak' | 'explored'>): number {
 }
 
 /**
- * The optional cost suffix (` · ~$0.40`): the typical work-based estimate made when the current
+ * The optional cost suffix (` · task ~$0.40`): the typical work-based estimate made when the current
  * task began (core/estimate.ts, through fitCheck). Empty when there is no task or no estimate: a
  * number is never invented.
  */
-export function costSuffix(s: State): string {
-  const usd = s.task?.fitAtStart?.usd?.[0]
-  return typeof usd === 'number' && Number.isFinite(usd) && usd > 0 ? ` · ~$${usd.toFixed(2)}` : ''
+export function costSuffix(cost: readonly [number, number] | null): string {
+  const usd = cost?.[0]
+  return typeof usd === 'number' && Number.isFinite(usd) && usd > 0 ? ` · task ~$${usd.toFixed(2)}` : ''
 }
 
 export interface Applied {
@@ -227,10 +228,10 @@ export function applied(s: State, env: Env): Applied | null {
     // The person's own model is a floor for ModelMancer's choice; the team's model replaces both.
     tier = teamModel ? t.choice.tier : maxTier(t.choice.tier, s.baseTier)
     effort = t.choice.effort
-    if (teamModel) reasons.push(`team's model for ${t.category}`)
+    if (teamModel) reasons.push(`team's model for ${kindName(t.category)}`)
     reasons.push(...t.read.reasons)
     if (t.pathLabels.length) reasons.push(`touches ${t.pathLabels.slice(0, 2).join(', ')}`)
-    if (t.escalations) reasons.push(`escalated ${t.escalations}x`)
+    if (t.escalations) reasons.push(`raised ${t.escalations === 1 ? 'once' : `${t.escalations} times`}`)
     // Think high, type low: plan one effort level above the build level, same model.
     if (t.phase === 'plan') {
       effort = minEffort(stepEffort(effort, 1), t.choice.tier === 'fable' ? 'high' : 'xhigh')
@@ -286,9 +287,18 @@ export function applied(s: State, env: Env): Applied | null {
   // What runs now, not what was asked for too late.
   const held = s.mode === 'on' && env.heldEffort && env.heldEffort !== effort ? env.heldEffort : null
   // Before a task there is no pick to show yet, only the mode.
-  const line = idle ? `${s.mode === 'on' ? 'on' : 'watching'} · no task yet` : `${pickLine(s, tier, held ?? effort)}${held ? `, ${effort} from your next message` : ''} · ${reasons.slice(0, 2).join(', ')}${trying ? ' · trying a cheaper start' : ''}`
-  return { tier, effort, reasons, line, ...(modelId ? { modelId } : {}) }
+  const line = idle ? `${s.mode === 'on' ? 'on' : 'watching'} · no task yet` : `${pickLine(s, tier, held ?? effort)}${held ? `, ${effort} from your next message` : ''} · ${shortReasons(reasons)}${trying ? ' · trying a cheaper start' : ''}`
+  // A model ModelMancer does not know runs as the person set it.
+  const shown = s.otherModel ? `not changing ${s.otherModel.slice(0, 40)} · ModelMancer doesn't know this model` : line
+  return { tier, effort, reasons, line: shown, ...(modelId ? { modelId } : {}) }
 }
+
+/** The first two reasons, as far as they fit the status line's width; the first always. `/mancer status` has them all. */
+const shortReasons = (reasons: readonly string[]): string => {
+  const first = clip(reasons[0] ?? '', 48)
+  return reasons[1] && first.length + reasons[1].length <= 46 ? `${first}, ${reasons[1]}` : first
+}
+const clip = (x: string, n: number): string => (x.length > n ? `${x.slice(0, n - 1).trimEnd()}…` : x)
 
 export const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1)
 

@@ -1,7 +1,7 @@
 {
   "name": "modelmancer",
   "displayName": "ModelMancer",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Picks the right Claude model and effort for every task and helper agent: best quality at the lowest cost, learning from your outcomes.",
   "license": "MIT",
   "userConfig": {
@@ -88,8 +88,8 @@
     },
     "secondOpinion": {
       "type": "boolean",
-      "title": "Second opinion",
-      "description": "Ask a small model what kind of work each new task is, for a better pick. Uses a little of your usage; your message is sent (up to 1,500 characters, without code blocks, quotes and marked pastes), through your own Claude connection.",
+      "title": "Reading with a small model",
+      "description": "A small model reads each new task and says what kind of work it is, for a better pick (/mancer reading changes it too). Uses a little of your usage; your message is sent (up to 1,500 characters, without code blocks, quotes and marked pastes), through your own Claude connection.",
       "default": false
     },
     "community": {
@@ -123,6 +123,12 @@
   },
   "repository": "https://github.com/ModelMancerHQ/ModelMancer",
   "types": "./types/index.d.ts",
+  "network": {
+    "hosts": [
+      "api.modelmancer.dev",
+      "community.modelmancer.dev"
+    ]
+  },
   "keywords": [
     "model-routing",
     "cost",

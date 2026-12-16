@@ -12,6 +12,7 @@ import { inEnglish } from './german'
 import { APP_BRIEF, beyondCode, CODE, FILE, othersSee, SENSITIVE, SOFTWARE_RISK } from './kinds'
 import { type FeedbackReason, REASONS_FOR } from './learn'
 import type { Category } from './models'
+import { didYouMean } from './words'
 
 export { difficultyOf, ownWords, type Signal, SIGNALS, signalsIn, THINK_HARD, THINK_MAX } from './classify-signals'
 export { accepts, goAhead, justThanks, kindOf, type MessageKind, resumes, satisfied } from './classify-reply'
@@ -183,6 +184,21 @@ const FEEDBACK_WHY = /^(too weak|quality too low|low quality|too costly|too expe
 function whyOf(phrase: string, value: 'up' | 'down'): FeedbackReason | null {
   const r: FeedbackReason = /weak|low/.test(phrase) ? 'too-weak' : /costly|expensive|cost|overkill/.test(phrase) ? 'too-costly' : /misunderstood|wrong/.test(phrase) ? 'wrong' : /broke/.test(phrase) ? 'broke' : /value/.test(phrase) ? 'value' : 'quality'
   return REASONS_FOR[value].includes(r) ? r : null
+}
+
+const OVERRIDE_WORDS = ['fable', 'opus', 'sonnet', 'haiku', 'low', 'medium', 'high', 'xhigh', 'max', 'auto', 'on', 'observe', 'off', 'good', 'bad', 'wrong']
+
+/**
+ * A note for a message that starts with a mistyped m: word ("m:opsu fix this"), else null: a word close to
+ * none of them ("M:Drive", "m:ss") is the person's own. `applied`: others before it were understood.
+ */
+export function unknownOverride(text: string, applied = false): string | null {
+  const word = /^\s*m:([a-z][a-z0-9-]{2,19}(?:\.\d+)?)[,.;:!?]?(?=\s|$)/i.exec(text)?.[1]
+  if (!word || OVERRIDE_WORDS.includes(word.toLowerCase())) return null
+  const meant = didYouMean(word.replace(/[\d.]+$/, ''), OVERRIDE_WORDS)
+  // Three letters are near too much ("m:map", "m:log"): only a beginning or the same letters count.
+  if (!meant || (word.length === 3 && !meant.startsWith(word.toLowerCase()) && [...meant].sort().join() !== [...word.toLowerCase()].sort().join())) return null
+  return `ModelMancer: "m:${word}" is not something it knows. Did you mean m:${meant}? ${applied ? 'What came before it was taken.' : 'Nothing was changed.'} It takes m: with ${OVERRIDE_WORDS.join(', ')}.`
 }
 
 export function parseOverrides(text: string): { overrides: Override[]; rest: string } {

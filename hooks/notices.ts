@@ -5,8 +5,9 @@ import { isoWeek } from '../core/community'
 import { DATA_AS_OF } from '../core/models'
 import { showNote } from '../core/notices'
 import { RELEASE as VERSION } from '../core/release'
-import { weekNote } from '../core/report'
+import { weekNote, weekStart } from '../core/report'
 import { applied, CACHE_SHOW_TOKENS, cacheEnds, cacheNote, costSuffix, withCacheInfo } from '../core/session'
+import { fitCheck } from '../core/session-fit'
 import { noticeModels } from '../core/verdict'
 import { runVersionCheck, syncedCopy, trafficOff, updateNotice, type UpdatePath, VERSION_CHECK_KEY, VERSION_TIMEOUT_MS, VERSION_URL } from '../core/versioncheck'
 import { welcomeNote } from '../core/words'
@@ -15,12 +16,13 @@ import { shareMoment } from './rows'
 import { readStore } from './stored'
 
 /** Models new in the tables since the last session: one note, then /mancer verdict. The first run only takes note of them. */
-export function noticeNewModels($: any, c: Ctx) {
+export function noticeNewModels($: any, c: Ctx, quiet = false): boolean {
   const { next, note } = noticeModels(c.persisted.models, '/mancer verdict')
-  if (!next) return
+  if (!next || (quiet && note)) return false
   change(c, (p) => ({ ...p, models: next }))
   c.dirty = true
   if (note) toast($, c, note)
+  return !!note
 }
 
 /** Why the daily version check is off, or null when it is on. */
@@ -59,14 +61,16 @@ export async function updatePathNow($: any): Promise<UpdatePath> {
 }
 
 /** Old model data: said once a week at most, not at every session. */
-function dataAgeNote($: any, c: Ctx) {
+function dataAgeNote($: any, c: Ctx): boolean {
   const ageDays = (now() - Date.parse(DATA_AS_OF)) / 86400_000
   const thisWeek = isoWeek(now())
   if (ageDays > 90 && c.persisted.dataAgeWeek !== thisWeek) {
     change(c, (p) => ({ ...p, dataAgeWeek: thisWeek }))
     c.dirty = true
-    toast($, c, `ModelMancer: its model data is ${Math.round(ageDays)} days old, so newer models may be missing. ${c.updatePath === 'synced' ? 'Your copy from claude.ai gets current data by itself when the directory lists a newer version.' : '/plugin update modelmancer@modelmancer brings current data.'}`)
+    toast($, c, `ModelMancer: its model data is ${Math.round(ageDays)} days old, so newer models may be missing. ${c.updatePath === 'synced' ? 'Your copy from claude.ai updates by itself.' : '/plugin update modelmancer@modelmancer brings current data.'}`)
+    return true
   }
+  return false
 }
 
 /** Once a session, as soon as someone is there: the welcome, last week's note, the sharing question, the version check. */
@@ -77,12 +81,15 @@ export function greet($: any, c: Ctx) {
   if (!c.persisted.welcomed) {
     change(c, (p) => ({ ...p, welcomed: true }))
     c.dirty = true
-    toast($, c, welcomeNote(c.s.mode === 'on' ? 'on' : 'observe', '/mancer on', '/mancer status'), true)
+    toast($, c, welcomeNote(c.s.mode === 'on' ? 'on' : 'observe', '/mancer on', '/mancer status', c.opt.versionCheck ? '/config' : null), true)
   }
-  for (const w of c.teamWarnings) toast($, c, `ModelMancer: ${w}`)
-  dataAgeNote($, c)
-  noticeNewModels($, c)
-  weeklyNote($, c)
+  if (c.settingsNote) toast($, c, c.settingsNote, true)
+  // One notice for a file with several mistakes.
+  if (c.teamWarnings.length) toast($, c, `ModelMancer: ${c.teamWarnings.slice(0, 2).join('; ')}${c.teamWarnings.length > 2 ? `; and ${c.teamWarnings.length - 2} more in .modelmancer.json` : ''}`)
+  // One piece of news a session: what waits is said at the next start.
+  let told = weeklyNote($, c)
+  told = noticeNewModels($, c, told) || told
+  if (!told) dataAgeNote($, c)
   // Sharing is wanted but waits for a yes to the current wording: ask at the first idle moment.
   if (wantsToShare(c) && !consentCurrent(c)) shareMoment(c)
   // Not awaited: the session never waits on the network.
@@ -90,9 +97,10 @@ export function greet($: any, c: Ctx) {
 }
 
 /** Once a week, at the first session: a line about last week (never in headless runs). */
-function weeklyNote($: any, c: Ctx) {
-  const week = isoWeek(now())
-  if (!c.interactive || c.persisted.reportedWeek === week) return
+function weeklyNote($: any, c: Ctx): boolean {
+  // The person's own week, named by the day in its middle.
+  const week = isoWeek(weekStart(now()) + 3.5 * 86400_000)
+  if (!c.interactive || c.persisted.reportedWeek === week) return false
   const note = weekNote(c.persisted.receipts, now())
   change(c, (p) => ({ ...p, reportedWeek: week }))
   c.dirty = true
@@ -101,11 +109,8 @@ function weeklyNote($: any, c: Ctx) {
     // A look back at the week is a good moment to ask about sharing.
     shareMoment(c)
   }
+  return !!note
 }
-
-
-
-/** Room kept for important notices once the cap is reached (a held commit, the welcome, a mode change). */
 
 /**
  * Every notice goes through here: none in headless runs (nobody reads them), repeats dropped,
@@ -125,7 +130,7 @@ export function show($: any, c: Ctx) {
   const cache = c.idle && c.opt.statusCache && c.interactive ? cacheNote(c.s, now(), c) : null
   // The desktop app cuts the line after about twenty characters: there it begins with the model.
   const line = a && (c.attached ? a.line.replace(/^this request: /, '') : a.line)
-  $.ui.status(a ? line + (c.opt.statusCost ? costSuffix(c.s) : '') + (cache ? ` · ${cache}` : '') : 'off')
+  $.ui.status(a ? line + (c.opt.statusCost ? costSuffix(fitCheck(c.s, c.persisted.fit, env(c)).usd) : '') + (cache ? ` · ${cache}` : '') : 'off')
 }
 
 /**

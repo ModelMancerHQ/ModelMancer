@@ -42,13 +42,16 @@ const ALIASES: Record<string, Plan> = {
   'team-standard-seat': 'team-standard',
   standard: 'team-standard',
   'pay-per-use': 'api',
+  'api-key': 'api',
+  'api-key-or-cloud-provider-pay-per-use-no-limits': 'api',
   bedrock: 'api',
   vertex: 'api',
 }
 
 /** A plan from what the person typed (`max 20x`, `team-premium`), or null when it names none. `team` alone is not enough: the seat decides the limit. */
 export function parsePlan(text: string): Plan | null {
-  const t = text.trim().toLowerCase().replace(/[\s_]+/g, '-')
+  const t = text.trim().toLowerCase().replace(/[(),.]/g, ' ').trim().replace(/[\s_-]+/g, '-')
+  // Also as ModelMancer itself writes it: "Team, premium seat".
   if ((PLANS as readonly string[]).includes(t)) return t as Plan
   return ALIASES[t] ?? null
 }

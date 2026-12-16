@@ -1,6 +1,7 @@
 // What a session of the plugin holds: the settings, what is stored between sessions, this session's
 // state, and the engine's view of it (env).
 
+import { settingsNote } from '../core/words'
 import type { Advice, Lesson } from '../core/advice'
 import type { AgentSource } from '../core/agents'
 import type { Codebase } from '../core/codebase'
@@ -119,6 +120,8 @@ export interface Ctx {
   greeted: boolean
   /** What is wrong in .modelmancer.json, said when someone is there. */
   teamWarnings: string[]
+  /** What is wrong with the plugin's settings, said once at the start. */
+  settingsNote: string | null
   /** How this copy gets new versions: 'synced' for one added on claude.ai (core/versioncheck.ts syncedCopy). */
   updatePath: UpdatePath
   fable: FableAccess
@@ -287,13 +290,28 @@ export function modelId(c: Ctx, tier: Tier, current: string): string | null {
 }
 
 /** The plugin's settings, checked: a missing or unknown value is the default. */
+const MODES = ['observe', 'on', 'off'] as const
+const FABLE = ['auto', 'included', 'credits', 'off'] as const
+const REVIEWS = ['risky', 'always', 'off'] as const
+const oneOf = <T extends string>(v: unknown, takes: readonly T[], otherwise: T): T => ((takes as readonly unknown[]).includes(v) ? (v as T) : otherwise)
+
+/** A line on settings whose value is none they take (typed by hand into settings.json), or null. */
+export const optionsNote = (o: Readonly<Record<string, unknown>>): string | null =>
+  settingsNote([
+    { name: 'mode', value: o.mode, takes: MODES, used: 'observe' },
+    { name: 'fable', value: o.fable, takes: FABLE, used: 'auto' },
+    { name: 'commitReview', value: o.commitReview, takes: REVIEWS, used: 'risky' },
+    { name: 'stretch', value: o.stretch, takes: ['auto', 'on', 'off'], used: 'auto' },
+    { name: 'community', value: o.community, takes: ['ask', 'share', 'off'], used: 'ask' },
+  ])
+
 export function optionsOf(options: Readonly<Record<string, unknown>>): Opt {
   return {
-    mode: String(options.mode ?? 'observe') as Mode,
-    fable: String(options.fable ?? 'auto') as FableAccess | 'auto',
+    mode: oneOf(options.mode, MODES, 'observe'),
+    fable: oneOf(options.fable, FABLE, 'auto'),
     delegation: options.delegation !== false,
     reminders: options.reminders !== false,
-    commitReview: String(options.commitReview ?? 'risky') as 'risky' | 'always' | 'off',
+    commitReview: oneOf(options.commitReview, REVIEWS, 'risky'),
     statusLine: options.statusLine !== false,
     statusCost: options.statusCost === true,
     secondOpinion: options.secondOpinion === true,
@@ -325,6 +343,7 @@ export function newCtx(opt: Opt): Ctx {
     attached: false,
     greeted: false,
     teamWarnings: [],
+    settingsNote: null,
     updatePath: 'marketplace',
     fable: 'credits',
     team: {},

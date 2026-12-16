@@ -36,7 +36,7 @@ needs more than a model reaches at HIGH, a stronger model is picked. It records 
   Claude Code's `auto` acts only near a Claude plan's limit; no Claude plan runs here, so `auto`
   does nothing. `MODELMANCER_STRETCH=on`. Only the model can change here
   (the thinking level is fixed), so a stretched task may keep its model.
-- **Second opinion** (off unless you turn it on), as in Claude Code: each new task
+- **Reading with a small model** (second opinion; off unless you turn it on), as in Claude Code: each new task
   is classified by Gemini's small model before the pick, with `GEMINI_API_KEY` (or
   `GOOGLE_API_KEY`) from the environment; without a key, no call. What the words found risky stays risky; at most 60 a
   conversation, 2.5 seconds. `MODELMANCER_SECOND_OPINION=on`.
@@ -93,7 +93,7 @@ the folder elsewhere; then set `MODELMANCER_DIR` to this repository.) Gemini CLI
 asks you to confirm. Switch it on in the shell that starts Gemini CLI:
 
 ```bash
-export MODELMANCER_MODE=on                                  # observe (default) | on | off; or once: modelmancer on
+export MODELMANCER_MODE=on                                  # observe (default) | on | off; or once, kept: node cli/modelmancer.mjs on
 export MODELMANCER_GEMINI_MODELS=gemini-3.8-flash,gemini-4-neon   # optional: only models your account can use
 ```
 
@@ -101,7 +101,11 @@ export MODELMANCER_GEMINI_MODELS=gemini-3.8-flash,gemini-4-neon   # optional: on
 `gemini-3.8-flash` but no Gemini 4 model, and whether a Google sign-in may use Gemini 4 is
 **not verified**. Name the models you can use, or it may pick one your account refuses.
 
-To remove: `gemini extensions uninstall modelmancer`.
+In these pages and in its notes, `modelmancer` is short for `node <this repository>/cli/modelmancer.mjs`; an
+alias in your shell profile makes it one word.
+
+To remove: `gemini extensions uninstall modelmancer`. Receipts and what it learned stay in `~/.modelmancer`,
+shared by every tool; delete the folder only when no other tool uses ModelMancer.
 
 ## Model and thinking level, with an API key: the proxy
 

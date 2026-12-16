@@ -41,7 +41,7 @@
 // does not exist would fail the request (model-resolver.ts). Anything that goes wrong leaves the request
 // as OpenCode built it.
 
-import { contextFor, type Conversation, costAt, currentPick, finishedRecords, holdCommit, learnRework, onPlanList, onReviewReport, opinionAsk, type OpinionAsk, takeRework, workRef, type WorkRef, learnFinished, learningOf, learnRanges, lessonFor, noteAsked, type PlanEstimate, planEstimate, noticeModels, observeNote, weekNoteFor, reviewerFor, reviewText, type SeenModels, watchFinished, type WatchMemory, notesFor, onFileChanged, onMainTool, finishOpen, type Finished, helperPick, nearestEffort, newConversation, onCommand, onHelper, onManualModel, onUsage, onUserText, type OutcomeRecord, pickLine, type Settings, type TurnPick, type AdapterReceipt } from '../engine'
+import { answeredModel, contextFor, type Conversation, costAt, currentPick, finishedRecords, holdCommit, learnRework, onPlanList, onReviewReport, opinionAsk, type OpinionAsk, takeRework, workRef, type WorkRef, learnFinished, learningOf, learnRanges, lessonFor, noteAsked, type PlanEstimate, planEstimate, noticeModels, observeNote, weekNoteFor, reviewerFor, reviewText, type SeenModels, watchFinished, type WatchMemory, notesFor, onFileChanged, onMainTool, finishOpen, type Finished, helperPick, nearestEffort, newConversation, onCommand, onHelper, onManualModel, onUsage, onUserText, type OutcomeRecord, pickLine, type Settings, type TurnPick, type AdapterReceipt } from '../engine'
 import { EFFORTS, type Effort, type Tier, TIERS } from '../../core/models'
 import { PROVIDER_IDS, PROVIDER_TABLES, type ProviderId, type ProviderOutcomes } from '../../core/providers'
 import type { RepoFacts } from '../../cli/route'
@@ -57,7 +57,8 @@ import { COST_MIN_USD, type CostCheck, costScaleOf, recordCostCheck } from '../.
 import { checkBrief, delegationPolicyFor, RESULT_FOOTER } from '../../core/delegation'
 import { agentCategory } from '../../core/classify'
 import { checkReport, reportNote } from '../../core/handback'
-import { welcomeNote } from '../../core/words'
+import { toolCheckOff } from '../versioncheck'
+import { settingsNote, welcomeNote } from '../../core/words'
 import { nothingShown, showNote } from '../../core/notices'
 
 /** How OpenCode switches ModelMancer on, and where it says why it picked: for its notes. */
@@ -196,6 +197,18 @@ export function configFrom(options: Record<string, unknown> | undefined, env: Re
   }
 }
 
+/** A line on options or MODELMANCER_* variables whose value is none they take, or null. */
+export const configNote = (options: Record<string, unknown> | undefined, env: Record<string, string | undefined>): string | null => {
+  const o = options ?? {}
+  return settingsNote([
+    { name: 'mode', value: o.mode ?? env.MODELMANCER_MODE, takes: ['on', 'observe', 'off'], used: configFrom(options, env).mode },
+    { name: 'floor', value: o.floor ?? env.MODELMANCER_FLOOR, takes: TIERS, used: configFrom(options, env).floor },
+    { name: 'effort', value: o.effort ?? env.MODELMANCER_EFFORT, takes: EFFORTS, used: 'no minimum' },
+    { name: 'commitReview', value: o.commitReview ?? env.MODELMANCER_COMMIT_REVIEW, takes: ['risky', 'always', 'off'], used: configFrom(options, env).commitReview },
+    { name: 'stretch', value: o.stretch ?? env.MODELMANCER_STRETCH, takes: ['auto', 'on', 'off'], used: configFrom(options, env).stretch },
+  ])
+}
+
 interface Catalog {
   at: number
   /** providerID -> model id -> variant ids */
@@ -235,6 +248,13 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
     } catch {
       // in the log at least
     }
+  }
+  /** Why nothing, or not all of the pick, was applied: said once per cause, in the log and on screen. */
+  const told = new Set<string>()
+  const once = (line: string) => {
+    if (told.has(line)) return
+    told.add(line)
+    say(line)
   }
   /** The person's newest words per session, held in memory only until the next model request reads them. */
   const pending = new Map<string, string>()
@@ -458,7 +478,16 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
     const ref = ev.model
     const provider = ref && typeof ref.providerID === 'string' ? providerOf(ref.providerID) : null
     if (!sessionID || !provider) return
+    // A model ModelMancer has no data on stays, as in Claude Code and the proxy.
+    if (typeof ref.id === 'string' && !answeredModel(provider, ref.id)) {
+      pending.delete(sessionID)
+      once(`ModelMancer: not changing ${ref.id.slice(0, 60)}: ModelMancer doesn't know this model.`)
+      return
+    }
     await refreshCatalog()
+    const usable = catalog?.models.get(ref.providerID)
+    if (!usable) once(`ModelMancer: OpenCode's list of ${ref.providerID} models could not be read, so your own model runs.`)
+    else if (!PROVIDER_TABLES[provider].models.some((m) => usable.has(m.id))) once(`ModelMancer: none of the models it picks from is switched on for ${ref.providerID} in OpenCode, so your own model runs.`)
     const st = settings(provider)
     const text = pending.get(sessionID) ?? null
     pending.delete(sessionID)
@@ -533,8 +562,13 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
     }
     if (!pick || cfg.mode !== 'on' || pick.provider !== provider) return
     const variants = catalog?.models.get(ref.providerID)?.get(pick.model)
-    if (!variants) return // not in this setup's catalog: changing it would fail the request
+    if (!variants) {
+      // Not in this setup's list: changing it would fail the request.
+      if (catalog?.models.has(ref.providerID)) once(`ModelMancer: ${pick.modelName} is not switched on for ${ref.providerID} in OpenCode, so your own model runs where it would be picked.`)
+      return
+    }
     const variant = variantFor(variants, pick.effort)
+    if (!variant) once(`ModelMancer: OpenCode offers no effort setting for ${pick.modelName}, so only the model is set.`)
     ev.model = variant ? { providerID: ref.providerID, id: pick.model, variant } : { providerID: ref.providerID, id: pick.model }
   }
 
@@ -731,6 +765,8 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
         const n = noticeModels(io.seenModels?.() ?? null)
         if (n.next && io.seenModels) io.keepSeenModels?.(n.next)
         if (n.note && io.seenModels) say(n.note)
+        const wrong = configNote(ctx.options, io.env)
+        if (wrong) say(wrong)
         // Once a week, at the first session: Claude Code's line about last week, from OpenCode's receipts.
         if (io.receipts && io.notedWeek && io.noteWeek) {
           const w = weekNoteFor('opencode', io.receipts(io.now() - 15 * 86400_000), io.notedWeek(), io.now())
@@ -739,7 +775,7 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
         }
         // The first time: what ModelMancer does here, how to switch it on, where it says why (core/words.ts welcomeNote).
         if (io.welcomed && io.markWelcomed && !io.welcomed()) {
-          say(welcomeNote(cfg.mode === 'on' ? 'on' : 'observe', OPENCODE_TURN_ON, OPENCODE_STATUS))
+          say(welcomeNote(cfg.mode === 'on' ? 'on' : 'observe', OPENCODE_TURN_ON, OPENCODE_STATUS, toolCheckOff(io.env) ? null : 'MODELMANCER_VERSION_CHECK=off'))
           io.markWelcomed()
         }
         // Community sharing, with the Claude Code plugin's timing (adapters/share.ts shareQuestion). Asked

@@ -326,7 +326,10 @@ test('weekly report: cost against your own setting, raised and lowered, outcomes
   expect(text).toContain('(1 found later)')
   expect(text).toContain('1 rated by you')
   expect(text).toContain('98% of tokens were the conversation being re-read')
-  expect(text).toContain('Tip: start unrelated tasks in a fresh session')
+  // The tip is for long conversations only: here each request read about 10k tokens again.
+  expect(text).not.toContain('Tip:')
+  const long = rs.map((r) => ({ ...r, usage: { ...r.usage, cacheRead: 150_000 * r.usage.requests } }))
+  expect(weekReport(long, emptyLearned(), NOW)).toContain('Tip: start unrelated tasks in a fresh session')
   expect(text).toContain('Last week: 1 task ·')
   expect(text).toContain('Outcomes: 2 went well · 1 went badly (1 found later) · 0 no clear outcome · 1 rated by you')
   expect(weekNote(rs, NOW)).toContain('last week: 1 task,')

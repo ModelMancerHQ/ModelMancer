@@ -7,9 +7,11 @@
 
 import { registerHooks } from 'node:module'
 import { createServer, request } from 'node:http'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { load, resolve } from '../cli/resolve.mjs'
 
@@ -46,7 +48,7 @@ await new Promise((ok) => upstream.listen(0, '127.0.0.1', ok))
 const up = `http://127.0.0.1:${upstream.address().port}`
 const logs = []
 const receipts = join(mkdtempSync(join(tmpdir(), 'mm-proxy-')), 'receipts.jsonl')
-const proxy = await startProxy({ share: false, versionCheck: false, port: 0, upstream: { openai: up, anthropic: up, google: up }, receipts, log: (l) => logs.push(l) })
+const proxy = await startProxy({ share: false, versionCheck: false, mode: 'on', port: 0, upstream: { openai: up, anthropic: up, google: up }, receipts, log: (l) => logs.push(l) })
 try {
   assert.equal(proxy.server.address().address, '127.0.0.1')
   await assert.rejects(startProxy({ share: false, versionCheck: false, port: 0, host: '0.0.0.0', receipts: null, log: () => {} }))
@@ -75,6 +77,36 @@ try {
   const blocked = await post('/v1/responses', { model: 'gpt-6.2-sol', input: 'x' }, { origin: 'https://site.example' })
   assert.equal(blocked.status, 403)
   assert.equal(seen.length, 4)
+
+  // Over the limit: an answer that says so, not a broken connection.
+  const big = await fetch(`${proxy.url}/v1/responses`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: Buffer.alloc(65 * 1024 * 1024, 32) })
+  assert.equal(big.status, 413)
+  assert.match(await big.text(), /over 64 MB/)
+  const huge = await fetch(`${proxy.url}/v1/responses`, { method: 'POST', body: Buffer.alloc(130 * 1024 * 1024, 32) })
+  assert.equal(huge.status, 413)
+  await huge.text()
+  // A tool that hangs up while sending is not one that sent too much.
+  const told = logs.length
+  await new Promise((ok) => {
+    const q = request(`${proxy.url}/v1/responses`, { method: 'POST', headers: { 'content-length': 1000 } })
+    q.on('error', ok)
+    q.write('{"model":')
+    setTimeout(() => q.destroy(new Error('gone')), 50)
+  })
+  await new Promise((ok) => setTimeout(ok, 100))
+  assert.deepEqual(logs.slice(told), [])
+
+  // A busy port: one line with what to do, exit 1, and what is said once is not used up.
+  const home2 = mkdtempSync(join(tmpdir(), 'mm-busy-'))
+  const busy = await new Promise((ok) => {
+    const c = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'modelmancer-proxy.mjs'), '--port', String(proxy.port)], { env: { ...process.env, MODELMANCER_HOME: home2, MODELMANCER_VERSION_CHECK: 'off' } })
+    let err = ''
+    c.stderr.on('data', (d) => (err += d))
+    c.on('close', (code) => ok({ code, err }))
+  })
+  assert.equal(busy.code, 1)
+  assert.match(busy.err, /^modelmancer-proxy: port \d+ is in use.*--port \d+.*\n$/)
+  assert.ok(!existsSync(join(home2, 'welcomed.json')))
 
   // The client drops a stream halfway (Esc in the tool): the upstream request is cancelled and the
   // handler finishes (its log line).
