@@ -257,6 +257,12 @@ export interface WeekSums {
   redone: { n: number; usd: number }
   /** Trials of a cheaper start, and how many of them went well or badly. */
   trials: { n: number; good: number; bad: number }
+  /** What each kind of work cost. */
+  byKind: Record<string, number>
+  /** Tasks per kind of work whose start was not enough: raised on the way, or too weak in the person's own words. */
+  stronger: Record<string, number>
+  /** Tasks the person called stronger than needed. */
+  overdone: number
 }
 
 /** "5 went well · 1 went badly · 3 no clear outcome (1 found later) · 2 rated by you". */
@@ -285,12 +291,18 @@ export function costLine(s: WeekSums): string[] {
 
 /** Sums of the receipts that ended in [from, to). Short turns count for cost, not for outcomes. */
 export function weekSums(receipts: readonly Receipt[], from: number, to: number): WeekSums {
-  const s: WeekSums = { tasks: 0, usd: 0, baselineUsd: 0, raised: { n: 0, usd: 0, by: {} }, lowered: { n: 0, usd: 0 }, good: 0, bad: 0, unknown: 0, helperUsd: 0, cacheRead: 0, tokens: 0, requests: 0, stretched: 0, feedback: 0, observed: { n: 0, usd: 0, pickUsd: 0 }, redone: { n: 0, usd: 0 }, trials: { n: 0, good: 0, bad: 0 } }
+  const s: WeekSums = { tasks: 0, usd: 0, baselineUsd: 0, raised: { n: 0, usd: 0, by: {} }, lowered: { n: 0, usd: 0 }, good: 0, bad: 0, unknown: 0, helperUsd: 0, cacheRead: 0, tokens: 0, requests: 0, stretched: 0, feedback: 0, observed: { n: 0, usd: 0, pickUsd: 0 }, redone: { n: 0, usd: 0 }, trials: { n: 0, good: 0, bad: 0 }, byKind: {}, stronger: {}, overdone: 0 }
   for (const r of receipts) {
     if (r.endedAt < from || r.endedAt >= to) continue
     const cost = r.usage.usd + (r.helperUsd ?? 0)
     s.tasks += 1
     s.usd += cost
+    s.byKind[r.category] = (s.byKind[r.category] ?? 0) + cost
+    // Watched: its pick did not run, so nothing says whether it was enough.
+    if (!r.observed) {
+      if (r.escalations > 0 || r.feedbackWhy === 'too-weak') s.stronger[r.category] = (s.stronger[r.category] ?? 0) + 1
+      if (r.feedbackWhy === 'too-costly') s.overdone += 1
+    }
     // Without a baseline (nothing was changed or nothing was spent) the task cost what the setting would have.
     // Watched (observe mode): it ran on the person's own setting, so that is the baseline, whatever an
     // older receipt stored (before 0.5.6 a watched task's baseline was scaled the wrong way).
@@ -343,41 +355,56 @@ const than = (a: number, b: number) => {
   return w === 'about the same' ? 'about the same as' : `${w} than`
 }
 
-/** The start shifts learning changed since `start`, one line each (/mancer week's "Learned this week"). */
-export function learnedLines(learned: Learned, start: number): string[] {
+/** The highest few of a count or a cost per kind of work, as "debugging 3, coding 1". */
+const topKinds = (by: Record<string, number>, show: (n: number) => string) =>
+  Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, n]) => `${kindName(c)} ${show(n)}`).join(', ')
+
+/** Which work the start was not enough for, and how often it was more than needed. */
+function strengthLines(s: WeekSums): string[] {
+  const n = Object.values(s.stronger).reduce((a, b) => a + b, 0)
+  return [
+    ...(n ? [`Needed more than it started with: ${plural(n, 'task')} (${topKinds(s.stronger, String)})`] : []),
+    ...(s.overdone ? [`Stronger than needed, you said: ${plural(s.overdone, 'task')}`] : []),
+  ]
+}
+
+/** The start shifts learning changed from `start` (until `end`), one line each (/mancer week's "Learned this week"). */
+export function learnedLines(learned: Learned, start: number, end = Infinity): string[] {
   return Object.entries(learned.starts)
-    .filter(([, st]) => st.changedAt >= start && st.why)
+    .filter(([, st]) => st.changedAt >= start && st.changedAt < end && st.why)
     .map(([key, st]) => `${kindName(key.split('|')[1] ?? '')} in ${key.split('|')[0]}: ${st.shift === 0 ? 'back to the usual start' : `starts ${plural(Math.abs(st.shift), 'level')} ${st.shift > 0 ? 'higher' : 'lower'}`} (${st.why})`)
 }
 
 /**
  * /mancer week: this week and last week, from the receipts (this machine), with what learning changed.
  * `noCost`: why costs are not known (a tool that sees no token counts): tasks and outcomes only.
+ * `last`: all of last week instead, against the week before it.
  */
-export function weekReport(receipts: readonly Receipt[], learned: Learned, now: number, opts: { rework?: number; label?: string; noCost?: string } = {}): string {
-  const start = weekStart(now)
-  const week = weekSums(receipts, start, now + 1)
-  const last = weekSums(receipts, weekStart(now, 1), start)
+export function weekReport(receipts: readonly Receipt[], learned: Learned, now: number, opts: { rework?: number; label?: string; noCost?: string; last?: boolean } = {}): string {
+  const start = weekStart(now, opts.last ? 1 : 0)
+  const end = opts.last ? weekStart(now) : now + 1
+  const week = weekSums(receipts, start, end)
+  const last = weekSums(receipts, weekStart(now, opts.last ? 2 : 1), start)
+  const learnedThen = learnedLines(learned, start, end)
+  const learnedHead = `Learned ${opts.last ? 'last' : 'this'} week:`
   const day = (t: number) => new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
-  const out = [`ModelMancer · ${opts.label ?? 'this machine'} · week since ${day(start)}`]
-  if (!week.tasks) out.push('No finished tasks yet this week.')
+  const out = [`ModelMancer · ${opts.label ?? 'this machine'} · ${opts.last ? `last week, ${day(start)} to ${day(end - 1)}` : `week since ${day(start)}`}`]
+  if (!week.tasks) out.push(opts.last ? 'No finished tasks last week.' : 'No finished tasks yet this week.')
   else if (opts.noCost) {
     out.push(`${plural(week.tasks, 'task')} (costs not known: ${opts.noCost})`)
-    out.push(`Outcomes: ${outcomeLine(week, opts.rework)}`)
-    const changes = learnedLines(learned, start)
-    if (changes.length) out.push('Learned this week:', ...changes.slice(0, 5).map((l) => `  ${l}`))
+    out.push(`Outcomes: ${outcomeLine(week, opts.rework)}`, ...strengthLines(week))
+    if (learnedThen.length) out.push(learnedHead, ...learnedThen.slice(0, 5).map((l) => `  ${l}`))
   } else {
     out.push(...costLine(week))
     if (week.raised.n) {
-      const top = Object.entries(week.raised.by).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, n]) => `${kindName(c)} ${n}`).join(', ')
-      out.push(`Raised for quality: ${plural(week.raised.n, 'task')} (+${usd(week.raised.usd)}): ${top}`)
+      out.push(`Raised for quality: ${plural(week.raised.n, 'task')} (+${usd(week.raised.usd)}): ${topKinds(week.raised.by, String)}`)
     }
     if (week.lowered.n) out.push(`Run cheaper: ${plural(week.lowered.n, 'task')} (−${usd(week.lowered.usd)})${week.stretched ? `, ${week.stretched} in stretch mode` : ''}`)
     if (week.redone.n) out.push(`Done again: ${plural(week.redone.n, 'task')} (${usd(week.redone.usd)}) fixed files of earlier tasks that had run cheaper`)
     if (week.trials.n) out.push(`Tried a cheaper start: ${plural(week.trials.n, 'task')} (${week.trials.good} ${OUTCOME_WORDS.good}, ${week.trials.bad} ${OUTCOME_WORDS.bad})`)
-    out.push(`Outcomes: ${outcomeLine(week, opts.rework)}`)
-    const changes = learnedLines(learned, start)
-    if (changes.length) out.push('Learned this week:', ...changes.slice(0, 5).map((l) => `  ${l}`))
+    out.push(`Outcomes: ${outcomeLine(week, opts.rework)}`, ...strengthLines(week))
+    if (learnedThen.length) out.push(learnedHead, ...learnedThen.slice(0, 5).map((l) => `  ${l}`))
+    if (Object.keys(week.byKind).length > 1 && week.usd >= 0.01) out.push(`Most was spent on: ${topKinds(week.byKind, usd)}`)
     const reread = pct(week.cacheRead, week.tokens)
     const helpers = pct(week.helperUsd, week.usd)
     out.push(`Where it went: ${reread}% of tokens were the conversation being re-read${helpers ? ` · helper agents ${helpers}% of cost` : ''}`)
@@ -390,7 +417,7 @@ export function weekReport(receipts: readonly Receipt[], learned: Learned, now: 
       : last.observed.n === last.tasks
         ? ` · ${usd(last.usd)} on your own setting, its picks ${aboutUsd(last.observed.pickUsd)}`
         : ` · ${usd(last.usd)} · ${than(last.usd, last.baselineUsd)} your own setting (${aboutUsd(last.baselineUsd)})`
-    out.push(`Last week: ${plural(last.tasks, 'task')}${lastCost} · ${last.good} ${OUTCOME_WORDS.good} · ${last.bad} ${OUTCOME_WORDS.bad}`)
+    out.push(`${opts.last ? 'The week before' : 'Last week'}: ${plural(last.tasks, 'task')}${lastCost} · ${last.good} ${OUTCOME_WORDS.good} · ${last.bad} ${OUTCOME_WORDS.bad}`)
   }
   return out.join('\n')
 }
@@ -403,11 +430,12 @@ export function weekNote(receipts: readonly Receipt[], now: number, costs = true
   const start = weekStart(now)
   const last = weekSums(receipts, weekStart(now, 1), start)
   if (!last.tasks) return null
-  const outcomes = `${last.good} ${OUTCOME_WORDS.good}, ${last.bad} ${OUTCOME_WORDS.bad}`
-  if (!costs) return `ModelMancer last week: ${plural(last.tasks, 'task')}, ${outcomes}. /mancer week for details.`
+  const more = topKinds(last.stronger, String)
+  const outcomes = `${last.good} ${OUTCOME_WORDS.good}, ${last.bad} ${OUTCOME_WORDS.bad}${more ? `; needed more than it started with: ${more}` : ''}`
+  if (!costs) return `ModelMancer last week: ${plural(last.tasks, 'task')}, ${outcomes}. /mancer week last for details.`
   // Watched only: what ran was the person's setting; say what the picks would have cost.
-  if (last.observed.n === last.tasks) return `ModelMancer last week (watching only): ${plural(last.tasks, 'task')} on your own setting, ${usd(last.usd)} ${AT_API_PRICES}; its picks would have cost ${aboutUsd(last.observed.pickUsd)}. ${outcomes}. /mancer week for details.`
-  return `ModelMancer last week: ${plural(last.tasks, 'task')}, ${usd(last.usd)} ${AT_API_PRICES} (your own setting ${aboutUsd(last.baselineUsd)}), ${outcomes}. /mancer week for details.`
+  if (last.observed.n === last.tasks) return `ModelMancer last week (watching only): ${plural(last.tasks, 'task')} on your own setting, ${usd(last.usd)} ${AT_API_PRICES}; its picks would have cost ${aboutUsd(last.observed.pickUsd)}. ${outcomes}. /mancer week last for details.`
+  return `ModelMancer last week: ${plural(last.tasks, 'task')}, ${usd(last.usd)} ${AT_API_PRICES} (your own setting ${aboutUsd(last.baselineUsd)}), ${outcomes}. /mancer week last for details.`
 }
 
 // ---------------------------------------------------------------------------------------------

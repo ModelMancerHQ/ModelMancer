@@ -5,6 +5,39 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-16
+
+### Added
+- **Tell it the pick was wrong, and it learns.** `m:wrong too weak` or `m:wrong too strong`, or `/mancer wrong too weak`,
+  is now your verdict on the task: such work starts stronger, or cheaper, sooner. Your own words work too
+  (`m:wrong opus was needed`); where they do not say which way, it asks. In OpenCode, Gemini CLI and the proxy, for every
+  provider's models.
+- **The weekly report says more**: which kinds of work needed more than they started with, how often you said a pick
+  was stronger than needed, and which work cost the most. `/mancer week last` and `modelmancer week last` show all of last week.
+
+### Fixed
+- **Sonnet users stay on Sonnet where it is good enough.** The first task was planned as if your model were Opus, so even a
+  simple question or a typo ran on Opus. Your model is now known before the first pick, and you stay on it unless the
+  work asks for more or another model is clearly cheaper.
+- **Your own effort is part of the choice, not added to it afterwards.** A small edit could be planned as Opus low and then
+  run as Opus high. Models are now compared at the effort they would really run at, in every tool. In Claude Code the
+  usual level of your model is no longer carried to a stronger one: from Sonnet high, coding goes to Opus medium, not
+  Opus high. A level above the usual still counts there, and `--effort` stays a minimum on the command line.
+- **A passing test run is no longer read as failed because of what its tests print.** For Go, Python, Mocha
+  and Cargo such a run now counts as unclear, never as a pass.
+- **A message of `m:` words alone, such as `m:opus`, is no longer sent to Claude.** It is answered at once with what it set.
+  What stands below an `m:wrong` line is sent as a message of its own.
+- `m:good` and `m:bad` before the first task say that there is nothing to rate yet.
+- **A model named in `m:wrong` is read against what was picked.** `m:wrong opus would do` means a stronger pick
+  after Sonnet and a cheaper one after Fable; after Opus it asks which way.
+- A request to fix something in German now counts as fixing earlier work in Claude Code too, as it already did in
+  OpenCode, Gemini CLI and the proxy.
+- After `/model`, a finished task is compared with the setting it ran under, not the new one.
+- `m:` words on the lines below an `m:wrong` line are read too.
+- OpenCode, Gemini CLI and the proxy say, as Claude Code does, when there is no task to rate or correct yet, and
+  that a pick did not run while ModelMancer only watches. "Too strong" for another provider's model is learned from.
+- A store that cannot be saved is written to `/mancer log` instead of failing silently.
+
 ## [0.8.2] - 2026-12-16
 
 ### Changed

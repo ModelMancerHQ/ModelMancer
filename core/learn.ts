@@ -10,7 +10,7 @@
 //
 // Old evidence fades (decay), so the learners follow new habits and new models.
 
-import type { Category } from './models'
+import { type Category, EFFORTS, type Effort, type Tier, TIERS } from './models'
 import { kindName } from './words'
 
 // ---------------------------------------------------------------------------------------------
@@ -364,16 +364,57 @@ export const REASON_SHORT: Record<FeedbackReason, string> = {
   wrong: 'misunderstood',
   broke: 'broke it',
 }
-/** What an m:wrong note says about the pick: too weak, or stronger than needed. */
-const TOO_WEAK = /\b(weak|dumb|stronger|smarter|harder|more (effort|thinking|care)|better|bigger|fable|opus|xhigh|max)\b/i
-const TOO_STRONG = /\b(overkill|too (much|strong|expensive|slow)|cheaper|smaller|faster|less|simpler|haiku|sonnet|low)\b/i
+/**
+ * What an m:wrong note says about the pick. It decides the task's outcome, so only notes that speak of the
+ * pick itself count: "too weak" and "opus was too weak" do, "the password is too weak" does not.
+ */
+const OF_PICK = String.raw`^\W*(?:(?:it|that|this|the|your|a|an|pick|choice|model|effort|level|start|was|is|bit|little|way|far|much|just|still|clearly|total|complete|fable|opus|sonnet|haiku|low|medium|high|xhigh|max|das|es|dein|die|der|wahl|modell|war|ist|viel|etwas|deutlich)\W+)*`
+const TOO_WEAK = new RegExp(String.raw`${OF_PICK}(?:too (?:weak|dumb)|weak\W*$|(?:not|\w+n['’]t) (?:strong|smart|good) enough|zu schwach|nicht (?:stark|gut) genug)(?!\w)`, 'i')
+const TOO_STRONG = new RegExp(String.raw`${OF_PICK}(?:too (?:strong|expensive|costly|much\W*$)|costs? too much|strong\W*$|overkill|zu (?:stark|teuer))(?!\w)`, 'i')
+/** What would have been right, by name. */
+const MORE = String.raw`(?:(?:a |some )?(?:stronger|smarter|bigger)(?: model| one)?|more (?:effort|thinking))`
+const LESS = String.raw`(?:(?:a )?(?:cheaper|smaller|weaker)(?: model| one)?|less (?:effort|thinking))`
+/** A model or level by name: which way it points depends on what was picked. */
+const NAMED = String.raw`(?:fable|opus|sonnet|haiku|xhigh|max|low)`
+const right = (what: string, enough: string) =>
+  new RegExp(String.raw`\b(?:needs?|needed|should have (?:been|used)|should be|use|wanted) ${what}(?!\w)|(?<![\w-])${what} (?:(?:was|is|were) (?:needed|required|${enough})|needed|would (?:do|have (?:done|been)|be (?:right|better|${enough}))|should have been used)(?!\w)|^\W*${what} please\W*$`, 'i')
+const NEEDS_MORE = right(MORE, 'right')
+const NEEDS_LESS = right(LESS, 'enough')
+const NEEDS_NAMED = right(NAMED, '(?:right|enough)')
+/** "Should not have been opus", "why opus?": then the model named says nothing about which way. */
+const DENIED = /\b(?:not|no|never|without|why|cannot|nicht|kein\w*|warum)\b|n['’]t\b/i
+const BOTH = [/\btoo weak\b|\bzu schwach\b/i, /\btoo (?:strong|expensive|costly)\b|\boverkill\b|\bzu (?:stark|teuer)\b/i] as const
 
-/** Which way an m:wrong note says the pick was off: +1 too weak, -1 stronger than needed, 0 not said. */
-export function wrongDirection(note: string): 1 | -1 | 0 {
-  const up = TOO_WEAK.test(note)
-  const down = TOO_STRONG.test(note)
-  return up === down ? 0 : up ? 1 : -1
+/** Which way a model or level named as the right one lies from the pick: "opus would do" is up from Sonnet, down from Fable. */
+function namedDirection(note: string, pick: { tier: Tier; effort: Effort } | null | undefined): number {
+  const m = NEEDS_NAMED.exec(note)
+  const name = m && /\b(fable|opus|sonnet|haiku|xhigh|max|low)\b/i.exec(m[0])?.[1]?.toLowerCase()
+  if (!name || !pick) return 0
+  const tier = TIERS.indexOf(name as Tier)
+  return Math.sign(tier >= 0 ? tier - TIERS.indexOf(pick.tier) : EFFORTS.indexOf(name as Effort) - EFFORTS.indexOf(pick.effort))
 }
+
+/**
+ * Which way an m:wrong note says the pick was off: +1 too weak, -1 stronger than needed, 0 not said.
+ * `pick`: what ran, for notes that name a model or level instead of a direction.
+ */
+export function wrongDirection(note: string, pick?: { tier: Tier; effort: Effort } | null): 1 | -1 | 0 {
+  if (BOTH.every((re) => re.test(note))) return 0
+  if (TOO_WEAK.test(note)) return 1
+  if (TOO_STRONG.test(note)) return -1
+  if (DENIED.test(note)) return 0
+  const said = [NEEDS_MORE.test(note) ? 1 : 0, NEEDS_LESS.test(note) ? -1 : 0, namedDirection(note, pick)].filter((d) => d !== 0)
+  return said.length && said.every((d) => d === said[0]) ? (said[0] as 1 | -1) : 0
+}
+
+/** The verdict on a task that an m:wrong note gives by saying which way; null when it does not say. */
+export const wrongReason = (note: string, pick?: { tier: Tier; effort: Effort } | null): 'too-weak' | 'too-costly' | null => {
+  const d = wrongDirection(note, pick)
+  return d > 0 ? 'too-weak' : d < 0 ? 'too-costly' : null
+}
+
+/** What to type so that a correction is learned from. */
+export const SAY_WHICH_WAY = 'To have it learn, say which way: m:wrong too weak, or m:wrong too strong.'
 
 /** Which way a reason says the pick was off: +1 too weak, -1 stronger than needed, 0 neither. */
 export const reasonDirection = (r: FeedbackReason | null | undefined): number => (r === 'too-weak' ? 1 : r === 'too-costly' ? -1 : 0)

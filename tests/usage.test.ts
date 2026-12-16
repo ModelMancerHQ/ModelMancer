@@ -3,7 +3,9 @@
 
 import { expect, test } from 'claude-code/testing'
 import { CACHE_WRITE_1H_FACTOR, requestCost } from '../core/planner'
-import { PRICES } from '../core/models'
+import { HAIKU_PRICE_JUMP_TOKENS, MODEL_IDS, PRICES, type Tier, TIERS } from '../core/models'
+import { priceAt, providerModel, type RequestTokens, tokensUsd } from '../core/providers'
+import { costAt } from '../adapters/engine'
 import {
   activeHours,
   activeShare,
@@ -50,6 +52,56 @@ test('self-check: sample requests reprice to the list prices by hand', () => {
   near(requestCost('sonnet', { input: 1000, cacheRead: 200_000, cacheWrite: 8000, output: 500 }), (2000 + 20_000 + 20_000 + 5000) / 1e6)
   // Haiku 5.5 past 100k prompt tokens: five times everything.
   near(requestCost('haiku', { input: 1000, cacheRead: 120_000, cacheWrite: 0, output: 1000 }), ((1000 * 0.1 + 120_000 * 0.01 + 1000 * 0.5) * 5) / 1e6)
+})
+
+// The two price calculations before they became one (core/providers.ts tokensUsd), kept here to show
+// that no number moved: Claude Code's (core/planner.ts requestCost) and the other tools' (adapters/engine-work.ts costAt).
+function requestCostBefore(tier: Tier, u: RequestTokens): number {
+  const p = PRICES[tier]
+  const jump = tier === 'haiku' && u.input + u.cacheRead + u.cacheWrite > HAIKU_PRICE_JUMP_TOKENS ? 5 : 1
+  const hour = Math.max(0, Math.min(u.cacheWrite, u.cacheWrite1h ?? 0))
+  const writes = (u.cacheWrite - hour) * p.cacheWrite5m + hour * p.input * CACHE_WRITE_1H_FACTOR
+  return ((u.input * p.input + u.cacheRead * p.cacheRead + writes + u.output * p.output) * jump) / 1e6
+}
+function costAtBefore(tier: Tier, t: RequestTokens): number {
+  const p = priceAt(providerModel('anthropic', MODEL_IDS.anthropic[tier]!)!, NOW, t.input + t.cacheRead + t.cacheWrite)
+  const hour = Math.max(0, Math.min(t.cacheWrite, t.cacheWrite1h ?? 0))
+  const writes = (t.cacheWrite - hour) * p.input * 1.25 + hour * p.input * CACHE_WRITE_1H_FACTOR
+  return (t.input * p.input + writes + t.cacheRead * (p.cachedInput ?? p.input) + t.output * p.output) / 1e6
+}
+
+test('one price calculation: Claude Code\'s request cost is the same to the last digit, for every model, short and long prompts, cache reads and writes', () => {
+  const moved: string[] = []
+  let n = 0
+  for (const tier of TIERS)
+    for (const input of [0, 1, 999, 12_345, 99_999, 100_000, 100_001, 150_000, 1_000_000])
+      for (const cacheRead of [0, 7, 120_000, 2_000_000])
+        for (const cacheWrite of [0, 7, 4000, 1_000_000])
+          for (const output of [0, 1, 777])
+            for (const cacheWrite1h of [undefined, 0, 1, 2500, 10_000_000]) {
+              const u: RequestTokens = { input, cacheRead, cacheWrite, output, ...(cacheWrite1h === undefined ? {} : { cacheWrite1h }) }
+              n++
+              const before = requestCostBefore(tier, u)
+              if (requestCost(tier, u) !== before) moved.push(`${tier} ${JSON.stringify(u)}: ${before} -> ${requestCost(tier, u)}`)
+              // The other tools' Claude requests: the same price, to floating-point rounding (the sum is taken in another order).
+              const other = costAt('anthropic', MODEL_IDS.anthropic[tier]!, u, NOW)
+              if (Math.abs(other - costAtBefore(tier, u)) > 1e-12 * Math.max(1e-9, other)) moved.push(`costAt ${tier} ${JSON.stringify(u)}`)
+              if (other !== requestCost(tier, u, NOW)) moved.push(`apart ${tier} ${JSON.stringify(u)}`)
+            }
+  expect(n).toBe(4 * 9 * 4 * 4 * 3 * 5)
+  expect(moved).toEqual([])
+  // Haiku past 100K prompt tokens: the whole request at 5x, as before.
+  expect(requestCost('haiku', { input: 100_001, cacheRead: 0, cacheWrite: 0, output: 0 })).toBe((100_001 * 0.1 * 5) / 1e6)
+})
+
+test('a price that changes on a date reaches Claude Code\'s request cost as it reaches the other tools', () => {
+  const sonnet = providerModel('anthropic', MODEL_IDS.anthropic.sonnet!)!
+  const dated = { ...sonnet, priceRules: [{ from: '2027-01-01', price: { input: 3, cachedInput: 0.3, output: 15 }, note: 'a later price' }] }
+  const u = { input: 1_000_000, cacheRead: 1_000_000, cacheWrite: 1_000_000, output: 1_000_000 }
+  expect(tokensUsd('anthropic', dated, u, Date.parse('2026-12-31T23:00:00Z'))).toBe(requestCost('sonnet', u))
+  near(tokensUsd('anthropic', dated, u, Date.parse('2027-01-01T00:00:00Z')), 3 + 0.3 + 3 * 1.25 + 15)
+  // Other providers bill cache writes as input.
+  expect(tokensUsd('openai', providerModel('openai', 'gpt-6.2-sol')!, { input: 0, cacheRead: 0, cacheWrite: 1_000_000, output: 0 })).toBe(2)
 })
 
 // --- The spend log -----------------------------------------------------------------------------

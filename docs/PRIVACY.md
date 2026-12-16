@@ -427,7 +427,7 @@ contributed to, so no one install's data can be read back out:
 Splitting a cell into finer ones could let someone subtract the published parts from the whole and
 see the rest. So where a cell is split, the installs left out of the published finer cells (in no
 finer cell, or in one that was withheld) must number none or at least 30; otherwise more finer cells
-are withheld until that holds (`publishable` in `core/community.ts`). Each install counts once per
+are withheld until that holds (`publishable` in `core/community-aggregate.ts`). Each install counts once per
 cell (its latest week), the top and bottom 10% of installs by bad share are trimmed, and every count
 was already capped at 30 and noised on the device before it left.
 

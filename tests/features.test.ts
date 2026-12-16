@@ -25,7 +25,7 @@ import {
   validFeatureCounts,
   withFeatureCells,
 } from '../core/community'
-import { emptyLearned, judgeOutcome, outcomeWeight, reasonDirection, recordOutcome, startKey } from '../core/learn'
+import { emptyLearned, judgeOutcome, outcomeWeight, reasonDirection, recordOutcome, startKey, wrongReason } from '../core/learn'
 import { DEFAULT_LIMITS } from '../core/planner'
 import { weekNote, weekReport, weekStart, weekSums } from '../core/report'
 import { needsReview, REVIEW_MANY, reviewRequest } from '../core/review'
@@ -38,6 +38,7 @@ import {
   giveFeedback,
   initialState,
   judge,
+  markWrong,
   levelOf,
   nudgeAfterTask,
   emptyWatched,
@@ -304,7 +305,7 @@ test('a week ModelMancer only watched: it ran on your own setting; the picks are
   expect(mixed).toContain('1 task with its picks · $2.00 at API prices · 33% more than your own setting (≈ $1.50)')
   expect(mixed).toContain('ModelMancer only watched 2 tasks: they ran on your own setting ($4.00); its picks would have cost ≈ $3.00')
   const next = NOW + 7 * 86400_000
-  expect(weekNote(rs.slice(0, 2), next)).toBe('ModelMancer last week (watching only): 2 tasks on your own setting, $4.00 at API prices; its picks would have cost ≈ $3.00. 1 went well, 1 went badly. /mancer week for details.')
+  expect(weekNote(rs.slice(0, 2), next)).toBe('ModelMancer last week (watching only): 2 tasks on your own setting, $4.00 at API prices; its picks would have cost ≈ $3.00. 1 went well, 1 went badly. /mancer week last for details.')
 })
 
 test('weekly report: cost against your own setting, raised and lowered, outcomes, where tokens went, last week', () => {
@@ -334,6 +335,32 @@ test('weekly report: cost against your own setting, raised and lowered, outcomes
   expect(text).toContain('Outcomes: 2 went well · 1 went badly (1 found later) · 0 no clear outcome · 1 rated by you')
   expect(weekNote(rs, NOW)).toContain('last week: 1 task,')
   expect(weekNote([], NOW)).toBeNull()
+})
+
+test('weekly report: which work needed more, what was more than needed, where the money went; and all of last week', () => {
+  const rs = [
+    receipt({ category: 'debugging', escalations: 2 }),
+    receipt({ id: 2, category: 'debugging', feedback: 'down', feedbackWhy: 'too-weak' }),
+    receipt({ id: 3, category: 'coding', feedback: 'down', feedbackWhy: 'too-costly' }),
+    receipt({ id: 4, category: 'coding', escalations: 1, observed: true }), // only watched: its pick did not run
+  ]
+  const text = weekReport(rs, emptyLearned(), NOW)
+  expect(text).toContain('Needed more than it started with: 2 tasks (debugging 2)')
+  expect(text).toContain('Stronger than needed, you said: 1 task')
+  expect(text).toContain('Most was spent on: debugging $4.00, coding $4.00')
+  // Seen from a week later: the note names it, and /mancer week last is this very week, complete.
+  const next = NOW + 7 * 86400_000
+  expect(weekNote(rs, next)).toContain('; needed more than it started with: debugging 2. /mancer week last for details.')
+  const learned = { ...emptyLearned(), starts: { 'app|coding': { shift: 1, changedAt: NOW, why: 'x' }, 'app|debugging': { shift: 1, changedAt: next, why: 'y' } } } as any
+  const last = weekReport([...rs, receipt({ id: 5, endedAt: next })], learned, next, { last: true })
+  expect(last).toContain('· last week, ')
+  expect(last).toContain('Needed more than it started with: 2 tasks (debugging 2)')
+  expect(last).toContain('Learned last week:\n  coding in app')
+  expect(last).not.toContain('debugging in app')
+  expect(last).not.toContain('The week before')
+  expect(weekReport(rs, emptyLearned(), next + 7 * 86400_000, { last: true })).toContain('No finished tasks last week.\nThe week before: 4 tasks')
+  // Nothing of it in a quiet week.
+  for (const w of ['Needed more', 'Stronger than', 'Most was spent']) expect(weekReport([receipt()], emptyLearned(), NOW)).not.toContain(w)
 })
 
 // --- Community: the new features are counted, shared with noise, pooled and proposed ---------
@@ -445,4 +472,20 @@ test('observe nudge: after enough watched tasks where the pick would have differ
   expect(observeNudge(w, { shown: OBSERVE_NUDGE_MAX, lastAt: 0, optedOut: false }, NOW)).toBeNull()
   expect(observeNudge(w, { shown: 0, lastAt: 0, optedOut: true }, NOW)).toBeNull()
   expect(OBSERVE_NUDGE_AFTER).toBe(10)
+})
+
+test('the pick was wrong: a verdict with a direction while it picks, a note otherwise', () => {
+  expect(wrongReason('too weak')).toBe('too-weak')
+  expect(wrongReason('overkill')).toBe('too-costly')
+  expect(wrongReason('not what I meant')).toBeNull()
+  const s = onPrompt(initialState('on'), 'add a retry to the http client in src/http.ts', defaultEnv(NOW)).state
+  const r = markWrong(s, 'too weak')
+  expect(r.wrong).toEqual({ note: 'too weak', why: 'too-weak' })
+  expect(r.state.task!.signals).toMatchObject({ feedback: 'down', feedbackWhy: 'too-weak' })
+  // No direction, only watching, or no task: nothing is judged.
+  const unsaid = markWrong(s, 'hmm')
+  expect(unsaid.wrong).toEqual({ note: 'hmm', why: null })
+  expect(unsaid.state.task!.signals.feedback).toBeNull()
+  expect(markWrong({ ...s, mode: 'observe' }, 'too weak').wrong.why).toBeNull()
+  expect(markWrong(initialState('on'), 'too weak').wrong.why).toBeNull()
 })

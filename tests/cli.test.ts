@@ -249,6 +249,8 @@ test('verdict: one model id, one vs another, or nothing', () => {
 test('week and receipt: a tool to narrow to, and how many receipts', () => {
   expect(parseArgs(['week'])).toEqual({ command: 'week', tool: null })
   expect(parseArgs(['week', '--tool', 'gemini-cli'])).toEqual({ command: 'week', tool: 'gemini-cli' })
+  expect(parseArgs(['week', 'last', '--tool', 'proxy'])).toEqual({ command: 'week', tool: 'proxy', last: true })
+  expect(parseArgs(['week', 'lsat'])).toMatchObject({ command: 'error', message: 'week takes last and --tool <tool>, not "lsat"' })
   expect(parseArgs(['receipt'])).toEqual({ command: 'receipt', tool: null, count: 3 })
   expect(parseArgs(['receipt', '5', '--tool', 'proxy'])).toEqual({ command: 'receipt', tool: 'proxy', count: 5 })
   expect(parseArgs(['week', '--tool', 'claude']).command).toBe('error')

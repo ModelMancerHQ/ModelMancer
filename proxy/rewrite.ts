@@ -1,16 +1,12 @@
 // The proxy's decisions, without I/O: which API a request speaks, the person's newest words in it,
 // the new model and effort written into the body, and the token usage read from a response
-// (whole or streamed). The pick itself comes from the same engine and the same `route` the command
-// uses (cli/route.ts); nothing here classifies on its own.
+// (whole or streamed). The pick itself comes from the engine the other tools use (adapters/engine.ts,
+// called by proxy/handler.ts); nothing here classifies on its own.
 //
 // Privacy: these functions read prompt text only to classify it, in memory. Nothing returned for
 // logging or receipts contains prompt text, keys or headers.
 
-import { kindOf, parseOverrides } from '../core/classify'
-import { EFFORTS, type Effort, MODEL_IDS, PRICES, type Provider, type Tier, tierOf } from '../core/models'
-import type { Receipt, Usage } from '../core/session'
-import { DEFAULT_OPTIONS, type Options, type RepoFacts, route, type RouteResult } from '../cli/route'
-import { OPENAI, vendorModel } from '../cli/vendors'
+import { EFFORTS, type Effort, tierOf } from '../core/models'
 import { PROVIDER_TABLES } from '../core/providers'
 
 export type Shape = 'anthropic-messages' | 'openai-chat' | 'openai-responses' | 'gemini-generate'
@@ -114,14 +110,12 @@ export function familyOf(shape: Shape, model: unknown): Family | null {
   if (shape === 'gemini-generate') return m === SENTINEL || PROVIDER_TABLES.google.models.some((x) => x.id === m) ? 'google' : null
   if (m === SENTINEL) return shape === 'anthropic-messages' ? 'claude' : 'openai'
   if (shape === 'anthropic-messages') return tierOf(m) ? 'claude' : null
-  const ids = Object.values(OPENAI).map((v) => v!.id)
-  return ids.includes(m) || /^gpt-6([.-]|$)/.test(m) ? 'openai' : null
+  return PROVIDER_TABLES.openai.models.some((x) => x.id === m) || /^gpt-6([.-]|$)/.test(m) ? 'openai' : null
 }
 
 /** Whose models: Claude, OpenAI's or Google's. */
 export type Family = 'claude' | 'openai' | 'google'
 
-/** A copy of the body with the model and effort written in the field each API uses. */
 /** The effort the tool asked for in a request body (each API's own field), or null when it names none. */
 export function effortIn(shape: Shape, body: Json): Effort | null {
   const gc = isObj(body.generationConfig) && isObj(body.generationConfig.thinkingConfig) ? body.generationConfig.thinkingConfig : null
@@ -130,6 +124,7 @@ export function effortIn(shape: Shape, body: Json): Effort | null {
   return e && (EFFORTS as readonly string[]).includes(e) ? (e as Effort) : null
 }
 
+/** A copy of the body with the model and effort written in the field each API uses. */
 export function rewriteBody(shape: Shape, body: Json, model: string, effort: Effort): Json {
   if (shape === 'gemini-generate') {
     // The model is in the path (geminiPathWith). Thinking: generationConfig.thinkingConfig.thinkingLevel,
@@ -143,103 +138,6 @@ export function rewriteBody(shape: Shape, body: Json, model: string, effort: Eff
   else if (shape === 'openai-chat') out.reasoning_effort = effort
   else out.reasoning = { ...(isObj(body.reasoning) ? body.reasoning : {}), effort }
   return out
-}
-
-// ---------------------------------------------------------------------------------------------
-// Conversations: one pick per task, kept for the turns that follow it.
-
-export interface Pick {
-  tier: Tier
-  effort: Effort
-  model: string
-  category: string
-  size: RouteResult['size']
-  reasons: string[]
-  estimate: [number, number] | null
-}
-
-export interface Conversation {
-  family: 'claude' | 'openai'
-  lastText: string | null
-  pinTier: Tier | null
-  pinEffort: Effort | null
-  off: boolean
-  pick: Pick | null
-  task: { id: number; startedAt: number; usage: Usage; pick: Pick } | null
-}
-
-export const newConversation = (family: 'claude' | 'openai'): Conversation => ({ family, lastText: null, pinTier: null, pinEffort: null, off: false, pick: null, task: null })
-
-export interface Settings {
-  floor: Tier
-  effort: Effort | null
-  fable: Options['fable']
-  /** Who serves Claude models upstream (model ids differ on gateways). */
-  provider: Provider
-  repo: RepoFacts
-}
-
-const zero = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, requests: 0 })
-
-function pickFor(text: string, family: 'claude' | 'openai', st: Settings, now: number): Pick | null {
-  const o: Options = { ...DEFAULT_OPTIONS, floor: st.floor, effort: st.effort, fable: st.fable, provider: st.provider, vendor: family, repo: false }
-  const r = route(text, o, st.repo, null, now)
-  if (!r.model) return null
-  return { tier: r.tier, effort: r.effort, model: r.model, category: r.category, size: r.size, reasons: r.reasons.slice(0, 3), estimate: r.estimate.usd }
-}
-
-/** A pinned model or effort (typed as m:opus, m:high), mapped to the family's ids. */
-function pinned(p: Pick, c: Conversation, st: Settings): Pick {
-  let { tier, model, effort } = p
-  if (c.pinTier) {
-    const id = c.family === 'openai' ? vendorModel('openai', c.pinTier)?.id : MODEL_IDS[st.provider][c.pinTier]
-    if (id) (tier = c.pinTier), (model = id)
-  }
-  if (c.pinEffort) effort = c.pinEffort
-  return { ...p, tier, model, effort }
-}
-
-export interface Step {
-  conversation: Conversation
-  /** The pick for this request, or null to pass it on unchanged. */
-  pick: Pick | null
-  /** A task that ended with this request (a new one began). */
-  finished: { id: number; startedAt: number; usage: Usage; pick: Pick } | null
-  newTask: boolean
-}
-
-/**
- * One request in a conversation. New words from the person: overrides (m:opus, m:auto, m:off),
- * then a new task gets a new pick from the engine; a follow-up, an approval or tool results keep
- * the current one (models change at task boundaries, as in the plugin).
- */
-export function step(c0: Conversation, text: string | null, st: Settings, nextId: () => number, now: number): Step {
-  let c = { ...c0 }
-  let finished: Step['finished'] = null
-  let newTask = false
-  if (text !== null && text !== c.lastText) {
-    c.lastText = text
-    const { overrides, rest } = parseOverrides(text)
-    for (const o of overrides) {
-      if (o.kind === 'tier') c.pinTier = o.tier
-      else if (o.kind === 'effort') c.pinEffort = o.effort
-      else if (o.kind === 'auto') (c.pinTier = null), (c.pinEffort = null), (c.off = false)
-      else if (o.kind === 'off') c.off = true
-      else if (o.kind === 'on' || o.kind === 'observe') c.off = false
-    }
-    const words = rest.trim()
-    if (words && (!c.pick || kindOf(words) === 'new-task')) {
-      const p = pickFor(words, c.family, st, now)
-      if (p) {
-        if (c.task) finished = c.task
-        c.pick = p
-        c.task = { id: nextId(), startedAt: now, usage: zero(), pick: p }
-        newTask = true
-      }
-    }
-  }
-  const pick = c.off || !c.pick ? null : pinned(c.pick, c, st)
-  return { conversation: c, pick, finished, newTask }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -337,50 +235,6 @@ export class UsageTap {
   result(): Tokens | null {
     if (this.rest) this.push('\n')
     return this.seen
-  }
-}
-
-/** USD at list prices for the model that served the request. */
-export function costOf(family: 'claude' | 'openai', tier: Tier, t: Tokens): number {
-  if (family === 'openai') {
-    const p = vendorModel('openai', tier)?.price
-    if (!p) return 0
-    return (t.input * p.input + t.cacheWrite * p.input + t.cacheRead * p.cachedInput + t.output * p.output) / 1e6
-  }
-  const p = PRICES[tier]
-  return (t.input * p.input + t.cacheWrite * p.cacheWrite5m + t.cacheRead * p.cacheRead + t.output * p.output) / 1e6
-}
-
-export function addUsage(u: Usage, t: Tokens | null, usd: number): Usage {
-  return { input: u.input + (t?.input ?? 0), output: u.output + (t?.output ?? 0), cacheRead: u.cacheRead + (t?.cacheRead ?? 0), cacheWrite: u.cacheWrite + (t?.cacheWrite ?? 0), usd: u.usd + usd, requests: u.requests + 1 }
-}
-
-/** A finished task as a receipt, in the plugin's shape. No prompt text. */
-export function receiptOf(task: NonNullable<Conversation['task']>, st: Settings, family: 'claude' | 'openai', endedAt: number): Receipt {
-  const p = task.pick
-  return {
-    id: task.id,
-    category: p.category as Receipt['category'],
-    reasons: p.reasons,
-    // OpenAI work names its own model (gpt-...); Claude work keeps the tier, as the plugin's receipts do.
-    chosen: family === 'openai' ? `${p.model} ${p.effort}` : `${p.tier} ${p.effort}`,
-    rival: null,
-    usage: task.usage,
-    escalations: 0,
-    outcome: 'unknown',
-    quotaUsed: null,
-    startedAt: task.startedAt,
-    endedAt,
-    repo: st.repo.name,
-    baselineUsd: task.usage.usd,
-    baseline: `${st.floor} ${st.effort ?? 'medium'}`,
-    size: p.size,
-    files: 0,
-    planSteps: null,
-    predictedUsd: p.estimate,
-    provider: family === 'openai' ? 'openai' : st.provider,
-    // Tools behind the proxy call the API with their own key: billed per token.
-    billing: 'api',
   }
 }
 

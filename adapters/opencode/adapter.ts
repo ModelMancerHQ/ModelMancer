@@ -41,7 +41,7 @@
 // does not exist would fail the request (model-resolver.ts). Anything that goes wrong leaves the request
 // as OpenCode built it.
 
-import { answeredModel, contextFor, type Conversation, costAt, currentPick, finishedRecords, holdCommit, learnRework, onPlanList, onReviewReport, opinionAsk, type OpinionAsk, takeRework, workRef, type WorkRef, learnFinished, learningOf, learnRanges, lessonFor, noteAsked, type PlanEstimate, planEstimate, noticeModels, observeNote, weekNoteFor, reviewerFor, reviewText, type SeenModels, watchFinished, type WatchMemory, notesFor, onFileChanged, onMainTool, finishOpen, type Finished, helperPick, nearestEffort, newConversation, onCommand, onHelper, onManualModel, onUsage, onUserText, type OutcomeRecord, pickLine, type Settings, type TurnPick, type AdapterReceipt } from '../engine'
+import { type AdapterReceipt, answeredModel, contextFor, type Conversation, costAt, currentPick, type Finished, finishOpen, helperPick, holdCommit, learningOf, nearestEffort, newConversation, noteAsked, notesFor, noticeModels, observeNote, onCommand, onFileChanged, onHelper, onMainTool, onManualModel, onPlanList, onReviewReport, onUsage, onUserText, opinionAsk, type OpinionAsk, type OutcomeRecord, pickLine, type PlanEstimate, planEstimate, reviewerFor, reviewText, type SeenModels, type Settings, settleFinished, settleRework, type TurnPick, type WatchMemory, weekNoteFor, type WorkRef } from '../engine'
 import { EFFORTS, type Effort, type Tier, TIERS } from '../../core/models'
 import { PROVIDER_IDS, PROVIDER_TABLES, type ProviderId, type ProviderOutcomes } from '../../core/providers'
 import type { RepoFacts } from '../../cli/route'
@@ -402,37 +402,22 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
   const finish = (f: Finished | null, provider: ProviderId) => {
     if (!f) return
     try {
-      const st = settings(provider)
-      const { receipt, record } = finishedRecords(f, st, io.now())
-      if (receipt) io.writeReceipt(cfg.mode === 'observe' ? ({ ...receipt, observe: true } as AdapterReceipt) : receipt)
-      // Observe: OpenCode's own model ran, not the pick, so there is nothing to teach about the pick.
-      if (record && cfg.mode === 'on') io.writeRecord(record)
-      // Observe: the pick against the model OpenCode asked for, counted for the nudge as in Claude Code.
-      if (cfg.mode === 'observe' && io.updateWatch) io.updateWatch((m) => {
-        const watched = watchFinished(m.watched, f, st)
-        return watched === m.watched ? null : { ...m, watched }
+      // The same writes as the proxy and Gemini CLI (engine-finish.ts settleFinished). Observe: OpenCode's
+      // own model ran, not the pick, so nothing is taught about the pick; it is watched for the nudge.
+      settleFinished(f, settings(provider), {
+        now: io.now,
+        receipt: io.writeReceipt,
+        record: io.writeRecord,
+        watch: io.updateWatch,
+        learned: io.updateLearned,
+        ranges: io.updateRanges && ((fn) => io.updateRanges!(provider, fn)),
+        lesson: io.writeLesson,
+        addRecent: io.addRecent,
+        // The next settings() reads the learned starts, ranges and recent tasks again, not within the minute.
+        changed: () => {
+          outcomesAt = -Infinity
+        },
       })
-      // A Claude pick: its start learns as in Claude Code (the next settings() reads it within a minute).
-      if (cfg.mode === 'on' && io.updateLearned) {
-        io.updateLearned((l) => learnFinished(f, receipt, st, l, io.now()))
-        outcomesAt = -Infinity
-      }
-      // The cost ranges learn how the estimate compared with what the task used, as Claude Code's do.
-      // Observe: OpenCode's own model ran, not the one the estimate was for.
-      if (cfg.mode === 'on' && io.updateRanges) {
-        io.updateRanges(provider, (r) => learnRanges(receipt, r))
-        outcomesAt = -Infinity
-      }
-      // A Claude task's lesson, for ModelMancer Pro's learner (its add-on reads lessons.jsonl), as the
-      // plugin hands its lessons to Pro in Claude Code. Observe: OpenCode's own model ran.
-      const lesson = cfg.mode === 'on' && io.writeLesson ? lessonFor(f, receipt, st) : null
-      if (lesson) io.writeLesson!(lesson)
-      // Its files, to notice when they need fixing again (rework), as Claude Code keeps its recent tasks.
-      const ref = cfg.mode === 'on' ? workRef(f, st, io.now()) : null
-      if (ref && io.addRecent) {
-        io.addRecent(ref)
-        outcomesAt = -Infinity
-      }
     } catch {
       io.log('ModelMancer: could not write a receipt')
     }
@@ -523,7 +508,7 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
       const r = { ...r0, conversation: noteAsked(r0.conversation, typeof ref.id === 'string' ? ref.id : null, EFFORTS.includes(ref.variant) ? ref.variant : null) }
       convs.set(sessionID, r.conversation)
       finish(r.finished, provider)
-      // A correction of a Claude pick (a pin mid-task, m:wrong) teaches the vocabulary, as in Claude Code.
+      // A correction of a Claude pick (a pin mid-task) teaches the vocabulary, as in Claude Code.
       if (r.teach && io.updateLearned) {
         const t = r.teach
         io.updateLearned((l) => learnVocabFrom(l, t.features, t.direction))
@@ -648,22 +633,18 @@ export function createAdapter(ctx: OpenCodeContext, io: IO): Adapter {
       const readOnly = ev?.status !== 'error' && READ_ONLY.test(String(ev?.tool ?? ''))
       next = onMainTool(next, { readOnly, chars: texts.reduce((n, t) => n + t.length, 0), ...(shell ? { command: ev.input.command } : {}) }, st, io.now())
     }
-    // A finished task whose files needed fixing again: counted once (engine.ts takeRework), as in Claude Code.
-    const rw = takeRework(next, io.now())
-    if (rw.rework) {
-      next = rw.conversation
-      try {
-        if (rw.record) io.writeRecord(rw.record)
-        if (rw.lesson) io.writeLesson?.(rw.lesson)
-        const ref = rw.rework
-        io.updateLearned?.((l) => learnRework(ref, l, io.now()))
-        io.dropRecent?.(ref)
-        if (rw.note) say(rw.note)
+    // A finished task whose files needed fixing again: counted once (engine-finish.ts settleRework), as in Claude Code.
+    next = settleRework(next, {
+      now: io.now,
+      record: io.writeRecord,
+      lesson: io.writeLesson,
+      learned: io.updateLearned,
+      dropRecent: io.dropRecent,
+      note: say,
+      changed: () => {
         outcomesAt = -Infinity
-      } catch {
-        // at worst it is not counted
-      }
-    }
+      },
+    })
     // The plugin's notes (a risky file, a failing check, a nudge), in this provider's terms.
     const n = notesFor(next, currentPick(next, st))
     for (const line of n.notes) say(line)

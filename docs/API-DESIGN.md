@@ -73,7 +73,7 @@ what the current tables give for coding at high (`priorQuality`, `requestUsd`).
 
 - **Only published cells.** A row has counts only where the pooled defaults publish them: at least
   30 installs in the cell, its parent cell published, and the installs left out of published finer
-  cells none or at least 30 (`publishable` in `core/community.ts`). Everything else is `null`.
+  cells none or at least 30 (`publishable` in `core/community-aggregate.ts`). Everything else is `null`.
   Counts were capped at 30 and noised on each device before they left it, and the pool trims the top
   and bottom 10% of installs.
 - **One fixed answer per week.** The data changes only when the owner approves a new proposal. The

@@ -91,10 +91,10 @@ does in Claude Code. Checked against OpenCode v2.5.1 (released 2026-12-09) on 20
 - **You stay in charge.** Pick a model yourself in OpenCode and that choice holds for the rest of
   the task (a stronger one is noted as an escalation, so ModelMancer learns it picked too low).
 - **Learning.** When a task ends, its outcome is judged from your words, `m:good` / `m:bad` (a
-  reason after it, such as `m:bad too costly`, teaches as Claude Code's 👎 reasons do), a revert,
+  reason after it, such as `m:bad too costly` or `m:wrong too weak`, teaches as Claude Code's 👎 reasons do), a revert,
   commits and test runs. A known outcome is recorded under the provider, model, effort, kind of work
   and tool, and the next pick for that provider uses it. For Claude picks, a model you pin mid-task
-  and `m:wrong` teach the vocabulary, and a finished task leaves a lesson for a learner such as
+  and those reasons teach the vocabulary, and a finished task leaves a lesson for a learner such as
   ModelMancer Pro in `lessons.jsonl` (hashed word features, never the words).
 - **Receipts** in `~/.modelmancer/opencode-receipts.jsonl` (the plugin's receipt shape plus
   `tool: "opencode"`, `provider`, `model`); outcomes in `~/.modelmancer/outcomes.json` and

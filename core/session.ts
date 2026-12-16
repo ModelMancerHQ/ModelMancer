@@ -13,7 +13,7 @@ import { accepts, goAhead, greets, justThanks, kindOf, type MessageKind, ownWord
 import { type ReviewReason, startShift } from './community'
 import { isShortTurn } from './estimate'
 import { bigAppJob } from './kinds'
-import { type FeedbackReason, heldBack, judgeOutcome, type Learned, levelOf, NO_DOWNSHIFT, type OutcomeSignals, outcomeWeight, ranStretched, REASON_LABEL, REASONS_FOR, recordOutcome, shiftFor, vocabBump } from './learn'
+import { type FeedbackReason, heldBack, judgeOutcome, type Learned, levelOf, NO_DOWNSHIFT, type OutcomeSignals, outcomeWeight, ranStretched, REASON_LABEL, REASONS_FOR, recordOutcome, shiftFor, vocabBump, wrongReason } from './learn'
 import { taskPercent } from './ledger'
 import { type Category, type Tier, tierOf } from './models'
 import { costOf, describe, effortRank, maxTier, requestCost, rungAt, tierRank } from './planner'
@@ -25,12 +25,29 @@ import { reminderFor } from './session-work'
 import { proposeSplit, type SplitPlan } from './split'
 
 export { billingOf, CACHE_1H_MS, CACHE_5M_MS, CACHE_SHOW_TOKENS, cacheCold, cacheEnds, cacheNote, cacheTtl, defaultEnv, type Env, type FinishedRef, type HelperRun, initialState, type Mode, normaliseReceipt, type Receipt, REWORK_MS, soundsLikeFix, soundReceipt, type State, type Task, teaches, type Usage, withCacheInfo } from './session-state'
-export { type Applied, applied, atUsualStart, changeNote, comparedAs, costSuffix, learnWeight, noteLift, noteRan, pickLine, planTask, rungIndex, trialWanted, usualStart } from './session-pick'
+export { type Applied, applied, atUsualStart, changeNote, comparedAs, costSuffix, learnWeight, noteLift, noteRan, ownEffort, pickLine, planTask, rungIndex, trialWanted, usualStart, withOwn } from './session-pick'
 export { commandFiles, commandSignals, fileRisk, LATER_REWORK_MS, mentions, onCommand, onFileChange, raisedTask, reminderFor, thinkAboutFailure, thinkAboutRisk } from './session-work'
 export { appHandoff, onAgentSpawn, onCopy, onHelperDone, onHelperId, onHelperOwnEffort, onHelperReport, onHelperStart, onHelperUsage, onMainTool, reviewVerdict } from './session-helpers'
 export { emptyFitHistory, type Fit, fitCheck, type FitHistory, fitUpdate, type FitVerdict, type Forecast, forecast, looping, noteStartFit, recordFit, recordFitWork, recordQuota, STRETCH_AT, stretchWanted } from './session-fit'
 export { contextAdvice, emptyWatched, FRESH_AT, freshNudge, freshNudgeMemory, HANDOFF_PROMPT, nudgeAfterTask, type NudgeInput, type NudgeMemory, OBSERVE_NUDGE_AFTER, OBSERVE_NUDGE_MAX, observeNudge, type ObserveNudgeMemory, observeNudgeMemory, pickDirection, SHORTEN_KEEP, type Watched, watchedSummary, watchTask } from './session-nudges'
 export { levelOf, ranStretched }
+
+export interface Wrong {
+  note: string
+  why: 'too-weak' | 'too-costly' | null
+}
+
+/**
+ * The pick for this task was wrong (m:wrong, /mancer wrong …). A note that says which way is the
+ * person's verdict on the task, as m:bad with that reason: it is learned from once, when the task ends.
+ * Not while only watching: the pick did not run.
+ */
+export function markWrong(s: State, note: string): { state: State; wrong: Wrong } {
+  if (!s.task) return { state: s, wrong: { note, why: null } }
+  const why = s.mode === 'on' ? wrongReason(note, s.task.choice) : null
+  const marked = { ...s, task: { ...s.task, corrected: true, wrongCategory: categoryInNote(note) ?? s.task.wrongCategory } }
+  return { state: why ? giveFeedback(marked, 'down', why) : marked, wrong: { note, why } }
+}
 
 export interface PromptResult {
   state: State
@@ -41,8 +58,8 @@ export interface PromptResult {
   context: string[]
   /** One-line notes for the person. */
   notes: string[]
-  /** Set when the person typed m:wrong. */
-  wrong?: { note: string }
+  /** Set when the person typed m:wrong. `why`: the verdict it gave on the task, when the note says which way. */
+  wrong?: Wrong
   /** A model pinned by an override typed in this very prompt (a correction to learn from once). */
   pinnedNow?: Tier
   /** The task that just ended, for learning and receipts. */
@@ -87,7 +104,7 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
   const { overrides, rest } = parseOverrides(raw)
   let s: State = { ...s0, messageEffort: null, messageEffortDelta: 0, notes: [] }
   const notes: string[] = []
-  let wrong: { note: string } | undefined
+  let wrong: Wrong | undefined
   let feedback: { value: 'up' | 'down'; why: FeedbackReason | null } | undefined
   let pinnedNow: Tier | undefined
   const typo = unknownOverride(rest, overrides.length > 0)
@@ -102,16 +119,16 @@ export function onPrompt(s0: State, raw: string, env: Env, opts: { asTask?: bool
     else if (o.kind === 'off' || o.kind === 'on' || o.kind === 'observe') {
       s = { ...s, mode: o.kind }
       notes.push(o.kind === 'on' ? 'ModelMancer is on for this session: it picks the model and effort (/mancer on keeps it on in new sessions)' : o.kind === 'off' ? 'ModelMancer is off for this session (m:on or /mancer on turns it back on)' : 'ModelMancer is watching for this session: it shows its picks and changes nothing (m:on lets it pick)')
-    } else if (o.kind === 'wrong') wrong = { note: o.note }
+    } else if (o.kind === 'wrong') wrong = { note: o.note, why: null }
     else if (o.kind === 'feedback') feedback = { value: o.value, why: o.why }
   }
   // m:good / m:bad: the person's verdict on the task so far (before this message can finish it).
   if (feedback && s.task) {
     s = giveFeedback(s, feedback.value, feedback.why)
     notes.push(feedbackThanks(feedback.value, feedback.why))
-  }
+  } else if (feedback) notes.push('ModelMancer: there is no task yet to rate.')
   // A correction of the current task's pick, for learning how sure the readings are.
-  if (wrong && s.task) s = { ...s, task: { ...s.task, corrected: true, wrongCategory: categoryInNote(wrong.note) ?? s.task.wrongCategory } }
+  if (wrong) ({ state: s, wrong } = markWrong(s, wrong.note))
   const text = rest
   if (!text.trim()) return { state: s, text, kind: 'follow-up', context: [], notes, wrong }
 
@@ -275,7 +292,7 @@ function finish(s: State, t: Task, env: Env): { task: Task; receipt: Receipt } {
     endedAt: env.now,
     repo: env.repo,
     baselineUsd: t.usage.usd,
-    baseline: `${s.baseTier} ${s.baseEffort ?? 'medium'}`,
+    baseline: `${t.base?.tier ?? s.baseTier} ${(t.base ? t.base.effort : s.baseEffort) ?? 'medium'}`,
     size: t.size.size,
     files: t.filesChanged.length,
     planSteps: t.size.planSteps,
@@ -304,7 +321,7 @@ function finish(s: State, t: Task, env: Env): { task: Task; receipt: Receipt } {
     const sit = { category: t.category, current: null, contextTokens: Math.max(1, s.contextTokens), floor: 'haiku' as Tier, limits: env.limits, cal: env.cal }
     // Request by request: a "thanks" at low effort at the end does not make the whole task one at low effort.
     const mine = runs.reduce((sum, r) => sum + r.n * costOf(r.tier, r.effort, sit).cost, 0) / runs.reduce((n, r) => n + r.n, 0)
-    const base = costOf(s.baseTier, s.baseEffort ?? 'medium', sit).cost
+    const base = costOf(t.base?.tier ?? s.baseTier, (t.base ? t.base.effort : s.baseEffort) ?? 'medium', sit).cost
     if (s.mode === 'observe') {
       // Watching only: what ran was the person's own setting, so that is what it cost (baselineUsd
       // stays the actual cost); the pick is the counterfactual, as the other tools price it

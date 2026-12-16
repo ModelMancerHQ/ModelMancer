@@ -261,7 +261,7 @@ test('weekly note: at a session\'s first message once a week, on screen, without
   s.x.notedWeek = () => noted
   s.x.noteWeek = (w) => void (noted = w)
   const out: any = handle({ ...base, hook_event_name: 'BeforeAgent', prompt: DEBUG }, s.x)
-  expect(out.systemMessage).toContain('ModelMancer last week: 1 task, 0 went well, 1 went badly. modelmancer week shows the details.')
+  expect(out.systemMessage).toContain('ModelMancer last week: 1 task, 0 went well, 1 went badly. modelmancer week last shows the details.')
   expect(noted).toMatch(/^\d{4}-W\d{2}$/)
   const next: any = handle({ ...base, session_id: 'other', hook_event_name: 'BeforeAgent', prompt: DEBUG }, s.x)
   expect(next.systemMessage ?? '').not.toContain('last week')

@@ -2,6 +2,9 @@
 // The test's own hooks sit beneath the plugin and stand for the engine.
 
 import { expect, test } from 'claude-code/testing'
+import { change, MAX_ERRORS, newCtx, optionsOf } from '../hooks/context'
+import { save } from '../hooks/stored'
+import { logText } from '../core/report'
 
 function engine(on: any) {
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
@@ -219,4 +222,45 @@ test('F2-3: a community record with one bad part keeps the person\'s answer', { 
   expect(cm.lastUpload).toBe(0)
   const status: any = await $.command.run({ command: 'mancer', args: 'share' } as any)
   expect(status.text).toContain('Community sharing: off (you said no')
+})
+
+// Saves that fail -----------------------------------------------------------------------------
+
+test('a save that keeps losing to another session gives up after four tries and says so in /mancer log', async () => {
+  const c = newCtx(optionsOf({}))
+  change(c, (p) => ({ ...p, reportedWeek: '2026-W50' }))
+  let tries = 0
+  // A versioned store where another session writes in between every time.
+  const $: any = { store: { get: async () => ({ value: undefined, version: tries }), set: async () => (tries++, { isSet: false, version: tries }) } }
+  await save($, c)
+  expect(tries).toBe(4)
+  expect(logText(c.persisted.log)).toContain('error: save: another session kept writing; gave up after 4 tries, kept for the next save')
+  // Not one of the errors that switch ModelMancer off; the change waits for the next save, with the log line.
+  expect(c.errors).toBe(0)
+  let stored: any
+  $.store.set = async (_key: string, value: unknown) => ((stored = value), { isSet: true, version: tries + 1 })
+  await save($, c)
+  expect(stored.reportedWeek).toBe('2026-W50')
+  expect(stored.log.filter((l: any) => l.event === 'error').map((l: any) => l.detail)).toEqual(['save: another session kept writing; gave up after 4 tries, kept for the next save'])
+  expect(c.changes.length).toBe(0)
+})
+
+test('a store that cannot be written is said in /mancer log, once per save, and never switches ModelMancer off', { options: { mode: 'on' } }, async ($, on) => {
+  engine(on)
+  on('store.get', (_: any, e: any) => (e.isVersioned ? { value: undefined, version: 0 } : { value: undefined }))
+  // The kit reports a handler that throws as a store without that call: the save fails either way.
+  on('store.set', () => {
+    throw new Error('disk on fire')
+  })
+  await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+  await $.prompt.submit({ text: 'Add a CSV export to the reports page' } as any)
+  await step($, 1)
+  // More failed saves than the errors that switch it off.
+  for (let i = 0; i <= MAX_ERRORS; i++) await $.tool.call({ tool: 'Bash', command: `echo ${i}`, tool_use_id: `b${i}` } as any)
+  const log: any = await $.command.run({ command: 'mancer', args: 'log' } as any)
+  const failed = log.text.split('\n').filter((l: string) => l.includes('error: save: '))
+  expect(failed.length).toBeGreaterThan(MAX_ERRORS)
+  expect(log.text).not.toContain('error: tool')
+  const status: any = await $.command.run({ command: 'mancer', args: 'status' } as any)
+  expect(status.text).toContain('mode: on')
 })

@@ -197,6 +197,8 @@ export const LADDERS: Record<Category, Rung[]> = {
 
 /** Highest effort ModelMancer picks by itself, per model. Max only when the person asks. */
 export const AUTO_EFFORT_CAP: Record<Tier, Effort> = { fable: 'high', opus: 'xhigh', sonnet: 'high', haiku: 'high' }
+/** The effort each model runs at when nobody sets one (Anthropic's effort docs). */
+export const USUAL_EFFORT: Record<Tier, Effort> = { haiku: 'medium', sonnet: 'high', opus: 'medium', fable: 'high' }
 /** Fable may go to xhigh on long agentic runs (orchestration), per Anthropic guidance. */
 export const FABLE_XHIGH_CATEGORIES: readonly Category[] = ['orchestration']
 

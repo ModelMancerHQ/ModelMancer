@@ -26,6 +26,9 @@ import {
   effortOutputFactor,
   effortReadFactor,
 } from './models'
+import { CACHE_WRITE_1H_FACTOR, PROVIDER_TABLES, type ProviderModel, type RequestTokens, tokensUsd } from './providers'
+
+export { CACHE_WRITE_1H_FACTOR } from './providers'
 
 export const tierRank = (t: Tier) => TIERS.indexOf(t)
 export const effortRank = (e: Effort) => EFFORTS.indexOf(e)
@@ -136,6 +139,10 @@ export interface Situation {
   floor: Tier
   limits: Limits
   cal?: Calibration
+  /** The least effort the person's own setting asks for on each model: an option below it would not run as planned. */
+  least?: Partial<Record<Tier, Effort>>
+  /** The person's own model, where it is known: they stay on it unless another is clearly cheaper. */
+  own?: Tier
   /** The person asked for max effort. */
   allowMax?: boolean
   /** The conversation's cache is written for an hour, which costs more than five minutes (a switch writes all of it). */
@@ -151,20 +158,18 @@ export interface Option {
   switchCost: number
 }
 
-/** A one-hour cache write costs this many times the input price (a five-minute one: PRICES' cacheWrite5m, 1.25x). */
-export const CACHE_WRITE_1H_FACTOR = 2
+/** Each Claude model's table entry (core/providers.ts): its prices and the rules that change them. */
+const CLAUDE = Object.fromEntries(PROVIDER_TABLES.anthropic.models.map((m) => [m.claudeTier, m])) as Record<Tier, ProviderModel>
 
 /**
- * USD for one answered request, including Haiku's price jump on long prompts. `cacheWrite` is
- * every cache write; `cacheWrite1h`, when the response said so, the part of it kept for an hour,
- * which costs 2x the input price instead of 1.25x. Without it every write is priced as five minutes.
+ * USD for one answered request on the date given (now by default), as the other tools price it
+ * (core/providers.ts tokensUsd): the Claude model's price that day, including Haiku's price jump on
+ * long prompts. `cacheWrite` is every cache write; `cacheWrite1h`, when the response said so, the part
+ * of it kept for an hour, which costs 2x the input price instead of 1.25x. Without it every write is
+ * priced as five minutes.
  */
-export function requestCost(tier: Tier, u: { input: number; cacheRead: number; cacheWrite: number; output: number; cacheWrite1h?: number }): number {
-  const p = PRICES[tier]
-  const jump = tier === 'haiku' && u.input + u.cacheRead + u.cacheWrite > HAIKU_PRICE_JUMP_TOKENS ? 5 : 1
-  const hour = Math.max(0, Math.min(u.cacheWrite, u.cacheWrite1h ?? 0))
-  const writes = (u.cacheWrite - hour) * p.cacheWrite5m + hour * p.input * CACHE_WRITE_1H_FACTOR
-  return ((u.input * p.input + u.cacheRead * p.cacheRead + writes + u.output * p.output) * jump) / 1e6
+export function requestCost(tier: Tier, u: RequestTokens, at: number = Date.now()): number {
+  return tokensUsd('anthropic', CLAUDE[tier], u, at)
 }
 
 export function costOf(tier: Tier, effort: Effort, s: Situation): Option {
@@ -187,9 +192,12 @@ export function allOptions(s: Situation): Option[] {
   const out: Option[] = []
   for (const tier of autoTiers(s.category, s.limits)) {
     if (tierRank(tier) < tierRank(s.floor)) continue
-    const cap = s.allowMax ? 'max' : autoEffortCap(tier, s.category, s.limits)
+    // The person's own effort may lie above what is picked by itself; an admin's limit holds over both.
+    const own = s.least?.[tier]
+    const least = own && s.limits.maxEffort ? minEffort(own, s.limits.maxEffort) : own ?? 'low'
+    const cap = s.allowMax ? 'max' : maxEffort(autoEffortCap(tier, s.category, s.limits), least)
     for (const effort of EFFORTS) {
-      if (effortRank(effort) > effortRank(cap)) continue
+      if (effortRank(effort) > effortRank(cap) || effortRank(effort) < effortRank(least)) continue
       if (tier === 'haiku' && effort === 'low') continue // low Haiku skips checks in agent work
       out.push(costOf(tier, effort, s))
     }
@@ -216,7 +224,9 @@ export function plan(target: Rung, s: Situation): Option | null {
     const cur = lowest.get(o.tier)
     if (!cur || effortRank(o.effort) < effortRank(cur.effort)) lowest.set(o.tier, o)
   }
-  const best = tied([...lowest.values()])[0]
+  const close = tied([...lowest.values()])
+  // Estimates this close are no reason to move someone off the model they chose, when it is good enough.
+  const best = close.find((o) => o.tier === s.own) ?? close[0]
   if (best) return best
   const all = allOptions(s)
   if (!all.length) return null

@@ -500,7 +500,7 @@ test('weekly note: once a week at start, from OpenCode\'s receipts, in the log',
   const first = await createAdapter(f.ctx, io).setup()
   await first()
   expect(f.logs).toContain(weekNoteFor('opencode', [r], null, NOW).note!)
-  expect(f.logs).toContain('ModelMancer last week: 1 task, $0.25 at API prices (your own setting ≈ $0.25), 1 went well, 0 went badly. modelmancer week shows the details.')
+  expect(f.logs).toContain('ModelMancer last week: 1 task, $0.25 at API prices (your own setting ≈ $0.25), 1 went well, 0 went badly. modelmancer week last shows the details.')
   expect(noted).toBe(isoWeek(NOW))
   const again = await createAdapter(f.ctx, io).setup()
   await again()

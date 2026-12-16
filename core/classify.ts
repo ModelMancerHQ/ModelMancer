@@ -208,9 +208,11 @@ export function parseOverrides(text: string): { overrides: Override[]; rest: str
     const k = (m[1] ?? '').toLowerCase()
     t = t.slice(m[0].length)
     if (k === 'wrong') {
-      overrides.push({ kind: 'wrong', note: t.trim().slice(0, 300) })
-      t = ''
-      break
+      // The note is the rest of its line; what stands below it is a message of its own.
+      const end = t.search(/\r?\n/)
+      overrides.push({ kind: 'wrong', note: (end < 0 ? t : t.slice(0, end)).trim().slice(0, 300) })
+      t = end < 0 ? '' : t.slice(end).trim()
+      continue
     }
     if (k === 'good' || k === 'bad') {
       // An optional reason right after: "m:bad too weak", "m:bad cost too much", "m:good value".

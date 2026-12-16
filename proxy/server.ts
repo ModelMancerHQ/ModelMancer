@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { basename, join, resolve } from 'node:path'
 import type { RepoFacts } from '../cli/route'
-import { addRecent, appendLine, dropRecent, withSavedMode, markWelcomed, readWelcomed, realFinished, home, readLearned, readRecent, readNotedWeek, readOutcomes, readRanges, readReceipts, readSeenModels, shareIO, updateLearned, updateRanges, readFreshNudge, writeFreshNudge, writeLesson, writeNotedWeek, writeRecord, writeSeenModels } from '../adapters/store'
+import { addRecent, appendLine, dropRecent, withSavedMode, markWelcomed, readWelcomed, realFinished, home, readLearned, readRecent, readNotedWeek, readOutcomes, readRanges, readReceipts, readSeenModels, shareIO, storeNotes, updateLearned, updateRanges, readFreshNudge, writeFreshNudge, writeLesson, writeNotedWeek, writeRecord, writeSeenModels } from '../adapters/store'
 import { noticeModels, weekNoteFor } from '../adapters/engine'
 import { maybeShare, shareAnswer, shareQuestion } from '../adapters/share'
 import { welcomeNote } from '../core/words'
@@ -66,6 +66,8 @@ export function startProxy(opts: Partial<ProxyOptions> & { log?: (line: string) 
   if (opts.secondOpinion === undefined && process.env.MODELMANCER_SECOND_OPINION === 'on') o.secondOpinion = true
   if (!isLoopback(o.host)) return Promise.reject(new Error('modelmancer proxy listens on loopback (127.0.0.1) only'))
   const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`))
+  // A shared file written without its lock is said in the proxy's log too.
+  storeNotes(log)
   const file = o.receipts === undefined ? join(home(), 'proxy-receipts.jsonl') : o.receipts === null ? null : resolve(o.receipts)
   const greet = () => {
     // Said once the proxy listens, so a start that fails does not use up what is said once. Models new in the tables since these tools last looked, as Claude Code notices them at a session's start.

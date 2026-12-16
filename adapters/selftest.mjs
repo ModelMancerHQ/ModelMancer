@@ -538,6 +538,16 @@ export default async function (api) {
   store.writeReceipt({ tool: 'opencode', id: 4 }, dir)
   assert.deepEqual(readFileSync(join(dir, 'opencode-receipts.jsonl'), 'utf8').split('\n').map((l) => l.slice(0, 7)), ['{"id":1', '{"id":2', '{"tool"', '{"tool"', ''])
   assert.ok(!readdirSync(dir).some((f) => /\.(lock|tmp)$/.test(f)))
+  // A lock held by a process that is still there: after a second the write goes ahead anyway, and that
+  // is said once per process, in the tool's own log.
+  const said = []
+  store.storeNotes((line) => said.push(line))
+  writeFileSync(join(dir, 'held.lock'), String(process.pid))
+  assert.equal(store.locked(dir, 'held', () => 7), 7)
+  assert.equal(store.locked(dir, 'held', () => 8), 8)
+  assert.equal(said.length, 1)
+  assert.match(said[0], /^ModelMancer: wrote held without its lock \(another process held it for a second\)/)
+  rmSync(join(dir, 'held.lock'))
   // The reader closes first (| head): no error text.
   const piped = spawnSync('/bin/sh', ['-c', `"${process.execPath}" "${cli}" help | head -1`], { encoding: 'utf8', env })
   assert.equal(piped.stderr, '')

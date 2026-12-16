@@ -12,7 +12,7 @@ import { type Calibration, emptyCalibration } from '../core/planner'
 import type { LogEntry } from '../core/report'
 import { emptyFitHistory, emptyWatched, type FinishedRef, type FitHistory, freshNudgeMemory, LATER_REWORK_MS, type NudgeMemory, type ObserveNudgeMemory, observeNudgeMemory, type Receipt, soundReceipt, type Watched } from '../core/session'
 import { validSeen } from '../core/verdict'
-import { type Ctx, finiteNumber, freshCommunity, isObject, listOf, now, type Persisted } from './context'
+import { type Ctx, finiteNumber, freshCommunity, isObject, listOf, log, now, type Persisted } from './context'
 import { LESSON_LIMIT } from './learning'
 
 export const RECEIPT_LIMIT = 3000
@@ -158,11 +158,22 @@ export function save($: any, c: Ctx): Promise<void> {
   return run
 }
 
+/** Tries of a save whose versioned write found another session's write in between. */
+const SAVE_TRIES = 4
+
+/**
+ * A save that did not get through, said once in the decision log (/mancer log). It is not one of the
+ * engine's errors (context.ts safe): a store that cannot be written never switches ModelMancer off.
+ */
+export function saveFailed(c: Ctx, why: string): void {
+  log(c, 'error', `save: ${why.slice(0, 200)}`)
+}
+
 async function saveNow($: any, c: Ctx) {
   if (!c.changes.length) return
   const n = c.changes.length
   try {
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < SAVE_TRIES; attempt++) {
       const held = await readStore($)
       const next = c.changes.slice(0, n).reduce((p, f) => f(p), fromStored(held.value) ?? c.saved)
       // Claude Code without versioned writes: a plain write straight after the read.
@@ -174,7 +185,10 @@ async function saveNow($: any, c: Ctx) {
       c.dirty = c.changes.length > 0
       return
     }
-  } catch {
+    // Another session wrote in between every time: the changes stay for the next save.
+    saveFailed(c, `another session kept writing; gave up after ${SAVE_TRIES} tries, kept for the next save`)
+  } catch (err) {
     // fail open: the changes stay for the next save
+    saveFailed(c, String((err as Error)?.message ?? err))
   }
 }

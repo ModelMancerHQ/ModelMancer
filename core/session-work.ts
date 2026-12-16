@@ -8,7 +8,7 @@ import { higherRisk, type PathRisk, type PathRule, riskOf } from './paths'
 import { autoTiers, effortRank, tierRank } from './planner'
 import { policyFloors, type TeamPolicy } from './policy'
 import { applied, cap, changeNote, planTask } from './session-pick'
-import { type Env, type FinishedRef, FIX_WORDS, limitsFor, REWORK_MS, type State, type Task } from './session-state'
+import { type Env, type FinishedRef, limitsFor, soundsLikeFix, REWORK_MS, type State, type Task } from './session-state'
 import { commitHashOf } from './settle'
 import { allCommands, gitVerb, shellWrites } from './shell'
 import { pickLabel } from './words'
@@ -73,7 +73,7 @@ export function onFileChange(s: State, path: string, env: Env, risk?: { risk: Pa
   const v = why ? { risk: 'risky' as const, label: 'a folder often reworked here' } : known
   // The same files again soon after a task, in a task that sounds like a fix: that task needed rework.
   const lf = s.lastFinished
-  const fix = FIX_WORDS.test(t.text)
+  const fix = soundsLikeFix(t.text)
   const soon = lf && env.now - lf.endedAt < REWORK_MS && lf.files.includes(path) && fix ? lf : null
   // Also later, in another session: bugs often turn up the next day.
   const later = !soon && fix && !s.rework ? laterTask(env, (f) => f === path) : null

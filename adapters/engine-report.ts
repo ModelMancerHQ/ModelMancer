@@ -48,19 +48,19 @@ export function validReceipt(x: unknown): AdapterReceipt | null {
  * `modelmancer week`: Claude Code's weekly report (core/report.ts weekReport) for each tool with tasks
  * this week or last (or the one asked for), then what learning changed (learned.json, shared by them).
  */
-export function weekText(byTool: Partial<Record<ReportTool, readonly Receipt[]>>, learned: Learned | null, now: number, only: ReportTool | null = null): string {
-  const start = weekStart(now)
+export function weekText(byTool: Partial<Record<ReportTool, readonly Receipt[]>>, learned: Learned | null, now: number, only: ReportTool | null = null, lastWeek = false): string {
+  const start = weekStart(now, lastWeek ? 1 : 0)
   const out: string[] = []
   for (const tool of only ? [only] : REPORT_TOOLS) {
-    const list = (byTool[tool] ?? []).filter((r) => r.endedAt >= weekStart(now, 1))
+    const list = (byTool[tool] ?? []).filter((r) => r.endedAt >= weekStart(now, lastWeek ? 2 : 1) && (!lastWeek || r.endedAt < weekStart(now)))
     if (!list.length && !only) continue
     const costs = costsOf(tool, list)
     const label = `${TOOL_NAME[tool]} on this machine${costs && NO_COST[tool] ? ` (${ESTIMATED})` : ''}`
-    out.push(inTool(weekReport(list, emptyLearned(), now, { label, ...(costs ? {} : { noCost: NO_COST[tool] }) }), tool))
+    out.push(inTool(weekReport(list, emptyLearned(), now, { label, ...(lastWeek ? { last: true } : {}), ...(costs ? {} : { noCost: NO_COST[tool] }) }), tool))
   }
-  if (!out.length) out.push(`No finished tasks in OpenCode, Gemini CLI or the proxy this week or last.`)
-  const changes = learned ? learnedLines(learned, start) : []
-  if (changes.length) out.push(['Learned this week (Claude picks):', ...changes.slice(0, 5).map((l) => `  ${l}`)].join('\n'))
+  if (!out.length) out.push(`No finished tasks in OpenCode, Gemini CLI or the proxy ${lastWeek ? 'last week or the week before' : 'this week or last'}.`)
+  const changes = learned ? learnedLines(learned, start, lastWeek ? weekStart(now) : Infinity) : []
+  if (changes.length) out.push([`Learned ${lastWeek ? 'last' : 'this'} week (Claude picks):`, ...changes.slice(0, 5).map((l) => `  ${l}`)].join('\n'))
   return out.join('\n\n')
 }
 

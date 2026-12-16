@@ -1228,6 +1228,9 @@ test('reports: modelmancer week is Claude Code\'s weekly report per tool; Gemini
   expect(text.endsWith(['Learned this week (Claude picks):', ...learnedLines(learned, weekStart(REPORT_NOW)).map((l) => `  ${l}`)].join('\n'))).toBe(true)
   expect(weekText({}, null, REPORT_NOW, 'proxy')).toContain('ModelMancer · the proxy on this machine · week since')
   expect(weekText({}, null, REPORT_NOW)).toBe('No finished tasks in OpenCode, Gemini CLI or the proxy this week or last.')
+  // modelmancer week last: the same report about last week.
+  const back = weekText({ opencode: oc, 'gemini-cli': gm, proxy: [] }, learned, REPORT_NOW, null, true)
+  expect(back).toBe(weekReport(oc, emptyLearned(), REPORT_NOW, { label: 'OpenCode on this machine', last: true }))
 })
 
 test('reports: modelmancer receipt shows the last tasks as /mancer receipt does, named by tool', () => {
@@ -1242,9 +1245,9 @@ test('reports: the weekly note once a week per tool, in the command line\'s term
   const last = [rcpt('opencode', 1, weekStart(REPORT_NOW) - 86400_000)]
   const w = weekNoteFor('opencode', last, null, REPORT_NOW)
   expect(w.week).toBe(isoWeek(REPORT_NOW))
-  expect(w.note).toBe(weekNote(last, REPORT_NOW)!.replace('/mancer week for details.', 'modelmancer week shows the details.'))
+  expect(w.note).toBe(weekNote(last, REPORT_NOW)!.replace('/mancer week last for details.', 'modelmancer week last shows the details.'))
   expect(weekNoteFor('opencode', last, isoWeek(REPORT_NOW), REPORT_NOW)).toEqual({ week: null, note: null })
-  expect(weekNoteFor('gemini-cli', last, null, REPORT_NOW).note).toBe('ModelMancer last week: 1 task, 1 went well, 0 went badly. modelmancer week shows the details.')
+  expect(weekNoteFor('gemini-cli', last, null, REPORT_NOW).note).toBe('ModelMancer last week: 1 task, 1 went well, 0 went badly. modelmancer week last shows the details.')
   // Nothing last week: the week is kept, nothing said.
   expect(weekNoteFor('proxy', [], null, REPORT_NOW)).toEqual({ week: isoWeek(REPORT_NOW), note: null })
 })
@@ -1582,6 +1585,20 @@ test('vocabulary: learnVocabFrom over hashed features is the plugin\'s learnVoca
   expect(wrongDirection('too weak for this')).toBe(1)
   expect(wrongDirection('overkill, haiku would do')).toBe(-1)
   expect(wrongDirection('wrong kind of work')).toBe(0)
+  for (const n of ['weak', 'opus was needed', 'not strong enough', "it wasn't strong enough", 'zu schwach', 'sonnet was too weak', 'too weak, needs fable', 'needed more effort', 'should have been opus', 'too weak and too slow']) expect(`${n}: ${wrongDirection(n, { tier: 'sonnet', effort: 'high' })}`).toBe(`${n}: 1`)
+  for (const n of ['strong', 'too strong', 'opus was overkill', 'zu teuer', 'too expensive for a rename', 'sonnet would do', 'haiku is enough', 'a cheaper model would do']) expect(`${n}: ${wrongDirection(n, { tier: 'opus', effort: 'medium' })}`).toBe(`${n}: -1`)
+  // A model or level by name points from what was picked: Opus is up from Sonnet, down from Fable, and says nothing on Opus or without a pick.
+  expect(['sonnet', 'fable', 'opus'].map((tier) => wrongDirection('opus would do', { tier: tier as any, effort: 'high' }))).toEqual([1, -1, 0])
+  expect(wrongDirection('opus was needed')).toBe(0)
+  expect(wrongDirection('sonnet was needed', { tier: 'haiku', effort: 'high' })).toBe(1)
+  expect([wrongDirection('xhigh was needed', { tier: 'opus', effort: 'medium' }), wrongDirection('low would do', { tier: 'opus', effort: 'medium' })]).toEqual([1, -1])
+  // A direction said in words and a name pointing the other way: not guessed.
+  expect(wrongDirection('it needs a stronger model, opus would do', { tier: 'fable', effort: 'high' })).toBe(0)
+  // Both ways, a model named as the wrong one, or words about the work and not the pick: not guessed.
+  for (const n of [
+    'should not be opus', "it isn't a job for haiku", 'not too weak', "it wasn't too strong", 'too weak and too expensive', '', 'opus', 'haiku cannot do this', 'haiku failed', 'sonnet kept failing', 'opus was a waste', 'why opus for a rename?', 'opus war \u00fcbertrieben',
+    'the font is too light', 'the threshold is too high', 'die Seite ist zu langsam', 'contrast too low', 'the password check is too weak', 'the page should be faster', 'use less padding',
+  ]) expect(`${n}: ${wrongDirection(n)}`).toBe(`${n}: 0`)
 })
 
 test('vocabulary: a stronger pin mid-task, or m:wrong with a direction, teaches it for Claude picks in on mode; a pin with a new task does not', () => {
@@ -1597,18 +1614,24 @@ test('vocabulary: a stronger pin mid-task, or m:wrong with a direction, teaches 
   expect((down.conversation.notes ?? []).join('\n')).toContain('the pick was stronger than needed')
   // The same pin again teaches nothing more.
   expect(onUserText(up.conversation, 'm:fable', st, NOW + 2000).teach).toBeUndefined()
-  // m:wrong with a direction; without one, nothing.
-  expect(onUserText(c, 'm:wrong overkill for this', st, NOW + 1000).teach).toEqual({ features: c.task!.features!, direction: -1 })
-  expect(onUserText(c, 'm:wrong not what I meant', st, NOW + 1000).teach).toBeUndefined()
+  // m:wrong with a direction is the verdict on the task, learned from once, when it ends; without one it asks.
+  const wrong = onUserText(c, 'm:wrong overkill for this', st, NOW + 1000)
+  expect(wrong.teach).toBeUndefined()
+  expect(wrong.conversation.task!.signals).toMatchObject({ feedback: 'down', feedbackWhy: 'too-costly' })
+  expect(wrong.conversation.notes!.at(-1)).toContain('It will try a cheaper start for this kind of work sooner')
+  const unsaid = onUserText(c, 'm:wrong not what I meant', st, NOW + 1000).conversation
+  expect(unsaid.task!.signals.feedback).toBeNull()
+  expect(unsaid.notes!.at(-1)).toContain('m:wrong too weak, or m:wrong too strong')
   // A pin typed with a new task's words: that task's setting.
   expect(onUserText(c, `m:opus ${DEBUG_TASK}`, st, NOW + 1000).teach).toBeUndefined()
   // Observe mode and other providers: nothing taught.
   const obs = base('anthropic', { mode: 'observe' })
   const co = onUserText(newConversation('anthropic'), SMALL, obs, NOW).conversation
-  expect(onUserText(co, 'm:wrong too weak', obs, NOW + 1000).teach).toBeUndefined()
+  expect(onUserText(co, 'm:wrong too weak', obs, NOW + 1000).conversation.task!.signals.feedback).toBeNull()
   const g = onUserText(newConversation('openai'), SMALL, base('openai'), NOW).conversation
   expect(g.task!.features).toBeUndefined()
-  expect(onUserText(g, 'm:wrong too weak', base('openai'), NOW + 1000).teach).toBeUndefined()
+  // Every provider's picks hear the verdict (they learn per model and effort).
+  expect(onUserText(g, 'm:wrong too weak', base('openai'), NOW + 1000).conversation.task!.signals.feedbackWhy).toBe('too-weak')
 })
 
 test('vocabulary: a 👎 reason teaches it when the task ends (m:bad too weak up, m:bad too costly down); receipts keep the verdict and why', () => {

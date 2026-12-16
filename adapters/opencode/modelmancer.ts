@@ -49,6 +49,8 @@ export default {
           // no log then
         }
       }
+      // A shared file written without its lock is said here, not on OpenCode's screen.
+      store.storeNotes(log)
       // Notes for the screen: OpenCode's server side cannot show one, so they wait in opencode-notes.json for
       // the TUI part (adapters/opencode/tui.ts: toasts) or, without it, the command line (week, receipt).
       const notify = (line: string, ask = false) => store.addNote('opencode', line, Date.now(), ask)

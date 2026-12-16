@@ -226,6 +226,40 @@ test("errors in a passing run's log are not its result; another check's are", ()
   for (const bad of ['ok  \tx\t0.1s\n3 errors found', 'ok  \tx\t0.1s\nFAIL\ty\t0.2s', 'Ran 2 tests in 0.1s\n\nFAILED (failures=1)', '=== 1 failed, 2 passed in 0.1s ===', '  12 passing (30ms)\n  1 failing', 'Found 2 errors.\n=== 3 passed in 0.1s ===', 'panic: x\nFAIL\tx\t0.1s\nok  \ty\t0.1s']) expect(`${bad}: ${outputVerdict(bad)}`).toBe(`${bad}: false`)
 })
 
+test('what the tests of a run that ended well print is not read as its failure', () => {
+  const go = (log: string) => `=== RUN   TestX\n${log}\n--- PASS: TestX (0.00s)\nPASS\nok  \texample.com/p\t0.1s`
+  // Another program may write into the same output at the same time (make -j), so it is unclear, never a pass.
+  for (const log of ['exit status 1', 'FAILED to send mail', "main.go:41:7: expected ';'", 'request failed with status: 500']) expect(`${log}: ${outputVerdict(go(log))}`).toBe(`${log}: null`)
+  expect(outputVerdict('=== RUN   TestX\nexit status 1\n--- FAIL: TestX (0.00s)\nFAIL\nFAIL\tx\t0.1s\nok  \ty\t0.1s')).toBe(false)
+  expect(outputVerdict(`=== RUN   TestA\nexit status 1\n=== RUN   TestB\n--- PASS: TestB (0.00s)\n--- FAIL: TestA (0.00s)\nFAIL\tx\t0.1s\nok  \ty\t0.1s`)).toBe(false)
+  // The others do not say which: unclear, and never a pass.
+  const trace = 'Traceback (most recent call last):\n  File "x.py", line 3\nValueError: bad'
+  const unclear = [
+    `${trace}\n...\nRan 3 tests in 0.001s\n\nOK`, `FAILED to open\n...\nRan 3 tests in 0.001s\n\nOK\nDestroying test database for alias 'default'...`,
+    `\n  Cart\nFAILED to open\n    \u2714 a\n\n\n  2 passing (14ms)\n`, `\n  Cart\n1 failing check found\n    \u2714 a\n\n  2 passing (14ms)\n  1 pending\n`,
+    'running 2 tests\ntest a ... ok\nerror[E0308]: mismatched\n\ntest result: ok. 2 passed; 0 failed; 0 ignored',
+    `===== test session starts =====\ntests/a.py exit status 1\n===== 3 passed in 0.12s =====`,
+  ]
+  for (const out of unclear) {
+    expect(`${out}: ${outputVerdict(out)}`).toBe(`${out}: null`)
+    expect(checkRuns('make test | tail -40', false, out)[0]!.passed).toBeNull()
+    // Where the check's own exit code is seen, it decides.
+    expect(checkRuns('npm test', true, out)[0]!.passed).toBe(false)
+  }
+  // Before the tests began, after they ended, or in the runner's own words it is a failure as before.
+  for (const out of [
+    'error TS2304: x\n\n  Cart\n    \u2714 a\n\n  2 passing (14ms)\n', '\n  Cart\n    1) a\n\n  2 passing (14ms)\n  1 failing\n', `${trace}\n===== test session starts =====\n===== 3 passed in 0.12s =====`,
+    // A linter beside the tests, coverage that is too low, a package or a build between two that passed.
+    go('main.go:12:2: undefined: foo\nmake: *** [lint] Error 1'), go('Tests:       1 failed, 4 passed, 5 total'),
+    '===== test session starts =====\nFAIL Required test coverage of 80% not reached. Total coverage: 61.00%\n===== 3 passed in 0.12s =====',
+    '\n  A\n    \u2714 a\n\n  1 passing (3ms)\n\nsrc/b.ts(1,1): error TS2304: x\nnpm error code 2\n\n  C\n    \u2714 c\n\n  1 passing (3ms)\n',
+    'running 1 test\ntest a ... ok\n\ntest result: ok. 1 passed; 0 failed\nerror[E0425]: no x\nerror: could not compile `b`\nrunning 1 test\ntest b ... ok\n\ntest result: ok. 1 passed; 0 failed',
+    '...\nRan 3 tests in 0.1s\n\nOK\nmake: *** [lint] Error 1\n...\nRan 2 tests in 0.1s\n\nOK',
+    'Ran 3 tests in 0.1s\n\nOK\nmake: *** [x] Error 1', 'running 1 test\ntest a ... FAILED\ntest result: FAILED. 0 passed; 1 failed\nrunning 1 test\ntest result: ok. 1 passed; 0 failed',
+    '===== test session starts =====\nE   assert 1 == 2\n===== 1 failed in 0.1s =====\n===== test session starts =====\n===== 3 passed in 0.12s =====',
+  ]) expect(`${out}: ${outputVerdict(out)}`).toBe(`${out}: false`)
+})
+
 test('a step that failed before the tests passed is not hidden by their good last word', () => {
   const one = (command: string, out: string) => checkRuns(command, false, out)[0]!.passed
   const pytest = '============================== 12 passed in 0.31s =============================='

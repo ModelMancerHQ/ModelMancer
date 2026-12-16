@@ -25,12 +25,12 @@
 
 import { replan } from '../cli/route'
 import { kindOf, ownWords, parseOverrides, unknownOverride, readTask } from '../core/classify'
-import { features, judgeOutcome, wrongDirection } from '../core/learn'
-import { EFFORTS, type Tier } from '../core/models'
+import { features, judgeOutcome, SAY_WHICH_WAY, wrongReason } from '../core/learn'
+import { type Effort, EFFORTS, type Tier } from '../core/models'
 import { nothingShown, type Shown, showNote } from '../core/notices'
 import { providerModel } from '../core/providers'
 import { merge as mergeOpinion, opinionModel, promptFor as opinionPrompt, SECOND_OPINION_DEFAULTS, shouldAsk, SYSTEM as OPINION_SYSTEM } from '../core/second'
-import { appHandoff, applyRead, atUsualStart, contextAdvice, freshNudge, freshNudgeMemory, messageSignals, nudgeAfterTask, type NudgeMemory, onPrompt as engineFollowUp, planTask, ranStretched, soundsLikeFix } from '../core/session'
+import { appHandoff, applyRead, atUsualStart, contextAdvice, feedbackThanks, freshNudge, freshNudgeMemory, messageSignals, nudgeAfterTask, type NudgeMemory, onPrompt as engineFollowUp, planTask, ranStretched, soundsLikeFix } from '../core/session'
 import { allows, avoiding, carryOn, currentPick, moreFor, optionsFor, planned, RANK, toPick } from './engine-pick'
 import { needLabel, pickName } from './engine-report'
 import { type Conversation, type Finished, hash, inTool, noSignals, type Settings, type Step, type Task, type TurnPick, zero } from './engine-state'
@@ -41,7 +41,7 @@ export { answeredModel, currentPick, helperPick, learningOf, nearestEffort, onAn
 export { emptyWatch, envWithMode, noteAsked, observeNote, validWatch, watchFinished, type WatchMemory } from './engine-watch'
 export { needLabel, noticeModels, pickLine, pickName, receiptsText, REPORT_TOOLS, type ReportTool, validReceipt, verdictIds, verdictReport, weekNoteFor, weekText } from './engine-report'
 export { CACHE_WRITE_5M_FACTOR, costAt, finishOpen, learnRework, type MainTool, onCommand, onFileChanged, onHelper, onMainTool, onManualModel, onPlanList, onUsage, takeRework, type Tokens, validWorkRef, type WorkRef, workRef } from './engine-work'
-export { type AdapterReceipt, finishedRecords, learnFinished, learnRanges, lessonFor, type OutcomeRecord } from './engine-finish'
+export { type AdapterReceipt, finishedRecords, learnFinished, learnRanges, lessonFor, type OutcomeRecord, settleFinished, settleRework, type TaskSinks } from './engine-finish'
 export { holdCommit, onReviewReport, reviewText } from './engine-review'
 export { estimateText, fitNote, limitText, type PlanEstimate, planEstimate, planRates, planSetText, planTextOther, stretchByEstimate } from './engine-limits'
 export { type SeenModels, validSeen } from '../core/verdict'
@@ -157,10 +157,17 @@ export function onUserText(c0: Conversation, text: string | null, st0: Settings,
       else if (o.kind === 'off') c.off = true
       else if (o.kind === 'on' || o.kind === 'observe') c.off = false
       else if (o.kind === 'feedback' && task) task = { ...task, signals: { ...task.signals, feedback: o.value, feedbackWhy: o.why } }
-      // m:wrong <note>: the note is the person's own text, read for which way and never kept.
-      else if (o.kind === 'wrong') {
-        const d = wrongDirection(o.note)
-        correct(task, d, d > 0 ? 'too weak' : 'stronger than needed')
+      // As in Claude Code (core/session.ts): nothing to rate or correct yet, or a pick that did not run, is said.
+      else if (o.kind === 'feedback') c = { ...c, notes: [...(c.notes ?? []), 'ModelMancer: there is no task yet to rate.'].slice(-10) }
+      else if (o.kind === 'wrong' && !task) c = { ...c, notes: [...(c.notes ?? []), 'ModelMancer: there is no task yet whose pick could be wrong.'].slice(-10) }
+      else if (o.kind === 'wrong' && (st.mode !== 'on' || c.off)) c = { ...c, notes: [...(c.notes ?? []), `ModelMancer: thanks, noted. It ${c.off ? 'is off' : 'only watches'} here, so its pick did not run and there is nothing to learn from.`].slice(-10) }
+      // m:wrong <note>: the note is the person's own text, read for which way and never kept. Which way is
+      // the person's verdict on the task, as m:bad with that reason (core/session.ts markWrong).
+      else if (o.kind === 'wrong' && task && st.mode === 'on' && !c.off) {
+        const [tier, effort] = (c.pick?.need ?? '').split(' ') as [Tier, Effort]
+        const why = wrongReason(o.note, c.pick ? { tier, effort } : null)
+        if (why) task = { ...task, signals: { ...task.signals, feedback: 'down', feedbackWhy: why } }
+        c = { ...c, notes: [...(c.notes ?? []), why ? feedbackThanks('down', why) : `ModelMancer: thanks, noted. ${SAY_WHICH_WAY}`].slice(-10) }
       }
     }
     const words = rest.trim()

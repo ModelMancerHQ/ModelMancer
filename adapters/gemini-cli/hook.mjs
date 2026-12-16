@@ -60,6 +60,8 @@ try {
     mkdirSync(store.home(), { recursive: true, mode: 0o700 })
     appendFileSync(join(store.home(), 'gemini-cli.log'), `${new Date().toISOString()} ${line}\n`, { mode: 0o600 })
   }
+  // A shared file written without its lock is said in the log: stdout carries only the hook's JSON.
+  store.storeNotes(log)
   ready = true
   // The mode chosen with `modelmancer on|observe|off`, where MODELMANCER_MODE is not set.
   const env = store.withSavedMode(process.env)

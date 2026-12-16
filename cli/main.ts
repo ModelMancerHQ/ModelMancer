@@ -109,17 +109,19 @@ export async function main(argv: string[]): Promise<number> {
   if (p.command === 'week' || p.command === 'receipt') {
     // The tools' receipts on this machine (<tool>-receipts.jsonl), read because the person asked.
     const now = Date.now()
-    const from = p.command === 'week' ? weekStart(now, 1) : 0
+    const back = p.command === 'week' && p.last
+    const from = p.command === 'week' ? weekStart(now, back ? 2 : 1) : 0
+    const routedWeek = (list: readonly RouteReceipt[]) => (back ? routeWeekLine(list, weekStart(now, 1), weekStart(now) - 1, true) : routeWeekLine(list, weekStart(now), now))
     // And the picks modelmancer route gave (route-receipts.jsonl).
     const routed = readRouteReceipts().map(validRouteReceipt).filter((r): r is RouteReceipt => !!r)
     if (p.tool === 'route') {
-      const text = p.command === 'week' ? routeWeekLine(routed, weekStart(now), now) ?? NO_ROUTE_WEEK : routeReceiptsText(routed, p.count, !!p.capped)
+      const text = p.command === 'week' ? routedWeek(routed) ?? (back ? NO_ROUTE_WEEK.replace('this week or last', 'last week or the week before') : NO_ROUTE_WEEK) : routeReceiptsText(routed, p.count, !!p.capped)
       return process.stdout.write(`${text}\n`), 0
     }
     const byTool = Object.fromEntries(REPORT_TOOLS.map((t) => [t, readReceipts(t, from)]))
-    const text = p.command === 'week' ? weekText(byTool, readLearned(), now, p.tool) : receiptsText(REPORT_TOOLS.flatMap((t) => byTool[t]!), p.count, p.tool)
+    const text = p.command === 'week' ? weekText(byTool, readLearned(), now, p.tool, back) : receiptsText(REPORT_TOOLS.flatMap((t) => byTool[t]!), p.count, p.tool)
     const capped = p.command === 'receipt' && p.capped && REPORT_TOOLS.reduce((n, t) => n + (byTool[t]?.length ?? 0), 0) > 20 ? 'Showing the last 20 (the most).\n\n' : ''
-    const extra = p.tool ? null : p.command === 'week' ? routeWeekLine(routed, weekStart(now), now) : null
+    const extra = p.tool ? null : p.command === 'week' ? routedWeek(routed) : null
     return process.stdout.write(`${capped}${text}${extra ? `\n\n${extra}` : ''}${openCodeFooter()}\n`), 0
   }
   if (p.command === 'plan') {

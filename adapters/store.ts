@@ -36,7 +36,7 @@ import { envWithMode, type AdapterReceipt, type AdapterTool, type Conversation, 
 import { freshNudgeMemory, LATER_REWORK_MS, type NudgeMemory } from '../core/session'
 import { type CostCheck, validCostChecks } from '../core/ledger'
 
-declare const process: { env: Record<string, string | undefined>; pid: number; kill(pid: number, signal: number): boolean }
+declare const process: { env: Record<string, string | undefined>; pid: number; kill(pid: number, signal: number): boolean; stderr?: { write(s: string): unknown } }
 
 export const home = (): string => process.env.MODELMANCER_HOME || join(homedir(), '.modelmancer')
 
@@ -115,22 +115,47 @@ function clear(lock: string): boolean {
   }
 }
 
+/** Where the one note per process about a file written without its lock goes: stderr, or the tool's own log (storeNotes). */
+let notesTo = (line: string): unknown => process.stderr?.write(`${line}\n`)
+let noted = false
+
+/** Points the note about a shared file written without its lock at the tool's own log; it is said once per process. */
+export function storeNotes(log: (line: string) => void): void {
+  notesTo = log
+  noted = false
+}
+
+function noteOnce(line: string): void {
+  if (noted) return
+  noted = true
+  try {
+    notesTo(line)
+  } catch {
+    // nowhere to say it
+  }
+}
+
 /**
  * Runs a read-change-write of one shared file with nobody else in between: several tools, hooks and
  * commands write the same files. A lock file with the process's number is held meanwhile; one left by
  * a process that is gone counts no more, any other for 5 seconds. After a second of waiting it goes
- * ahead anyway: a tool is never held up for longer.
+ * ahead anyway: a tool is never held up for longer. Going ahead without the lock is said once per process.
  */
 export function locked<T>(dir: string, name: string, f: () => T): T {
   ensure(dir)
   const lock = join(dir, `${name}.lock`)
   let mine = false
+  let why = 'another process held it for a second'
   for (let i = 0; i < 100 && !mine; i++) {
     try {
       writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
       mine = true
     } catch (e) {
-      if ((e as { code?: string }).code !== 'EEXIST') break
+      const code = (e as { code?: string }).code
+      if (code !== 'EEXIST') {
+        why = `the lock could not be made${code ? ` (${code})` : ''}`
+        break
+      }
       try {
         if (!leftOver(lock) || !clear(lock)) Atomics.wait(sleeper, 0, 0, 10)
       } catch {
@@ -138,6 +163,7 @@ export function locked<T>(dir: string, name: string, f: () => T): T {
       }
     }
   }
+  if (!mine) noteOnce(`ModelMancer: wrote ${name} without its lock (${why}); a change another tool made at the same moment may be lost`)
   try {
     return f()
   } finally {
@@ -407,14 +433,6 @@ export function writeRouteReceipt(r: object, dir = home()): void {
     const kept = [...readRouteReceipts(dir), r].slice(-ROUTE_RECEIPTS_KEPT)
     writeAtomic(join(dir, 'route-receipts.jsonl'), kept.map((x) => JSON.stringify(x)).join('\n') + '\n')
   })
-}
-
-/** Tasks finished in OpenCode, Gemini CLI and the proxy in the last 90 days (their receipts): when to ask about sharing. */
-export function finishedLately(now: number, dir = home()): number {
-  const since = now - 90 * 86400_000
-  // The picks modelmancer route gave count too: in Antigravity or Kiro they are all there is.
-  const routed = readRouteReceipts(dir).filter((r) => typeof (r as { at?: unknown })?.at === 'number' && (r as { at: number }).at > since).length
-  return (['opencode', 'gemini-cli', 'proxy'] as const).reduce((n, t) => n + readReceipts(t, since, dir).length, routed)
 }
 
 /**

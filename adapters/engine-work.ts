@@ -4,8 +4,7 @@ import { type Lesson, reworkLesson } from '../core/advice'
 import { judgeOutcome, type Learned } from '../core/learn'
 import { type Effort, EFFORTS, MODEL_GENERATION } from '../core/models'
 import { parseTeamRules } from '../core/paths'
-import { CACHE_WRITE_1H_FACTOR } from '../core/planner'
-import { priceAt, PROVIDER_IDS, type ProviderId, providerModel } from '../core/providers'
+import { PROVIDER_IDS, type ProviderId, providerModel, tokensUsd } from '../core/providers'
 import { planStepsFrom } from '../core/scope'
 import { commandFiles, commandSignals, fileRisk, type FinishedRef, LATER_REWORK_MS, learnFromRework, mentions, onCommand as engineCommand, onFileChange as engineFileChange, onMainTool as engineMainTool, onPlanTool as enginePlanTool, REWORK_MS, type Usage, writtenTtl } from '../core/session'
 import type { OutcomeRecord } from './engine-finish'
@@ -161,24 +160,19 @@ export interface Tokens {
   cacheWrite1h?: number
 }
 
-/** A five-minute cache write costs this many times the input price at Anthropic (core/models.ts PRICES cacheWrite5m). */
-export const CACHE_WRITE_5M_FACTOR = 1.25
+/** A five-minute cache write costs this many times the input price at Anthropic (core/providers.ts). */
+export { CACHE_WRITE_5M_FACTOR } from '../core/providers'
 
 /**
- * USD at the provider's list prices for the model that served the request (0 when unknown), as the
- * plugin prices a request (core/planner.ts requestCost): the price for that day and prompt size
- * (core/providers.ts priceAt: promotions that end, long-prompt prices such as Haiku's past 100K
- * tokens), and at Anthropic cache writes at 1.25x the input price, or 2x for the ones kept an hour.
- * Other providers bill no cache writes apart from input.
+ * USD at the provider's list prices for the model that served the request (0 when unknown), priced as
+ * the plugin prices a request (core/providers.ts tokensUsd, which core/planner.ts requestCost uses
+ * too): the price for that day and prompt size (promotions that end, long-prompt prices such as
+ * Haiku's past 100K tokens), and at Anthropic cache writes at 1.25x the input price, or 2x for the
+ * ones kept an hour. Other providers bill no cache writes apart from input.
  */
 export function costAt(provider: ProviderId, model: string, t: Tokens, at: number = Date.now()): number {
   const m = providerModel(provider, model)
-  if (!m) return 0
-  const p = priceAt(m, at, t.input + t.cacheRead + t.cacheWrite)
-  const cached = p.cachedInput ?? p.input
-  const hour = provider === 'anthropic' ? Math.max(0, Math.min(t.cacheWrite, t.cacheWrite1h ?? 0)) : 0
-  const writes = provider === 'anthropic' ? (t.cacheWrite - hour) * p.input * CACHE_WRITE_5M_FACTOR + hour * p.input * CACHE_WRITE_1H_FACTOR : t.cacheWrite * p.input
-  return (t.input * p.input + writes + t.cacheRead * cached + t.output * p.output) / 1e6
+  return m ? tokensUsd(provider, m, t, at) : 0
 }
 
 /**

@@ -187,7 +187,7 @@ Usage:
                                              short: modelmancer on, modelmancer observe, modelmancer off
   modelmancer record --provider <p> --model <id> --effort <level> --category <kind> [--tool <tool>] success|escalation|failure
                                              how a task went: later picks for that provider learn from it
-  modelmancer week [--tool <tool>]           this week and last in OpenCode, Gemini CLI and the proxy, from their receipts,
+  modelmancer week [last] [--tool <tool>]    this week and last (last: all of last week) in OpenCode, Gemini CLI and the proxy, from their receipts,
                                              and the picks modelmancer route gave (--tool route: those alone)
   modelmancer receipt [<n>] [--tool <tool>]  the last finished tasks (3 unless <n> says, 20 at most);
                                              --tool route: the last picks modelmancer route gave
@@ -328,7 +328,7 @@ export type Parsed =
   | { command: 'export' }
   | { command: 'forget' }
   | { command: 'fit'; tool: 'opencode' | 'gemini-cli' | 'proxy' | null }
-  | { command: 'week'; tool: 'opencode' | 'gemini-cli' | 'proxy' | 'route' | null }
+  | { command: 'week'; tool: 'opencode' | 'gemini-cli' | 'proxy' | 'route' | null; last?: true }
   | { command: 'receipt'; tool: 'opencode' | 'gemini-cli' | 'proxy' | 'route' | null; count: number; capped?: true }
   | { command: 'help'; topic?: string }
   | { command: 'version'; full?: true }
@@ -420,9 +420,11 @@ export function parseArgs(args: readonly string[], detected: Partial<Options> = 
     let tool: (typeof tools)[number] | null = null
     let count = 3
     let capped = false
+    let last = false
     for (let i = 0; i < rest.length; i++) {
       const a = rest[i]!
-      if (a === '--tool') {
+      if (command === 'week' && a === 'last') last = true
+      else if (a === '--tool') {
         const v = rest[++i]
         if (!v || !(tools as readonly string[]).includes(v)) return notIn('--tool', v, tools, command)
         tool = v as (typeof tools)[number]
@@ -431,9 +433,9 @@ export function parseArgs(args: readonly string[], detected: Partial<Options> = 
         if (n < 1) return { command: 'error', message: 'receipt takes how many to show, from 1 to 20 (0 shows nothing)', topic: 'receipt' }
         count = Math.min(20, n)
         capped = n > 20
-      } else return { command: 'error', message: a.startsWith('-') ? notOneOf(a.slice(0, 40), `an option of ${command}`, ['--tool'], `modelmancer ${command} --help shows what it takes.`) : `${command} takes ${command === 'receipt' ? 'a count and ' : ''}--tool <tool>, not "${a.slice(0, 40)}"`, topic: command }
+      } else return { command: 'error', message: a.startsWith('-') ? notOneOf(a.slice(0, 40), `an option of ${command}`, ['--tool'], `modelmancer ${command} --help shows what it takes.`) : `${command} takes ${command === 'receipt' ? 'a count and ' : 'last and '}--tool <tool>, not "${a.slice(0, 40)}"`, topic: command }
     }
-    return command === 'week' ? { command: 'week', tool } : { command: 'receipt', tool, count, ...(capped ? { capped: true as const } : {}) }
+    return command === 'week' ? { command: 'week', tool, ...(last ? { last: true as const } : {}) } : { command: 'receipt', tool, count, ...(capped ? { capped: true as const } : {}) }
   }
   if (command === 'plan') {
     const v = rest.join(' ').trim()
@@ -672,7 +674,7 @@ function setupFor(o: Options, repo: RepoFacts, now: number, outcomes: ProviderOu
  */
 export function route(task: string, o: Options, repo: RepoFacts, importers: number | null = null, now = Date.now(), outcomes: ProviderOutcomes | null = null, more: RouteMore = {}): RouteResult {
   const su = setupFor(o, repo, now, outcomes, more.learned ?? null, more.ranges ?? null, more.policy ?? null, more.advice ?? null, more.community ?? null, more)
-  let s: State = { ...initialState('on'), ...chatOf(o, more), baseTier: su.floor, baseEffort: o.effort }
+  let s: State = { ...initialState('on'), ...chatOf(o, more), baseTier: su.floor, baseEffort: o.effort, effortIsMinimum: true }
   const r = onPrompt(s, task, su.env, { asTask: true })
   s = r.state
   // The second opinion's kind of work (core/second.ts merge), as in Claude Code.
@@ -716,7 +718,7 @@ function startedCheaper(s: State, su: { env: Env; resultFor: (s: State, warnings
  */
 export function replan(kept: KeptTask, o: Options, repo: RepoFacts, now: number, outcomes: ProviderOutcomes | null, more: RouteMore, f: (s: State, env: Env) => { state: State; notes: string[]; context?: string[] }): { result: RouteResult; kept: KeptTask; notes: string[]; context: string[] } | null {
   const su = setupFor(o, repo, now, outcomes, more.learned ?? null, more.ranges ?? null, null, more.advice ?? null, more.community ?? null, more)
-  const out = f({ ...initialState('on'), ...chatOf(o, more), baseTier: su.floor, baseEffort: o.effort, task: kept.task, touchedDirs: kept.dirs }, su.env)
+  const out = f({ ...initialState('on'), ...chatOf(o, more), baseTier: su.floor, baseEffort: o.effort, effortIsMinimum: true, task: kept.task, touchedDirs: kept.dirs }, su.env)
   const t = out.state.task
   if (!t) return null
   return { result: su.resultFor(out.state, [], []), kept: { task: t, dirs: out.state.touchedDirs }, notes: out.notes, context: out.context ?? [] }
@@ -821,14 +823,14 @@ function byKind(list: readonly RouteReceipt[]): string {
 
 /**
  * `modelmancer week`: the picks given this week (from `weekFrom`) and last week, in one line; null
- * when there were none in either.
+ * when there were none in either. `lastWeek`: `weekFrom` begins last week and `now` is its end.
  */
-export function routeWeekLine(list: readonly RouteReceipt[], weekFrom: number, now: number): string | null {
+export function routeWeekLine(list: readonly RouteReceipt[], weekFrom: number, now: number, lastWeek = false): string | null {
   const last = list.filter((r) => r.at >= weekStart(weekFrom, 1) && r.at < weekFrom)
   const week = list.filter((r) => r.at >= weekFrom && r.at <= now)
   if (!week.length && !last.length) return null
   const kinds = (l: readonly RouteReceipt[]) => (l.length ? ` (${byKind(l)})` : '')
-  return `modelmancer route: ${plural(week.length, 'pick')} this week${kinds(week)}, ${last.length} last week${kinds(last)}. ${RECORD_HINT}`
+  return `modelmancer route: ${plural(week.length, 'pick')} ${lastWeek ? 'last' : 'this'} week${kinds(week)}, ${last.length} ${lastWeek ? 'the week before' : 'last week'}${kinds(last)}. ${RECORD_HINT}`
 }
 
 /** route's empty week. */

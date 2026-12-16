@@ -28,7 +28,7 @@
 //
 // Output: JSON on stdout, nothing else; anything wrong prints {} and lets Gemini CLI carry on.
 
-import { type AdapterReceipt, contextFor, type Conversation, currentPick, finishedRecords, forPerson, holdCommit, onPlanList, onReviewReport, onUsage, opinionAsk, type OpinionAsk, takeRework, workRef, type WorkRef, learningOf, noteAsked, noticeModels, observeNote, weekNoteFor, reviewText, type SeenModels, watchFinished, type WatchMemory, notesFor, onFileChanged, finishOpen, type Finished, newConversation, onCommand, onUserText, type OutcomeRecord, pickLine, type Settings } from '../engine'
+import { type AdapterReceipt, contextFor, type Conversation, currentPick, type Finished, finishOpen, forPerson, holdCommit, learningOf, newConversation, noteAsked, notesFor, noticeModels, observeNote, onCommand, onFileChanged, onPlanList, onReviewReport, onUsage, onUserText, opinionAsk, type OpinionAsk, type OutcomeRecord, pickLine, reviewText, type SeenModels, type Settings, settleFinished, settleRework, type WatchMemory, weekNoteFor, type WorkRef } from '../engine'
 import type { NudgeMemory } from '../../core/session'
 import type { Opinion } from '../../core/second'
 import { EFFORTS, type Effort, type Tier, TIERS } from '../../core/models'
@@ -181,34 +181,19 @@ function atCliLevel(c: Conversation): Conversation {
   return { ...c, pick: c.pick ? fix(c.pick) : null, task: c.task ? { ...c.task, pick: fix(c.task.pick) } : null }
 }
 
+/**
+ * A finished task's writes, the same as the proxy's and OpenCode's (engine-finish.ts settleFinished):
+ * no learned starts, cost ranges or lessons here, as Gemini CLI's picks are never Claude's and its usage
+ * is estimated from the text. Observe: Gemini CLI's own model ran, so nothing is taught about the pick;
+ * it is watched for the nudge. A failed write ends this hook run (hook.mjs answers nothing).
+ */
 function finish(f: Finished | null, st: Settings, io: HookIO): void {
-  if (!f) return
-  const { receipt, record } = finishedRecords(f, st, io.now())
-  if (receipt) io.writeReceipt(st.mode === 'observe' ? ({ ...receipt, observe: true } as AdapterReceipt) : receipt)
-  // Observe: Gemini CLI's own model ran, not the pick: nothing to teach about the pick.
-  if (record && st.mode === 'on') io.writeRecord(record)
-  // Observe: the pick against the model Gemini CLI asked for, counted for the nudge as in Claude Code.
-  if (st.mode === 'observe' && io.updateWatch) io.updateWatch((m) => {
-    const watched = watchFinished(m.watched, f, st)
-    return watched === m.watched ? null : { ...m, watched }
-  })
-  // Its files, to notice when they need fixing again (rework), as Claude Code keeps its recent tasks.
-  const ref = st.mode === 'on' ? workRef(f, st, io.now()) : null
-  if (ref) io.addRecent?.(ref)
+  settleFinished(f, st, { now: io.now, receipt: io.writeReceipt, record: io.writeRecord, watch: io.updateWatch, addRecent: io.addRecent })
 }
 
-/** A task found to need rework: counted once, as a failure for its model and kind of work (engine.ts takeRework). */
+/** A task found to need rework: counted once, as a failure for its model and kind of work (engine-finish.ts settleRework). */
 function reworked(c: Conversation, io: HookIO): Conversation {
-  const r = takeRework(c, io.now())
-  if (!r.rework) return c
-  try {
-    if (r.record) io.writeRecord(r.record)
-    io.dropRecent?.(r.rework)
-    if (r.note) io.log(r.note)
-  } catch {
-    // at worst it is not counted
-  }
-  return r.conversation
+  return settleRework(c, { now: io.now, record: io.writeRecord, dropRecent: io.dropRecent, note: io.log })
 }
 
 /** About four characters a token (Gemini's own rule of thumb): the request's text, measured, never kept. */

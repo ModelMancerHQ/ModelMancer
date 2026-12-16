@@ -276,7 +276,7 @@ export interface Step {
   context: string[]
   /**
    * A correction of a Claude pick in on mode, as Claude Code learns it: a stronger or weaker model
-   * pinned mid-task, or an m:wrong note that says which way. The adapter applies it to learned.json
+   * pinned mid-task (m:wrong is learned from when the task ends). The adapter applies it to learned.json
    * (learnVocabFrom): the request's hashed features, which way the pick was off.
    */
   teach?: { features: string[]; direction: 1 | -1 }
@@ -295,7 +295,7 @@ export function inTool(text: string, tool: AdapterTool): string {
     .replace('/mancer on lets it.', own ? 'modelmancer on lets it from its next session (or "mode": "on" in its options).' : tool === 'proxy' ? 'Start the proxy with --on to let it.' : 'modelmancer on lets it.')
     .replace('/mancer on switches it back.', own ? 'modelmancer on switches it back from its next session.' : tool === 'proxy' ? 'Restart the proxy to switch it back.' : 'modelmancer on switches it back.')
     .replace('(/mancer on keeps it on in new sessions)', tool === 'proxy' ? '(start the proxy with --on to keep it on)' : '(modelmancer on keeps it on)')
-    .replace('/mancer week for details.', 'modelmancer week shows the details.')
+    .replace('/mancer week last for details.', 'modelmancer week last shows the details.')
     .replace('(/mancer handoff writes a summary to paste)', own ? '(ask for a handoff summary and paste it into /new)' : '(ask for a handoff summary to paste there)')
     .replace(
       '/mancer stretch off turns it off.',

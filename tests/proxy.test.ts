@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import { pause } from '../adapters/timers'
-import { costOf, effortIn, familyOf, lastUserText, logLine, modelFromJson, newConversation, rewriteBody, type Settings, shapeOf, step, tokensOf, UsageTap, usageFromJson } from '../proxy/rewrite'
+import { effortIn, familyOf, lastUserText, logLine, modelFromJson, rewriteBody, shapeOf, tokensOf, UsageTap, usageFromJson } from '../proxy/rewrite'
+import { costAt } from '../adapters/engine'
 import type { Receipt } from '../core/session'
 import { PROVIDER_TABLES } from '../core/providers'
 import { createProxy, DEFAULT_PROXY, isLoopback, parseProxyArgs, type ProxyOptions, type ProxyRequest, type Sink, type Upstream, upstreamUrl } from '../proxy/handler'
@@ -8,7 +9,6 @@ import { createProxy, DEFAULT_PROXY, isLoopback, parseProxyArgs, type ProxyOptio
 // Invented prompts only. The secret and the prompt marker must never reach a log line or a receipt.
 const SECRET = 'sk-test-DO-NOT-LOG-1234567890'
 const PROMPT = 'find the root cause of the race condition in the job queue zebra-marker'
-const SETTINGS: Settings = { floor: 'haiku', effort: null, fable: 'credits', provider: 'anthropic', repo: { name: 'app', files: null, teamRules: null } }
 const NOW = Date.parse('2026-12-12T12:00:00Z')
 
 test('shapes: the three APIs by path, with any prefix; everything else passes through', () => {
@@ -47,28 +47,6 @@ test('the newest words: only a person\'s message counts; tool results continue t
   expect(lastUserText('openai-responses', { input: [{ type: 'function_call_output', call_id: 'c', output: 'ok' }] })).toBeNull()
 })
 
-test('per task: a new task gets a new pick, follow-ups and tool turns keep it, overrides pin', () => {
-  let id = 1
-  const next = () => id++
-  const s1 = step(newConversation('openai'), 'fix the typo in the README heading', SETTINGS, next, NOW)
-  expect(s1.newTask).toBe(true)
-  expect(s1.pick!.model).toMatch(/^gpt-6/)
-  const s2 = step(s1.conversation, 'yes, go ahead', SETTINGS, next, NOW + 1000)
-  expect(s2.newTask).toBe(false)
-  expect(s2.pick).toEqual(s1.pick)
-  const s3 = step(s2.conversation, null, SETTINGS, next, NOW + 2000)
-  expect(s3.pick).toEqual(s1.pick)
-  const s4 = step(s3.conversation, PROMPT, SETTINGS, next, NOW + 3000)
-  expect(s4.newTask).toBe(true)
-  expect(s4.finished!.id).toBe(s1.conversation.task!.id)
-  const pin = step(s4.conversation, 'm:haiku m:low', SETTINGS, next, NOW + 4000)
-  expect(pin.pick).toMatchObject({ model: 'gpt-6-luna', effort: 'low' })
-  const off = step(pin.conversation, 'm:off', SETTINGS, next, NOW + 5000)
-  expect(off.pick).toBeNull()
-  const claude = step(newConversation('claude'), PROMPT, SETTINGS, next, NOW)
-  expect(claude.pick!.model).toMatch(/^claude-/)
-})
-
 test('usage: from each API, whole or streamed; priced at the serving model\'s list price', () => {
   expect(tokensOf({ prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 60 } })).toEqual({ input: 40, output: 20, cacheRead: 60, cacheWrite: 0 })
   expect(tokensOf({ input_tokens: 100, output_tokens: 5, input_tokens_details: { cached_tokens: 90 } })).toEqual({ input: 10, output: 5, cacheRead: 90, cacheWrite: 0 })
@@ -81,9 +59,10 @@ test('usage: from each API, whole or streamed; priced at the serving model\'s li
   tap.push(stream.slice(0, 37))
   tap.push(stream.slice(37))
   expect(tap.result()).toEqual({ input: 12, output: 40, cacheRead: 0, cacheWrite: 0 })
+  // The proxy prices each request as the other tools do (adapters/engine.ts costAt): Sonnet 5.5 and GPT-6.2 Sol at $2 input.
   const t = { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }
-  expect(costOf('claude', 'sonnet', t)).toBe(2)
-  expect(costOf('openai', 'sonnet', t)).toBe(2)
+  expect(costAt('anthropic', 'claude-sonnet-5-5', t)).toBe(2)
+  expect(costAt('openai', 'gpt-6.2-sol', t)).toBe(2)
 })
 
 test('the log line has labels and numbers only', () => {
@@ -169,6 +148,44 @@ function proxyWith(opts: Partial<ProxyOptions> = {}) {
   const p = createProxy({ ...DEFAULT_PROXY, mode: 'on', ...opts }, REPO, { log: (l) => logs.push(l), onReceipt: (r) => receipts.push(r), now: () => NOW })
   return { p, logs, receipts }
 }
+
+test('per task: a new task gets a new pick, follow-ups and tool turns keep it, overrides pin', async () => {
+  const { p, logs, receipts } = proxyWith()
+  const up = fakeUpstream()
+  // One conversation (the tool's session id), Chat Completions.
+  const chat = async (...messages: unknown[]) => {
+    const out = sink()
+    await p.handle(req('/v1/chat/completions', { model: 'gpt-6.2-sol', messages }, { session_id: 'c1' }), up.send, out)
+    const b = up.seen[up.seen.length - 1]!.body
+    return { model: b.model, effort: b.reasoning_effort, header: out.headers['x-modelmancer'], newTask: logs[logs.length - 1]!.includes('(new task') }
+  }
+  const u1 = { role: 'user', content: 'fix the typo in the README heading' }
+  const s1 = await chat(u1)
+  expect(s1.newTask).toBe(true)
+  expect(String(s1.model)).toMatch(/^gpt-6/)
+  // A follow-up keeps the task and its model; a tool turn keeps the pick of the request before it.
+  const said = [u1, { role: 'assistant', content: 'Done.' }, { role: 'user', content: 'yes, go ahead' }]
+  const s2 = await chat(...said)
+  expect(s2.newTask).toBe(false)
+  expect(s2.model).toBe(s1.model)
+  const tools = [...said, { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'read_file', arguments: '{"path":"README.md"}' } }] }, { role: 'tool', tool_call_id: 't1', content: '# Titel' }]
+  const s3 = await chat(...tools)
+  expect(s3.newTask).toBe(false)
+  expect([s3.model, s3.effort]).toEqual([s2.model, s2.effort])
+  // New work: a new task; the one before it ends with its three requests.
+  const s4 = await chat(...tools, { role: 'assistant', content: 'Fixed.' }, { role: 'user', content: PROMPT })
+  expect(s4.newTask).toBe(true)
+  expect(receipts.length).toBe(1)
+  expect(receipts[0]!.usage.requests).toBe(3)
+  // Pins: OpenAI's model with Haiku's role, at the effort asked for; m:off leaves the request as the tool sent it.
+  const pin = await chat({ role: 'user', content: PROMPT }, { role: 'assistant', content: 'Looking.' }, { role: 'user', content: 'm:haiku m:low' })
+  expect([pin.model, pin.effort]).toEqual(['gpt-6-luna', 'low'])
+  const off = await chat({ role: 'user', content: PROMPT }, { role: 'assistant', content: 'Looking.' }, { role: 'user', content: 'm:off' })
+  expect([off.model, off.effort, off.header]).toEqual(['gpt-6.2-sol', undefined, undefined])
+  // A Claude conversation gets a Claude model.
+  await p.handle(req('/v1/messages', { model: 'claude-sonnet-5-5', max_tokens: 10, messages: [{ role: 'user', content: PROMPT }] }, { 'x-api-key': SECRET, 'anthropic-version': '2023-06-01' }), up.send, sink())
+  expect(String(up.seen[up.seen.length - 1]!.body.model)).toMatch(/^claude-/)
+})
 
 test('Responses (Codex): model and reasoning.effort rewritten; the key passed on, never logged', async () => {
   const { p, logs, receipts } = proxyWith()

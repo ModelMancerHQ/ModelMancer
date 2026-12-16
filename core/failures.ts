@@ -113,6 +113,36 @@ const COUNTED_ERRORS = /\b[1-9]\d* (?:tests? )?(?:fail|failed|failing|failures?|
 /** After a runner's good last word: the script or task runner around it speaks of a failure. */
 const WRAPPER_TROUBLE = /^(?:error|fatal)\b|(?<![\w./\\-])fail(?:ed|ure)\b(?![\w/\\-]|\.\w| to exit gracefully)|\bexit(?:ed)?\b[^\n]{0,20}\b(?:code|status|with):? [1-9]/im
 
+/** Where a runner's tests begin, by its own last word: what comes between the two may be what the tests print. */
+const TESTS_BEGIN: [word: RegExp, begin: RegExp][] = [
+  [/^Ran /, /^/], // unittest prints no beginning: a test may print a traceback before its dot, so what came before is unclear, never passed
+  [/^=/, /^=+ test session starts =+$/m], // pytest
+  [/^test result/, /^running \d+ tests?$/m], // cargo
+  [/^ok/, /^=== RUN\b/m], // go test -v
+  [/ passing \(/, /^\n {2}\S[^\n]*\n/m], // mocha: the first group's name, set in after an empty line
+]
+/** A runner's, npm's or make's own word that something failed: taken as that, though a test may print such a line too. */
+const TESTS_FAILED = /^[ \t]*--- FAIL\b|^FAIL(?:\t|[ \t]*$)|^test result: FAILED|^test [^\n]{1,300} \.\.\. FAILED[ \t]*$|^[ \t]*[1-9]\d* failing[ \t]*$|^FAILED \(|^(?:FAILED|ERROR) \S+(?:::|\.py\b)|^=+ [^\n]{0,80}\b[1-9]\d* (?:failed|errors?)\b[^\n]{0,80}=+[ \t]*$|^E {3,}\S|^INTERNALERROR>|^Tests:[^\n]{0,80}\b[1-9]\d* failed|^npm (?:ERR!|error)|^g?make(?:\[\d+\])?: \*\*\* |^error: could not compile|^(?:ERROR|FAIL)\b[^\n]{0,40}\bcoverage\b/im
+
+/**
+ * One runner's tests ended well by its own last word, and every sign of a failure stands among what its
+ * tests printed. Those signs may be a log ("exit status 1" in a test of an exit code), so they say nothing.
+ */
+function onlyLogged(rest: string, last: RegExpMatchArray | undefined): boolean {
+  if (!last || TESTS_FAILED.test(rest)) return false
+  const after = rest.slice(last.index! + last[0].length)
+  if (SAYS_FAILED.test(after) || MAYBE_FAILED.test(after) || WRAPPER_TROUBLE.test(after)) return false
+  // Part by part, each up to its runner's good last word: nothing may have failed before its tests began.
+  let from = 0
+  for (const word of [...rest.slice(0, last.index!).matchAll(RUNNER_OK), last]) {
+    const part = rest.slice(from, word.index!)
+    const begin = part.search(TESTS_BEGIN.find(([w]) => w.test(word[0]))?.[1] ?? /$^/)
+    if (SAYS_FAILED.test(begin < 0 ? part : part.slice(0, begin))) return false
+    from = word.index! + word[0].length
+  }
+  return true
+}
+
 /**
  * What a check's own output says: failed (false), passed (true), or nothing clear (null). `alone`: it is
  * one check's output, so words about errors before the runner's last word are its log, not another check's result.
@@ -129,12 +159,12 @@ export function outputVerdict(output: string, alone = true): boolean | null {
     const before = rest.slice(0, last.index!)
     // Only a count of errors can be a log's; a formatter, compiler or build that failed before the tests still failed.
     // With a count of its own, a line that begins with FAIL is a program's word: the runner would have counted it.
-    if (SAYS_FAILED_EXACTLY.test((last === count ? before.replace(/^[ \t]*FAIL(?:ED)?\b[^\n]*/gm, '') : before).replace(COUNTED_ERRORS, ''))) return false
+    if (SAYS_FAILED_EXACTLY.test((last === count ? before.replace(/^[ \t]*FAIL(?:ED)?\b[^\n]*/gm, '') : before).replace(COUNTED_ERRORS, ''))) return alone && onlyLogged(rest, word) ? null : false
     if (MAYBE_FAILED.test(before) || MAYBE_FAILED.test(after) || WRAPPER_TROUBLE.test(after)) return null
     // With several checks in one output, a count of errors may be another one's.
     return alone || !SAYS_FAILED.test(before) ? true : null
   }
-  if (SAYS_FAILED.test(rest)) return false
+  if (SAYS_FAILED.test(rest)) return alone && onlyLogged(rest, word) ? null : false
   if (last && (RUNNER_FAILED.test(rest) || WRAPPER_TROUBLE.test(after))) return null
   return SAYS_PASSED.test(o) || (STEP_PASSED.test(o) && !ANY_TROUBLE.test(o)) ? true : null
 }

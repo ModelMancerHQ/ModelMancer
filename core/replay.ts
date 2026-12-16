@@ -22,7 +22,7 @@ import { type OutcomeSignals } from './learn'
 import { relativePath } from './paths'
 import { effortRank, expectedOutput, requestCost, tierRank } from './planner'
 import type { Size } from './scope'
-import { applied, commandFiles, type Env, initialState, onClear, onCommand, onFileChange, onMainResponse, onPrompt, type State, type Task, type Receipt } from './session'
+import { applied, commandFiles, type Env, initialState, onClear, onCommand, onFileChange, onMainResponse, onPrompt, type State, type Task, type Receipt, withOwn } from './session'
 
 // ---------------------------------------------------------------------------------------------
 // Parsing
@@ -310,7 +310,7 @@ export function replayTasks(log: ParsedLog, setup: ReplaySetup): ReplayTask[] {
         continue
       }
       // What ran is the person's setting for this request, as the live plugin reads it per request.
-      s = { ...s, baseTier: tier, baseEffort: ev.effort }
+      s = withOwn(s, tier, ev.effort, env)
       const a = applied(s, env)
       const pick: ReplayPick = a ? { tier: a.tier, effort: a.effort } : { tier, effort: ev.effort }
       const ran: ReplayPick = { tier, effort: ev.effort }

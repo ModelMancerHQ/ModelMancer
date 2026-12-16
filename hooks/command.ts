@@ -1,18 +1,19 @@
 // The /mancer command.
 
+import type { Override } from '../core/classify'
 import { COMMUNITY_URL, CONSENT_TEXT, countNudge, emptyFeatureCounts, previewText, sharedOutcomes } from '../core/community'
 import { COMMUNITY_DEFAULTS } from '../core/community-defaults'
-import { emptyLearned } from '../core/learn'
+import { emptyLearned, SAY_WHICH_WAY } from '../core/learn'
 import { ratesOf, weeklyRisk } from '../core/ledger'
 import type { Provider, Tier } from '../core/models'
 import { parsePlan, PLAN_NAMES, PLANS, planText } from '../core/plan'
 import { providerOfModel } from '../core/providers'
 import { RELEASE as VERSION } from '../core/release'
-import { accuracyText, exportLearned, fitText, forecastText, learnedText, logText, receiptText, statusText, weekReport, weekStart } from '../core/report'
-import { applied, emptyWatched, fitCheck, forecast, HANDOFF_PROMPT, stretchWanted } from '../core/session'
+import { accuracyText, exportLearned, fitText, forecastText, learnedText, logText, receiptText, statusText, weekReport, weekStart, wrongIssue } from '../core/report'
+import { applied, emptyWatched, feedbackThanks, fitCheck, forecast, HANDOFF_PROMPT, markWrong, type Mode, type State, stretchWanted, type Wrong } from '../core/session'
 import { currentPicks, modelVerdict, tableModels, verdictText } from '../core/verdict'
 import { storedCheckMemory, VERSION_CHECK_KEY, versionText } from '../core/versioncheck'
-import { localDate, localTime, notOneOf, plural, SUPPORT_EMAIL } from '../core/words'
+import { cap, localDate, localTime, notOneOf, plural, SUPPORT_EMAIL } from '../core/words'
 import { type AddonGift, change, type Ctx, env, freshCommunity, log, now, ratesNow, sharing, wantsToShare } from './context'
 import { weeklyForecast } from './learning'
 import { toast, versionCheckOff } from './notices'
@@ -64,7 +65,7 @@ const MANCER_HELP = [
   '',
   'Your usage',
   '  receipt [n]                  the last n finished tasks (3 unless you say, at most 20)',
-  '  week                         this week and last: cost against your own setting, outcomes',
+  '  week [last]                  cost against your own setting, outcomes, where it went; last: all of last week',
   '  fit                          what the current task should cost, and whether your limits allow it',
   '  forecast                     when your limits run out at this pace',
   '  plan [name|unset]            your plan, for limit estimates (pro, max5, max20, team-standard …)',
@@ -74,7 +75,7 @@ const MANCER_HELP = [
   '  learned                      what it has learned on this computer',
   '  verdict [model]              how a model does on your own results',
   '  forget                       clear what it learned (asks first)',
-  '  wrong                        the last m:wrong report, ready to email',
+  '  wrong [too weak|too strong]  the pick for this task was wrong: it learns; alone: a report to email',
   '',
   'Sharing (off until you say yes)',
   '  share                        where it stands; share on, off, preview (exactly what is sent), reset',
@@ -174,12 +175,20 @@ export async function mancerCommand($: any, c: Ctx, e: { args: string }) {
       await save($, c)
       return reply('ModelMancer forgot what it had learned on this computer. It starts again from its built-in picks; receipts, the log and your settings are kept.')
     }
-    case 'wrong':
+    case 'wrong': {
+      // With words: the same as m:wrong and those words.
+      const note = rest.join(' ').slice(0, 300)
+      if (note) {
+        const r = markWrong(c.s, note)
+        c.s = r.state
+        return reply(saidWrong(c, r.wrong))
+      }
       return reply(
         c.lastWrongIssue
           ? `${c.lastWrongIssue}\n\nTo send it: copy the report above into an email to ${SUPPORT_EMAIL}. Nothing is sent by ModelMancer.`
-          : 'No m:wrong report in this session yet. When a pick is wrong, type m:wrong and what would have been right (for example m:wrong opus was needed); ModelMancer learns from it and drafts an anonymous report here.',
+          : 'Was the pick for this task wrong? /mancer wrong too weak or /mancer wrong too strong tells ModelMancer, and it learns from it when the task ends. The same in a message: m:wrong too weak, or what would have been right (m:wrong opus was needed). After that, /mancer wrong shows an anonymous report you can email.',
       )
+    }
     case 'log':
       return reply(logText(c.persisted.log))
     case 'export':
@@ -194,9 +203,11 @@ export async function mancerCommand($: any, c: Ctx, e: { args: string }) {
       void submitHandoff($, c)
       return { text: 'Asked Claude to write a summary of this conversation. Paste it into a new one to continue there.' }
     case 'week': {
-      const start = weekStart(now())
-      const rework = c.persisted.lessons.filter((l) => l.rework && l.endedAt >= start).length
-      const week = weekReport(c.persisted.receipts, c.persisted.learned, now(), { rework })
+      const v = rest[0]?.toLowerCase()
+      if (v !== undefined && v !== 'last') return reply(notOneOf(rest[0]!, 'a week', ['last'], 'Use /mancer week, or /mancer week last for all of last week.'))
+      const [start, end] = v ? [weekStart(now(), 1), weekStart(now())] : [weekStart(now()), Infinity]
+      const rework = c.persisted.lessons.filter((l) => l.rework && l.endedAt >= start && l.endedAt < end).length
+      const week = weekReport(c.persisted.receipts, c.persisted.learned, now(), { rework, ...(v ? { last: true } : {}) })
       return reply(c.addonGave.length ? `${week}\nAll your machines, with ModelMancer Pro: /pro week.` : week)
     }
     case 'reading': {
@@ -301,6 +312,34 @@ export async function mancerCommand($: any, c: Ctx, e: { args: string }) {
     default:
       return reply(notOneOf(words[0]!, 'a /mancer command', MANCER_COMMANDS, '/mancer help lists them all.'))
   }
+}
+
+/**
+ * The person said the pick was wrong (m:wrong, /mancer wrong …): the log line and the report to send,
+ * and the words that answer. The note is the person's own text: it goes into the report shown to them,
+ * never into storage. `about`: the state with the task it is about, where the same message began a new one.
+ */
+export function saidWrong(c: Ctx, w: Wrong, about: State = c.s): string {
+  if (!about.task) return 'ModelMancer: there is no task yet whose pick could be wrong.'
+  log(c, 'wrong', w.why === 'too-weak' ? 'pick too weak' : w.why === 'too-costly' ? 'pick too strong' : 'no direction given')
+  c.lastWrongIssue = wrongIssue(about, w.note, VERSION)
+  c.dirty = true
+  const report = '/mancer wrong shows an anonymous report you can email.'
+  if (w.why) return `${feedbackThanks('down', w.why)} ${report}`
+  if (c.s.mode !== 'on') return `ModelMancer: thanks, noted. It ${c.s.mode === 'off' ? 'is off' : 'only watches'} here, so its pick did not run and there is nothing to learn from. ${report}`
+  return `ModelMancer: thanks, noted. ${SAY_WHICH_WAY} ${report}`
+}
+
+/** What a message of m: words alone set, where no note says it: the model, the effort, or the choice handed back. */
+export function pinsSaid(overrides: readonly Override[], mode: Mode): string[] {
+  const last = (kind: 'tier' | 'effort' | 'auto') => overrides.map((o) => o.kind).lastIndexOf(kind)
+  const auto = last('auto')
+  const tier = overrides.findLast((o) => o.kind === 'tier')
+  const effort = overrides.findLast((o) => o.kind === 'effort')
+  const set = [...(tier && last('tier') > auto ? [cap(tier.tier)] : []), ...(effort && last('effort') > auto ? [`${effort.effort} effort`] : [])]
+  if ((set.length || auto >= 0) && mode !== 'on') return [`ModelMancer ${mode === 'off' ? 'is off' : 'only watches'}, so Claude Code's own model and effort stay. /mancer on lets it set them.`]
+  if (set.length) return [`ModelMancer: ${set.join(', ')} from your next message on, until m:auto.`]
+  return auto >= 0 ? ['ModelMancer: it chooses the model and effort again.'] : []
 }
 
 /** Not awaited by the command: Claude starts once it has answered. */

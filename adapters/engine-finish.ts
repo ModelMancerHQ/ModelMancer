@@ -7,7 +7,9 @@ import { type Effort, MODEL_GENERATION } from '../core/models'
 import { type OutcomeKind, type ProviderId, providerModel, requestUsd } from '../core/providers'
 import { comparedAs, learnWeight, type Receipt, receiptMarks, teaches } from '../core/session'
 import { categoryOf } from './engine-pick'
-import type { AdapterTool, Finished, Settings, TurnPick } from './engine-state'
+import type { AdapterTool, Conversation, Finished, Settings, TurnPick } from './engine-state'
+import { watchFinished, type WatchMemory } from './engine-watch'
+import { learnRework, takeRework, type WorkRef, workRef } from './engine-work'
 
 /** A receipt in the plugin's shape, tagged with the tool and the provider. */
 export type AdapterReceipt = Receipt & { tool: AdapterTool; provider: ProviderId; model: string; /** Usage estimated from the text (Gemini CLI), not counted by the provider. */ estimated?: true }
@@ -84,7 +86,7 @@ export function finishedRecords(f: Finished, st: Settings, endedAt: number): { r
   const outcome: OutcomeKind | null = kind ?? (t.escalations > 0 ? 'escalation' : null)
   const effort = providerModel(p.provider, p.model)?.efforts.includes(p.effort) ? p.effort : null
   // As in the plugin (core/session.ts teaches): a short turn teaches only when it went badly.
-  const record: OutcomeRecord | null = outcome && effort && t.usage.requests > 0 && (!short || outcome !== 'success') ? { v: 1, at: endedAt, tool: st.tool, provider: p.provider, model: p.model, effort, category, outcome } : null
+  const record: OutcomeRecord | null = outcome && effort && t.usage.requests > 0 && (!short || outcome !== 'success' || t.signals.feedbackWhy === 'too-costly') ? { v: 1, at: endedAt, tool: st.tool, provider: p.provider, model: p.model, effort, category, outcome } : null
   return { receipt, record }
 }
 
@@ -141,4 +143,105 @@ export function learnRanges(receipt: AdapterReceipt | null, ranges: RangeCals): 
   const withUsd = receipt.predictedUsd ? learnRange(ranges, 'usd', receipt.category, receipt.size, receipt.predictedUsd, taskCost(receipt)) : ranges
   const next = receipt.predictedRequests ? learnRange(withUsd, 'requests', receipt.category, receipt.size, receipt.predictedRequests, receipt.usage.requests) : withUsd
   return next === ranges ? null : next
+}
+
+/**
+ * Where a tool keeps what a task leaves when it ends (its receipts, outcome records, learned starts and
+ * so on). An absent one is not kept by that tool. The tool binds the provider (the cost ranges are per
+ * provider) and the time.
+ */
+export interface TaskSinks {
+  now(): number
+  receipt(r: AdapterReceipt): void
+  record?(r: OutcomeRecord): void
+  /** Observe mode's watched tasks (engine-watch.ts), a change applied to them read fresh. */
+  watch?(f: (m: WatchMemory) => WatchMemory | null): void
+  /** Claude picks' learned start shifts, a change applied to them read fresh. */
+  learned?(f: (l: Learned) => Learned | null): void
+  /** This provider's cost ranges, a change applied to them read fresh. */
+  ranges?(f: (r: RangeCals) => RangeCals | null): void
+  lesson?(l: Lesson): void
+  addRecent?(ref: WorkRef): void
+  dropRecent?(ref: WorkRef): void
+  /** The rework note, where the tool shows its notes. */
+  note?(line: string): void
+  // What differs between the tools on purpose:
+  /** Fields the tool adds to each receipt. The proxy: the Claude provider it called, and billing per token (an API key). */
+  receiptFields?(r: AdapterReceipt): AdapterReceipt
+  /**
+   * Called after the learned starts, the ranges or the recent tasks were handed a change. OpenCode keeps
+   * them in memory for a minute and reads them again at its next pick; the proxy and Gemini CLI read them
+   * fresh every time.
+   */
+  changed?(): void
+}
+
+/**
+ * Everything a finished task leaves, the same in every tool that is not Claude Code: its receipt, then,
+ * on mode only, its outcome record, what its start and the cost ranges learn, its lesson for Pro's
+ * learner and its files for noticing rework (each where the tool keeps one); in observe mode, the
+ * watched tasks. Gemini CLI keeps no learned starts, ranges or lessons (its usage is estimated from the
+ * text, so learnRanges would skip it anyway, and its picks are never Claude's). A write that fails
+ * skips the rest and goes to the caller: the proxy and OpenCode say they could not write a receipt and
+ * keep running; Gemini CLI's hook answers nothing for that run.
+ */
+export function settleFinished(f: Finished | null, st: Settings, to: TaskSinks): void {
+  if (!f) return
+  const { receipt, record } = finishedRecords(f, st, to.now())
+    // Observing, or in a conversation that stepped back to observing (engine-pick.ts onAnswered, which
+    // only the proxy can call: it alone sees which model answered), the tool's own model ran: the
+    // receipt says so, and nothing is taught about the pick.
+  const on = st.mode === 'on' && !f.task.observed
+  if (receipt) {
+    const r = to.receiptFields ? to.receiptFields(receipt) : receipt
+    to.receipt(on ? r : ({ ...r, observe: true } as AdapterReceipt))
+  }
+  if (record && on) to.record?.(record)
+  // Observe: the pick against the model the tool asked for, counted for the nudge as in Claude Code.
+  if (st.mode === 'observe' && to.watch) to.watch((m) => {
+    const watched = watchFinished(m.watched, f, st)
+    return watched === m.watched ? null : { ...m, watched }
+  })
+  // A Claude pick: its start learns as in Claude Code.
+  if (on && to.learned) {
+    to.learned((l) => learnFinished(f, receipt, st, l, to.now()))
+    to.changed?.()
+  }
+  // The cost ranges learn how the estimate compared with what the task used, as Claude Code's do.
+  if (on && to.ranges) {
+    to.ranges((r) => learnRanges(receipt, r))
+    to.changed?.()
+  }
+  // A Claude task's lesson, for ModelMancer Pro's learner (lessons.jsonl), as in Claude Code.
+  const lesson = on && to.lesson ? lessonFor(f, receipt, st) : null
+  if (lesson) to.lesson!(lesson)
+  // Its files, to notice when they need fixing again (rework), as Claude Code keeps its recent tasks.
+  const ref = on ? workRef(f, st, to.now()) : null
+  if (ref && to.addRecent) {
+    to.addRecent(ref)
+    to.changed?.()
+  }
+}
+
+/**
+ * A finished task found to need fixing again (engine-work.ts takeRework): counted once, as a failure
+ * for its model and kind of work, a bad outcome for a Claude start and a late lesson for Pro's learner,
+ * each where the tool keeps one; then it is no longer a recent task, and the tool says so. Returns the
+ * conversation with the rework taken.
+ */
+export function settleRework(c: Conversation, to: Omit<TaskSinks, 'receipt'>): Conversation {
+  const rw = takeRework(c, to.now())
+  if (!rw.rework) return c
+  try {
+    if (rw.record) to.record?.(rw.record)
+    if (rw.lesson) to.lesson?.(rw.lesson)
+    const ref = rw.rework
+    to.learned?.((l) => learnRework(ref, l, to.now()))
+    to.dropRecent?.(ref)
+    if (rw.note) to.note?.(rw.note)
+    to.changed?.()
+  } catch {
+    // at worst it is not counted
+  }
+  return rw.conversation
 }

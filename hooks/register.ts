@@ -7,7 +7,7 @@ import { adviceReview } from '../core/advice'
 import { agentCategory, parseOverrides } from '../core/classify'
 import { codebaseOf } from '../core/codebase'
 import { checkBrief, DELEGATION_POLICY, RESULT_FOOTER } from '../core/delegation'
-import { learnVocab, REASON_LABEL, REASON_SHORT, REASONS_FOR, wrongDirection } from '../core/learn'
+import { learnVocab, REASON_LABEL, REASON_SHORT, REASONS_FOR } from '../core/learn'
 import { costScaleOf } from '../core/ledger'
 import { helperNotice } from '../core/handback'
 import { type Effort, effortPerMessage, providerFrom, type Tier, tierOf } from '../core/models'
@@ -15,11 +15,11 @@ import { parseTeamRules, relativePath } from '../core/paths'
 import { learnOutput, tierRank } from '../core/planner'
 import { policyFloors } from '../core/policy'
 import { RELEASE as VERSION } from '../core/release'
-import { fitText, wrongIssue } from '../core/report'
+import { fitText } from '../core/report'
 import { diffId, needsReview, reviewRequest } from '../core/review'
 import { areaTerms } from '../core/scope'
-import { appHandoff, applied, commandFiles, contextAdvice, feedbackThanks, fitCheck, fitUpdate, freshNudge, levelOf, noteLift, noteRan, noteStartFit, nudgeAfterTask, onAgentSpawn, onClear, onCommand, onCopy, onFileChange, onHelperId, onHelperReport, onHelperStart, onHelperUsage, onMainResponse, onMainTool, onPlanTool, onPrompt, onReviewHeld, recordQuota, withCacheInfo, withImporters } from '../core/session'
-import { mancerCommand } from './command'
+import { appHandoff, applied, commandFiles, contextAdvice, feedbackThanks, fitCheck, fitUpdate, freshNudge, levelOf, noteLift, noteRan, noteStartFit, nudgeAfterTask, onAgentSpawn, onClear, onCommand, onCopy, onFileChange, onHelperId, onHelperReport, onHelperStart, onHelperUsage, onMainResponse, onMainTool, onPlanTool, onPrompt, onReviewHeld, recordQuota, withCacheInfo, withImporters, withOwn } from '../core/session'
+import { mancerCommand, pinsSaid, saidWrong } from './command'
 import { available, change, type Ctx, env, live, log, MAX_ERRORS, modelId, newCtx, now, optionsNote, optionsOf, safe } from './context'
 import { agentModel, helperStep, POLICY_ID, policyFallback, sentRender } from './helpers'
 import { checkCost, importers, learnRework, logReading, logSpend, recordFinished, settleCommits, trackedFiles } from './learning'
@@ -28,7 +28,7 @@ import { mancerNoun } from './noun'
 import { AUTOMATIC, FROM_PERSON, noteUnsure, readRowDue, secondOpinion } from './reading'
 import { bandAfterPrompt, bandPress, bandWanted, compacted, maybeObserveNudge, modeChosen, readRow, shareDue, shareRow, shortenRow, turnOnRow } from './rows'
 import { communityUpload, syncInstall } from './sharing'
-import { fromStored, pinModel, readStore, save } from './stored'
+import { fromStored, pinModel, readStore, save, saveFailed } from './stored'
 export { mancerNoun } from './noun'
 export { keepMode, modeReply } from './rows'
 
@@ -80,6 +80,15 @@ async function afterTool($: any, c: Ctx, e: any, r0: any, command?: string, said
 }
 
 /** The Agent tool answered that the helper started, not what it found. */
+/**
+ * The person's own model, asked before a prompt is read: the first request, which also tells the
+ * effort, comes only after the task was planned. A model ModelMancer does not know changes nothing.
+ */
+async function ownModel($: any, c: Ctx): Promise<void> {
+  const own = tierOf(await $.session.model().catch(() => null))
+  if (own) c.s = withOwn(c.s, own, c.s.baseTier === own ? c.s.baseEffort : null, env(c))
+}
+
 const launched = (r: any, text: string): boolean => /^(async|remote)_launched$/.test(String(r.output?.status ?? r.data?.status ?? '')) || /^\s*(Async|Remote) agent launched/i.test(text)
 
 /** A notice that a helper is done: its report is checked, and what is missing goes beside it. */
@@ -204,11 +213,17 @@ export const register: Register = (on, options) => {
       const said = e.origin?.kind === 'task-notification' && c.s.mode !== 'off' ? await safe($, c, 'helper report', [] as string[], () => reported($, c, String(e.text ?? ''))) : []
       return next(said.length ? ({ ...e, context: [...((e as any).context ?? []), ...said] } as any) : e)
     }
+    let alone: string | null = null
     const result = await safe($, c, 'prompt', null, async () => {
+      await ownModel($, c)
+      const before = c.s
       const r = onPrompt(c.s, e.text, env(c))
       c.s = r.state
       bandAfterPrompt(c)
-      modeChosen(c, parseOverrides(e.text).overrides.map((o) => o.kind))
+      const { overrides } = parseOverrides(e.text)
+      modeChosen(c, overrides.map((o) => o.kind))
+      // Nothing but m: words: the message ends here, and what they did is said as its answer (an image is sent on).
+      if (overrides.length && !r.text.trim() && !e.attachments?.length) alone = [...(r.wrong ? [`${saidWrong(c, r.wrong)} (Not sent to Claude.)`] : []), ...r.notes, ...pinsSaid(overrides, c.s.mode)].join('\n') || 'ModelMancer: noted.'
       if (r.kind === 'new-task') {
         // Only what the person sent: not another session's, a channel's, a schedule's or a plugin's message.
         if (FROM_PERSON.includes(e.origin?.kind)) {
@@ -224,17 +239,9 @@ export const register: Register = (on, options) => {
         const text = c.s.task.text
         if (diff !== 0) change(c, (p) => ({ ...p, learned: learnVocab(p.learned, text, diff > 0 ? 1 : -1) }))
       }
-      if (r.wrong) {
-        const direction = wrongDirection(r.wrong.note)
-        const text = c.s.task?.text
-        if (text && direction) change(c, (p) => ({ ...p, learned: learnVocab(p.learned, text, direction) }))
-        // The note is the person's own text: it goes into the report shown to them, never into storage.
-        log(c, 'wrong', direction === 1 ? 'pick too weak' : direction === -1 ? 'pick too strong' : 'no direction given')
-        c.lastWrongIssue = wrongIssue(c.s, r.wrong.note, VERSION)
-        toast($, c, `ModelMancer: thanks, noted${direction ? ' and learned' : ''}. /mancer wrong shows a ready-to-file anonymous report.`)
-      }
+      if (r.wrong && alone === null) toast($, c, saidWrong(c, r.wrong, r.kind === 'new-task' ? before : c.s))
       // A mode change is important: it says what ModelMancer does from now on.
-      for (const n of r.notes) toast($, c, n, n.startsWith('ModelMancer is '))
+      if (alone === null) for (const n of r.notes) toast($, c, n, n.startsWith('ModelMancer is '))
       if (r.split) log(c, 'split', c.s.mode === 'on' ? `suggested ${r.split.line}` : `would suggest ${r.split.line}`)
       if (r.kind === 'new-task') {
         const f = fitCheck(c.s, c.persisted.fit, env(c))
@@ -269,7 +276,7 @@ export const register: Register = (on, options) => {
       return r
     })
     if (!result) return next(e)
-    if (!result.text.trim()) return { drop: true } as any
+    if (alone !== null) return { drop: alone }
     // Context reaches the model only when it is attached on the way down: a block added to what
     // next(e) answered arrives after the prompt entered and is not sent.
     const handoff = result.kind === 'new-task' ? appHandoff(c.s.task) : null
@@ -312,7 +319,9 @@ export const register: Register = (on, options) => {
           show($, c)
         }
         if (own) {
-          c.s = { ...c.s, otherModel: null, baseTier: own, baseEffort: typeof e.effort === 'string' ? e.effort : null }
+          const planned = c.s.task?.choice
+          c.s = withOwn({ ...c.s, otherModel: null }, own, typeof e.effort === 'string' ? (e.effort as Effort) : null, env(c))
+          if (c.s.task?.fitAtStart && c.s.task.choice !== planned) c.s = noteStartFit(c.s, fitCheck(c.s, c.persisted.fit, env(c)))
           const a = applied(c.s, env(c))
           if (a && c.s.mode === 'on') {
             const ran = { tier: a.tier, effort: typeof e.effort === 'number' ? ('max' as const) : c.held ?? a.effort }
@@ -568,7 +577,8 @@ export const register: Register = (on, options) => {
       })
     }
     const r = await next(e)
-    await save($, c).catch(() => {})
+    // A save says its own failures (stored.ts saveNow); anything that gets past it is said here, once.
+    await save($, c).catch((err) => saveFailed(c, String((err as Error)?.message ?? err)))
     return r
   })
 }

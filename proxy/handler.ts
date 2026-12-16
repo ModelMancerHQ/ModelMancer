@@ -20,7 +20,7 @@ import { opinionAsk, type OpinionAsk } from '../adapters/engine'
 import { opinionReply, opinionRequest } from '../adapters/opinion'
 import { type Opinion, parseOpinion } from '../core/second'
 import { helperPick, onHelper } from '../adapters/engine'
-import { answeredModel, type Conversation, estimateText, finishedRecords, finishOpen, learnFinished, learningOf, learnRanges, learnRework, lessonFor, type Finished, newConversation, noteAsked, notesFor, onAnswered, onCommand, onFileChanged, onMainTool, onPlanList, onUsage, onUserText, type OutcomeRecord, type Settings, takeRework, type TurnPick, workRef, type WorkRef } from '../adapters/engine'
+import { type AdapterReceipt, answeredModel, type Conversation, estimateText, type Finished, finishOpen, learningOf, newConversation, noteAsked, notesFor, onAnswered, onCommand, onFileChanged, onMainTool, onPlanList, onUsage, onUserText, type OutcomeRecord, type Settings, settleFinished, settleRework, type TurnPick, type WorkRef } from '../adapters/engine'
 import { type ToolEvent, toolEventsOf } from './tools'
 import { effortIn, type Family, familyOf, firstUserText, geminiModelOf, geminiPathWith, lastUserText, logLine, modelFromJson, rewriteBody, SENTINEL, shapeOf, type Tokens, UsageTap, usageFromJson } from './rewrite'
 
@@ -360,23 +360,19 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
     try {
       const ran = ranOnPicks.get(key)
       const st = settingsFor(f.task.pick.provider, ran?.task === f.task.id ? (ran.all ? 'on' : 'observe') : o.mode)
-      const { receipt, record } = finishedRecords(f, st, now())
-      // In observe mode, or in a conversation that stepped back to observing, the tool's own model ran.
-      const on = st.mode === 'on' && !f.task.observed
-      // Tools behind the proxy call the API with their own key: billed per token.
-      if (receipt) hooks.onReceipt({ ...receipt, provider: receipt.provider === 'anthropic' ? claudeProvider : receipt.provider, billing: 'api', ...(on ? {} : { observe: true }) } as Receipt)
-      // Then nothing is taught about the pick.
-      if (record && on) hooks.onRecord?.(record)
-      // A Claude pick: its start learns as in Claude Code.
-      if (on && hooks.updateLearned) hooks.updateLearned((l) => learnFinished(f, receipt, st, l, now()))
-      // The cost ranges learn how the estimate compared with what the task used, as Claude Code's do.
-      if (on && hooks.updateRanges) hooks.updateRanges(f.task.pick.provider, (r) => learnRanges(receipt, r))
-      // A Claude task's lesson, for ModelMancer Pro's learner (lessons.jsonl), as in Claude Code.
-      const lesson = on && hooks.onLesson ? lessonFor(f, receipt, st) : null
-      if (lesson) hooks.onLesson!(lesson)
-      // Its files, to notice when they need fixing again (rework), as Claude Code keeps its recent tasks.
-      const ref = on ? workRef(f, st, now()) : null
-      if (ref) hooks.addRecent?.(ref)
+      const provider = f.task.pick.provider
+      // The same writes as OpenCode and Gemini CLI (engine-finish.ts settleFinished).
+      settleFinished(f, st, {
+        now,
+        // Tools behind the proxy call the API with their own key: billed per token.
+        receiptFields: (r) => ({ ...r, provider: r.provider === 'anthropic' ? claudeProvider : r.provider, billing: 'api' }) as AdapterReceipt,
+        receipt: hooks.onReceipt,
+        record: hooks.onRecord,
+        learned: hooks.updateLearned,
+        ranges: hooks.updateRanges && ((fn) => hooks.updateRanges!(provider, fn)),
+        lesson: hooks.onLesson,
+        addRecent: hooks.addRecent,
+      })
     } catch {
       hooks.log('modelmancer proxy: could not write a receipt')
     }
@@ -422,21 +418,8 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
       else if (e.kind === 'plan' && !e.failed) c = onPlanList(c, e.plan, st, at)
       else if (e.kind === 'file' && !e.failed) for (const f of e.files!) c = onFileChanged(c, f, o.cwd, st, at)
       if (main) c = onMainTool(c, { readOnly: e.readOnly, chars: e.chars, ...(e.kind === 'shell' ? { command: e.command } : {}) }, st, at)
-      // A finished task whose files needed fixing again: counted once (engine.ts takeRework), as in Claude Code.
-      const rw = takeRework(c, at)
-      if (rw.rework) {
-        c = rw.conversation
-        try {
-          if (rw.record) hooks.onRecord?.(rw.record)
-          if (rw.lesson) hooks.onLesson?.(rw.lesson)
-          const ref = rw.rework
-          hooks.updateLearned?.((l) => learnRework(ref, l, at))
-          hooks.dropRecent?.(ref)
-          if (rw.note) hooks.log(rw.note)
-        } catch {
-          // at worst it is not counted
-        }
-      }
+      // A finished task whose files needed fixing again: counted once (engine-finish.ts settleRework), as in Claude Code.
+      c = settleRework(c, { now: () => at, record: hooks.onRecord, lesson: hooks.onLesson, learned: hooks.updateLearned, dropRecent: hooks.dropRecent, note: hooks.log })
     }
     conversations.set(key, c)
   }
@@ -531,7 +514,7 @@ export function createProxy(o: ProxyOptions, repo: RepoFacts, hooks: { log: (lin
         const r = { ...r0, conversation: noteAsked(r0.conversation, requested, effortIn(shape, parsed)) }
         finish(r.finished, key)
         if (r.nudge) hooks.keepFreshNudge?.(r.nudge)
-        // A correction of a Claude pick (a pin mid-task, m:wrong) teaches the vocabulary, as in Claude Code.
+        // A correction of a Claude pick (a pin mid-task) teaches the vocabulary, as in Claude Code.
         if (r.teach && mode === 'on' && hooks.updateLearned) {
           const t = r.teach
           hooks.updateLearned((l) => learnVocabFrom(l, t.features, t.direction))

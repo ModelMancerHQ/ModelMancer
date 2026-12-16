@@ -64,6 +64,59 @@ test('/mancer wrong says where a report goes; on, off and observe say what chang
   expect(await mancer($, 'on')).toContain('that stays until m:auto')
 })
 
+test('/mancer wrong too weak is the verdict on the task, as m:wrong is; a note with no direction is asked for one', async ($, on) => {
+  const w = engine(on)
+  await start($)
+  expect(await mancer($, 'wrong too weak')).toBe('ModelMancer: there is no task yet whose pick could be wrong.')
+  await $.prompt.submit({ text: 'add a retry to the http client in src/http.ts', origin: { kind: 'human' } } as any)
+  // Watching: its pick did not run.
+  expect(await mancer($, 'wrong too weak')).toContain('It only watches here')
+  await mancer($, 'on')
+  expect(await mancer($, 'wrong too weak')).toContain('It will start this kind of work at a stronger level sooner. /mancer wrong shows')
+  expect(await mancer($, 'wrong')).toContain('what would have been right / note: too weak')
+  expect(await mancer($, 'wrong hmm')).toContain('m:wrong too weak, or m:wrong too strong')
+  // The task ends with the verdict in its receipt: the latest word counts.
+  const page = 'write a new page that lists all invoices of a customer'
+  await $.prompt.submit({ text: page, origin: { kind: 'human' } } as any)
+  expect(await mancer($, 'receipt')).toContain('Task 1 · coding')
+  expect(await mancer($, 'receipt')).toContain('went badly')
+  const r: any = await $.prompt.submit({ text: 'm:wrong overkill', origin: { kind: 'human' } } as any)
+  expect(r.drop).toContain('It will try a cheaper start for this kind of work sooner.')
+  expect(w.toasts.join()).not.toContain('cheaper start')
+  // What stands below the note is a message of its own: it is sent, and the verdict is about the task before.
+  const next: any = await $.prompt.submit({ text: 'm:wrong too weak\n\nwrite the data migration that splits the address column', origin: { kind: 'human' } } as any)
+  expect(next.text).toBe('write the data migration that splits the address column')
+  expect(w.toasts.join()).toContain('stronger level sooner')
+  expect(await mancer($, 'receipt')).toContain('Task 2')
+  expect(await mancer($, 'receipt')).toContain('went badly')
+})
+
+test('a message of m: words alone is not sent to Claude: what they did is its answer', async ($, on) => {
+  engine(on)
+  await start($)
+  const say = async (text: string, more: object = {}): Promise<any> => $.prompt.submit({ text, origin: { kind: 'human' }, ...more } as any)
+  // Watching (the default) or off: it sets nothing, and says so.
+  expect((await say('m:opus')).drop).toContain('ModelMancer only watches')
+  await mancer($, 'off')
+  expect((await say('m:opus')).drop).toContain('ModelMancer is off')
+  await mancer($, 'on')
+  expect((await say('m:opus')).drop).toBe('ModelMancer: Opus from your next message on, until m:auto.')
+  expect((await say('m:sonnet m:high')).drop).toBe('ModelMancer: Sonnet, high effort from your next message on, until m:auto.')
+  expect((await say('m:auto')).drop).toBe('ModelMancer: it chooses the model and effort again.')
+  expect((await say('m:observe')).drop).toContain('ModelMancer is watching for this session')
+  expect((await say('m:good')).drop).toBe('ModelMancer: there is no task yet to rate.')
+  // With words after it, and an empty message (an image alone): sent on.
+  expect((await say('m:opus add a retry to the http client')).text).toBe('add a retry to the http client')
+  expect((await say('')).drop).toBeUndefined()
+})
+
+test('/mancer week last is last week; another word is named', async ($, on) => {
+  engine(on)
+  await start($)
+  expect(await mancer($, 'week last')).toContain('No finished tasks last week.')
+  expect(await mancer($, 'week lsat')).toBe('"lsat" is not a week. Did you mean last? Use /mancer week, or /mancer week last for all of last week.')
+})
+
 test('the first session on a computer gets the welcome once; later sessions do not', async ($, on) => {
   const w = engine(on)
   let stored: any

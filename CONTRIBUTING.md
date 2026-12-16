@@ -52,7 +52,7 @@ engine (`core/`) and the adapter (`hooks/`).
 
 ## Reporting a wrong pick
 
-Type `m:wrong <what would have been right>` in Claude Code. `/mancer wrong` then shows an anonymous
+Type `m:wrong too weak`, `m:wrong too strong` or what would have been right in Claude Code. `/mancer wrong` then shows an anonymous
 report (no prompt text, code or paths) that you can paste into a
 [wrong-pick issue](https://github.com/ModelMancerHQ/ModelMancer/issues/new?template=wrong_pick.yml).
 

@@ -56,7 +56,8 @@ flowchart LR
 
 - **Rules, not a model.** Classification is fast, local and deterministic. Optionally
   a [small model reads each new task](#settings) too. That is off until you say yes.
-- **Quality first.** Never goes below your own model in the main conversation. Effort changes per
+- **Quality first.** Never goes below your own model in the main conversation, nor below your own effort on it when
+  that is high or more. Effort changes per
   message. Models change mostly at task boundaries, so the prompt cache survives. Within a task, a
   switch happens only for a reason (an escalation or a risky file), and at most once.
 - **Fails open.** Any internal error falls back to Claude Code's normal behaviour. After repeated
@@ -132,7 +133,7 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 | **Shorten long conversations** | Every request rereads the whole conversation. After a task in a long one (150k tokens or more when the task was unrelated to the one before, 180k otherwise), a row above the prompt offers **Shorten it**: one press keeps a summary of the goal, what is done, decisions and next steps. It asks at most once an hour and goes quiet for a week after you pass it over three times in a row. |
 | **👍/👎** | After a task that changed files, a small row above the prompt asks how it went, with an optional fixed reason (quality too low, cost more than needed, misunderstood, broke something). It never shows while Claude works, disappears at your next message, and asks less often when you pass it over. You can also type `m:good` or `m:bad`, with a reason if you like. "Cost more than needed" teaches it to go cheaper, "quality too low" to go higher. |
 | **Asks once to switch on** | In observe mode, after 10 tasks where its pick would have differed from your setting, a row above the prompt says for how many it would have picked a lighter setting or more care, with **Turn on** and **Keep watching**. Shown only while Claude is not working; at most once a day and three times in all; never after you choose observe or off yourself. |
-| **Weekly report** | `/mancer week`: this week and last on this machine. What tasks cost against your own setting, where more care was chosen, what fixing earlier cheaper work cost (taken off the saving), how tasks went, where tokens went, and one tip. On the first session of a week, a one-line summary of last week. ModelMancer Pro adds every machine, six months of trends and CSV. |
+| **Weekly report** | `/mancer week`: this week and last on this machine. What tasks cost against your own setting, where more care was chosen, what fixing earlier cheaper work cost (taken off the saving), how tasks went, which kinds of work needed more than they started with, what cost the most, where tokens went, and one tip. `/mancer week last` is all of last week, and the first session of a week starts with one line of it. ModelMancer Pro adds every machine, six months of trends and CSV. |
 | **Fit check and forecast** | *"This task should need about 4–7% of your weekly limit; you have 9% left."* Predicts the work, not the prompt: task size from your words, the repository and Claude's own plan; cost per turn including context size. Blends in what your most similar finished tasks cost once you have a few. Your share of the limit is measured across all your sessions on the computer, so parallel windows don't inflate it, and the ranges recalibrate after every task (`/mancer fit` shows how the last 30 did). Corrects itself as the task runs, warns once if a task outgrows its estimate, and forecasts when your limit runs out. After a week of readings, `/mancer forecast` also gives the risk of that in percent. |
 | **Status line** | `this request: Opus high · data migration`: what this request runs on, and up to two reasons. Claude Code labels the line with the plugin name, and its own model picker beside it keeps showing your setting, which ModelMancer does not change. When the pick is the same as your setting the line reads `this request: Opus medium, your setting`; the desktop app shortens the line, so there it begins with the model; in observe mode, `would use Opus high`. Between messages in a long conversation it adds until when the prompt cache holds, `· cache until 14:32` (`statusCache`). Optionally adds the task's estimated cost, `· task ~$0.40` (`statusCost`). |
 | **Receipts** | `/mancer receipt` shows what each task cost, which model it used and why. Turns under 8 requests are marked short and not learned from. |
@@ -152,7 +153,7 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 | `m:low` `m:medium` `m:high` `m:xhigh` `m:max` | Pin an effort level until `m:auto` |
 | `m:auto` | Clear pins |
 | `m:on` `m:observe` `m:off` | Change the mode for this session |
-| `m:wrong <note>` | Tell ModelMancer it picked badly: it learns, and drafts an anonymous report you can file |
+| `m:wrong too weak`, `m:wrong too strong` | The pick for this task was wrong: it starts such work stronger or cheaper sooner, and drafts an anonymous report you can send. Your own words work too (`m:wrong opus was needed`) |
 | `m:good` · `m:bad [reason]` | Rate the current task. Reasons: `too weak`, `cost too much`, `misunderstood`, `broke something` (for 👎); `quality`, `value` (for 👍) |
 
 **`/mancer`** (`/mancer help` lists them all; a mistyped word gets the likely command):
@@ -170,7 +171,7 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 | `plan [plan\|unset]` | Your subscription plan (`pro`, `max5`, `max20`, `team-standard`, `team-premium`, `enterprise`, `api`). Claude Code does not tell plugins your plan or seat; your own limit rate is measured whatever the plan, and until it is, a release's pooled rate for your plan is the starting point |
 | `learned` · `forget` · `export` | What it has learned; reset it (`forget` says what it clears, `forget yes` does it); export it as JSON |
 | `log` | The decision log (numbers and labels, never prompt text) |
-| `wrong` | The anonymous report drafted by your last `m:wrong`, ready to email to hello@modelmancer.dev |
+| `wrong [too weak\|too strong]` | The same as `m:wrong`, for the task you are on. Alone: the anonymous report it drafted, ready to email to hello@modelmancer.dev |
 | `share [on\|off\|preview\|reset]` | Community learning: where it stands, with the full wording when you have not answered; yes, no, the exact data (`preview`), a new install id |
 | `help` | Every command, one line each, grouped |
 | `handoff` | Claude writes a summary to continue from in a new conversation |
@@ -386,7 +387,7 @@ are enough results. With an add-on such as ModelMancer Pro, its verdict follows 
 <model id> vs <model id>` names the model to compare with).
 
 `modelmancer week` gives Claude Code's weekly report for OpenCode, Gemini CLI and the proxy, from
-their receipts on this computer (`--tool` for one of them); `modelmancer receipt [<n>]` shows their
+their receipts on this computer (`week last` for all of last week, `--tool` for one of them); `modelmancer receipt [<n>]` shows their
 last finished tasks, as `/mancer receipt` does (`--tool route` for `modelmancer route`'s picks). Once
 a week each tool also gives the short note about last week at its first session. The cost "on your
 own setting" is the same task priced on the model the tool itself asked for. Gemini CLI's hooks see
@@ -458,7 +459,7 @@ say yes: at most 60 small calls per session, one for each new task.
 **Will it pick a weaker model than mine?** Not in the main conversation. Helper agents doing
 read-only work (searching, summarizing) may use a smaller model, unless you set their model yourself.
 
-**What if I disagree with a pick?** Override it inline (`m:opus`), or say `m:wrong` so it learns.
+**What if I disagree with a pick?** Override it inline (`m:opus`), or say `m:wrong too weak` (or `too strong`) so it learns.
 
 **Does it work in headless runs (`claude -p`)?** Yes. It stays conservative there: it never spends
 Fable credits or picks `max` by itself (only when the prompt asks for it, such as "ultrathink"),

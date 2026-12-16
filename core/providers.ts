@@ -46,7 +46,7 @@
 
 import { type Codebase, type OutcomeTool, parseCodebase, sliceKey, toolOf, validSliceKey } from './codebase'
 import { BAD_RATE_DOWN, BAD_RATE_UP, DECAY, MIN_TASKS_DOWN, MIN_TASKS_UP, NO_DOWNSHIFT } from './learn'
-import { AA_TOKENS, appOutput, appReadFactor, type Category, CATEGORIES, EFFORTS, type Effort, effortOutputFactor, effortReadFactor, MODEL_IDS, OUTPUT_AT_MEDIUM, PRICES, QUALITY, TIERS, type Tier } from './models'
+import { AA_TOKENS, appOutput, appReadFactor, type Category, CATEGORIES, EFFORTS, type Effort, effortOutputFactor, effortReadFactor, HAIKU_PRICE_JUMP_TOKENS, MODEL_IDS, OUTPUT_AT_MEDIUM, PRICES, QUALITY, TIERS, type Tier } from './models'
 
 /** When the facts in the tables below were last checked against their sources. */
 export const PROVIDERS_CHECKED = '2026-12-13'
@@ -70,7 +70,10 @@ export interface PriceRule {
   from?: string
   /** Prompts above this many tokens. */
   overPromptTokens?: number
-  price: ProviderPrice
+  /** The price that replaces the one before it. */
+  price?: ProviderPrice
+  /** Or: the whole request at this many times the price (Haiku's long prompts). */
+  times?: number
   note: string
 }
 
@@ -161,7 +164,7 @@ const claude = (tier: Tier, name: string, defaultEffort: Effort): ProviderModel 
   id: MODEL_IDS.anthropic[tier]!,
   name,
   price: { input: PRICES[tier].input, cachedInput: PRICES[tier].cacheRead, output: PRICES[tier].output },
-  ...(tier === 'haiku' ? { priceRules: [{ overPromptTokens: 100_000, price: { input: 0.5, cachedInput: 0.05, output: 2.5 }, note: 'the whole request at 5x past 100K-token prompts' }] } : {}),
+  ...(tier === 'haiku' ? { priceRules: [{ overPromptTokens: HAIKU_PRICE_JUMP_TOKENS, times: 5, note: 'the whole request at 5x past 100K-token prompts' }] } : {}),
   efforts: ALL,
   defaultEffort,
   role: tier,
@@ -283,15 +286,56 @@ export function providerOfModel(id: string): ProviderId | null {
 // ---------------------------------------------------------------------------------------------
 // Prices
 
-/** The price of a model on a date (ms) for a prompt of this many tokens: the last rule that applies, else the list price. */
-export function priceAt(m: ProviderModel, at: number = Date.now(), promptTokens = 0): ProviderPrice {
+/**
+ * The rules that apply on a date (ms) for a prompt of this many tokens: the price of the last one that
+ * sets a price, else the list price, and how many times it the whole request costs.
+ */
+function pricing(m: ProviderModel, at: number, promptTokens: number): { price: ProviderPrice; times: number } {
   let price = m.price
+  let times = 1
   for (const r of m.priceRules ?? []) {
     if (r.from && at < Date.parse(`${r.from}T00:00:00Z`)) continue
     if (r.overPromptTokens !== undefined && promptTokens <= r.overPromptTokens) continue
-    price = r.price
+    if (r.price) price = r.price
+    if (r.times !== undefined) times *= r.times
   }
-  return price
+  return { price, times }
+}
+
+/** The price of a model on a date (ms) for a prompt of this many tokens: the rules that apply, else the list price. */
+export function priceAt(m: ProviderModel, at: number = Date.now(), promptTokens = 0): ProviderPrice {
+  const { price, times } = pricing(m, at, promptTokens)
+  return times === 1 ? price : { input: price.input * times, cachedInput: price.cachedInput === null ? null : price.cachedInput * times, output: price.output * times }
+}
+
+/** A five-minute cache write costs this many times the input price at Anthropic. */
+export const CACHE_WRITE_5M_FACTOR = 1.25
+/** A one-hour cache write costs this many times the input price at Anthropic. */
+export const CACHE_WRITE_1H_FACTOR = 2
+
+/** Token counts of one request. */
+export interface RequestTokens {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  /** Of the cache writes, the ones kept for an hour, where the response says so (Anthropic). */
+  cacheWrite1h?: number
+}
+
+/**
+ * USD for one answered request at the model's price for that day and prompt size (the rules priceAt
+ * applies: promotions that end, Haiku's whole request at 5x past 100K-token prompts). Every tool
+ * prices a request with it: Claude Code (core/planner.ts requestCost) and the others
+ * (adapters/engine-work.ts costAt). At Anthropic a cache write costs 1.25x the input price, or 2x
+ * for the ones kept an hour; without that split every write is priced as five minutes. Other
+ * providers bill cache writes as input.
+ */
+export function tokensUsd(provider: ProviderId, m: ProviderModel, t: RequestTokens, at: number = Date.now()): number {
+  const { price: p, times } = pricing(m, at, t.input + t.cacheRead + t.cacheWrite)
+  const hour = provider === 'anthropic' ? Math.max(0, Math.min(t.cacheWrite, t.cacheWrite1h ?? 0)) : 0
+  const writes = provider === 'anthropic' ? (t.cacheWrite - hour) * (p.input * CACHE_WRITE_5M_FACTOR) + hour * p.input * CACHE_WRITE_1H_FACTOR : t.cacheWrite * p.input
+  return ((t.input * p.input + t.cacheRead * (p.cachedInput ?? p.input) + writes + t.output * p.output) * times) / 1e6
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -37,7 +37,7 @@ unit test, and lets the adapter change without touching the logic.
 |---|---|
 | `models.ts` | Data: prices, quality per kind of work and effort, ladders, model ids per provider, `DATA_AS_OF`. Every number cites its source in the evidence report. |
 | `classify.ts` | Reads a prompt: separates the person's own words from pastes, logs and quotes, then scores signals into a category, difficulty bump, risk, *plan first* and confidence. Also classifies helper agents and inline overrides. Its parts: `classify-signals` (what it is about), `classify-reply` (new work, go-ahead, praise, complaint), `classify-routine` (the steps that take no thought), `classify-words` (shared word lists), all imported through `classify.ts`. |
-| `planner.ts` | Picks the cheapest model and effort expected to reach the quality target for the category, including the cache cost of switching models and the extra reading higher effort takes (`effortReadFactor`). Of each model it takes the lowest effort that reaches the target; between models, costs within 10% are a tie that goes to quality. `rungBelow` is one effort step under a ladder's lowest rung, for cheaper starts. A switch is priced at what writing the conversation to the new model's cache costs, for one hour where it is kept that long (`Situation.cacheHour`). |
+| `planner.ts` | Picks the cheapest model and effort expected to reach the quality target for the category, at no less than the person's own effort and keeping their model when the estimates are close, including the cache cost of switching models and the extra reading higher effort takes (`effortReadFactor`). Of each model it takes the lowest effort that reaches the target; between models, costs within 10% are a tie that goes to quality. `rungBelow` is one effort step under a ladder's lowest rung, for cheaper starts. A switch is priced at what writing the conversation to the new model's cache costs, for one hour where it is kept that long (`Situation.cacheHour`). |
 | `session.ts` | The state machine: tasks start, escalate and finish; per-request effort; quota tracking; forecast; fit check; context advice; `/clear` and compaction. Stretch mode (`stretchWanted`: one step cheaper for routine work near a subscription limit that would run out before it resets; `levelOf` in `learn.ts` is the level a task really started at; `Task.cheaper` says whether the cheaper step changed what runs), the fresh-session nudge (`freshNudge`, with its back-off), the person's 👍/👎 (`giveFeedback`) and the commit reviewer's verdict (`reviewVerdict`). How long the prompt cache lives (`cacheTtl`): what the last cache write or Claude Code's own figure (`withCacheInfo`) says, else one hour on a subscription within its plan and five minutes otherwise; `cacheNote` is the status line's word on it. Trials (`trialWanted`, setting `trials`, on mode only): one in five tasks of a kind that keeps going well starts one step lower (injected random source), and `redoes` on a receipt names the earlier task it had to fix, so `weekSums` in `report.ts` takes its cost off the saving. Its parts by topic: `session-state`, `session-pick`, `session-work`, `session-helpers`, `session-fit`, `session-nudges`, all imported through `session.ts`. |
 | `german.ts` | German work words turned into English for the reading rules only; in memory, the first 4,000 characters |
 | `notices.ts` | How often notes may show, shared by Claude Code and OpenCode |
@@ -50,7 +50,7 @@ unit test, and lets the adapter change without touching the logic.
 | `shell.ts` | Reads a command line: the commands in it (through pipes, `bash -lc` and a project's own scripts), which of them is a check, and which files it writes. |
 | `handback.ts` | What a helper hands back: Claude Code's notice of finished background work, and whether a report is complete enough to rely on. |
 | `learn.ts` | Self-learning: starting points per repository and kind of work, with decay and safety floors; a cheaper start only after trials that held up and cost less (`trialsHeld`, `costRatio`), among like tasks of one size (`comparedAs`), with a tenth of the tasks held back at the usual start (`heldBack`); a hashed vocabulary from corrections. Judging outcomes: the person's 👍/👎 comes first ("cost more than needed" is a good result that teaches the vocabulary to go cheaper); a review that found issues counts as an objection, a clean one backs a commit fully. Evidence goes to the level a task really started at (a cheaper step that changed nothing counts as the usual start); a stretched task never seeds its start. The usual start moves down only where trials or stretch mode showed that less is enough (`trialDue`, `trialsHeld`); `startOutcome` is what a task that started cheaper says about that level once something raised it (a failed check: not enough; its files or the person, `noteLift` in `session.ts`: nothing). No single task makes a cheaper start the usual one, and work below the usual start goes back up sooner (`BAD_RATE_BACK`). `withoutUntested` drops, once, the good results for cheaper starts that were gathered before 0.5.11, when those ran at the usual setting. |
-| `community.ts` | Opt-in community learning: building noisy contributions, validating them, robust aggregation, blending pooled defaults with local learning. Feature counts (stretch outcomes, review verdicts per trigger, 👍/👎 against the guessed outcome, fixed reasons, nudges) are noised like the rest; pooled, they mark kinds of work where stretch went wrong too often (`stretchUnsafe`) and feed the maintainer's weekly insights. |
+| `community.ts` | Opt-in community learning: building noisy contributions (`community-build.ts`), validating them (`community-validate.ts`, the format and its limits), robust aggregation (`community-aggregate.ts`, run by the community service only), blending pooled defaults with local learning (`community.ts`, which offers the three parts as one module). Feature counts (stretch outcomes, review verdicts per trigger, 👍/👎 against the guessed outcome, fixed reasons, nudges) are noised like the rest; pooled, they mark kinds of work where stretch went wrong too often (`stretchUnsafe`) and feed the maintainer's weekly insights. |
 | `second.ts` | The optional second-opinion classifier: when to ask, what to send, how to merge the answer (it names the kind of work; what the words found risky in software stays). |
 | `delegation.ts`, `review.ts` | The delegation policy text, helper-brief checks, and the commit review. |
 | `similar.ts` | Estimate from the most similar finished tasks (receipts), blended with the work estimate. |
@@ -83,23 +83,23 @@ come from the Artificial Analysis Intelligence Index carried to each kind of wor
 measured points at the same effort; recorded outcomes (`modelmancer record`, receipts, pooled
 community counts) update them with a Beta-binomial posterior past the start learning's minimum
 samples. `cli/tools.ts` has each coding tool's documented flags, environment variables, settings
-file and model ids; `render` prints them. `cli/vendors.ts` keeps the older role mapping (Luna, Sol,
-Astra) that `proxy/` uses. [PROVIDERS.md](PROVIDERS.md) has the method and sources.
+file and model ids; `render` prints them. [PROVIDERS.md](PROVIDERS.md) has the method and sources.
 
 ## The proxy: `proxy/`
 
 A third adapter, for tools that only let you set an API base URL. `proxy/server.ts` runs an HTTP
-server on 127.0.0.1 only. For each request, `proxy/rewrite.ts` reads which API it speaks and the
-person's newest words, asks the same `route` the command uses for a pick, and writes the model and
-effort into the body; `proxy/handler.ts` sends it upstream and streams the answer back. It holds no
-key: the tool's own authorization header is passed on unchanged and never logged. Receipts (numbers
-only) are appended to a local file. `node proxy/selftest.mjs` checks it end to end against a local
-stand-in upstream; CI runs it.
+server on 127.0.0.1 only. For each request, `proxy/rewrite.ts` reads which API it speaks, the
+person's newest words and the token usage of the answer, and writes the model and effort into the
+body; `proxy/handler.ts` gets the pick from the engine OpenCode and Gemini CLI use
+(`adapters/engine.ts`, one pick per task, per provider), sends the request upstream and streams the
+answer back. It holds no key: the tool's own authorization header is passed on unchanged and never
+logged. Receipts (numbers only) are appended to a local file. `node proxy/selftest.mjs` checks it end
+to end against a local stand-in upstream; CI runs it.
 
 ## The community service: `community-server/`
 
 A Cloudflare Worker with a D1 database that receives the opt-in weekly contributions
-(`core/community.ts` builds and validates them) and pools them into defaults. It stores exactly the
+(`core/community-build.ts` builds them, `core/community-validate.ts` checks them) and pools them into defaults (`core/community-aggregate.ts`). It stores exactly the
 validated contribution: no IP addresses, headers or cookies. Reading the pool needs a secret.
 Contribution format 2 adds outcome counts split by tool and codebase type; format 3 adds the consent version and per cell size bands, check, commit, undo and explore counts (`tallyReceipts`, `withEvidence`), and `core/settle.ts` holds the pure parts of the 7-day undo check (the git lookups run in `hooks/learning.ts`). The service also keeps weekly totals of cells with 10 or more installs (`community-server/weekly.ts`); they are published
 only per cell with 30 installs, under a published parent cell, and with the left-out installs

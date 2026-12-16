@@ -2,7 +2,7 @@
 
 import type { TaskRead } from './classify'
 import { askedLevel, asksCheaper, NO_DOWNSHIFT, raisedSince, TRIAL_RATE, trialDue, vocabBump } from './learn'
-import { type Effort, LADDERS, type Tier, tierOf } from './models'
+import { type Effort, EFFORTS, LADDERS, type Tier, TIERS, tierOf, USUAL_EFFORT } from './models'
 import { rungBumpFor } from './paths'
 import { costOf, effortRank, maxEffort, maxTier, minEffort, type Option, plan, rival, rungAt, rungBelow, type Situation, tierRank } from './planner'
 import { effortFloorFor, policyFloors, reachableTier, teamModelFor } from './policy'
@@ -41,6 +41,35 @@ export function baseRung(read: TaskRead, shift: number): number {
 /** Whether a shift asks for less than the lowest rung. Normal work starts on that rung, so this is where a cheaper start has to act. */
 export const belowLowest = (read: TaskRead, shift: number): boolean => !read.risky && !read.thinkMax && read.bump + shift < 0
 
+/**
+ * The least effort a model may run at because of the person's own setting; null where it asks for
+ * none (medium and below are free to change). On their own model it is the level they set. On a
+ * stronger one it is as far above that model's usual effort as theirs is above their model's: high is
+ * what Sonnet runs at anyway, so it asks for nothing more on Opus than its medium, while xhigh asks for high there. Max stays max.
+ */
+export function ownEffort(s: Pick<State, 'baseTier' | 'baseEffort' | 'effortIsMinimum'>, tier: Tier): Effort | null {
+  const own = s.baseEffort
+  if (!own || effortRank(own) <= effortRank('medium')) return null
+  if (s.effortIsMinimum || own === 'max' || tierRank(tier) <= tierRank(s.baseTier)) return own
+  return EFFORTS[effortRank(own) + Math.min(0, effortRank(USUAL_EFFORT[tier]) - effortRank(USUAL_EFFORT[s.baseTier]))]!
+}
+
+/** The own effort per model, for the planner: what is compared is what would run. */
+const leastEfforts = (s: State): Partial<Record<Tier, Effort>> => Object.fromEntries(TIERS.flatMap((t) => (ownEffort(s, t) ? [[t, ownEffort(s, t)!]] : [])))
+
+/**
+ * The person's own model and effort, as a request or the app says them. Claude Code tells the effort
+ * only with the first request, after the task was planned: a task that has not run yet is then
+ * planned again. One that has keeps its pick.
+ */
+export function withOwn(s: State, tier: Tier, effort: Effort | null, env: Env): State {
+  if (s.baseTier === tier && s.baseEffort === effort) return s
+  const next = { ...s, baseTier: tier, baseEffort: effort }
+  const t = s.task
+  if (!t || t.ran || t.usage.requests > 0) return next
+  return planTask({ ...next, task: { ...t, choice: null, rival: null, switches: 0, cheaper: undefined } }, env)
+}
+
 /** Plans (or re-plans) the main conversation's model and effort for the current task. */
 export function planTask(s: State, env: Env): State {
   const t = s.task
@@ -56,7 +85,7 @@ export function planTask(s: State, env: Env): State {
   const { chosen, teamModel, target, situation } = usual && !cheaper ? usual : low
   const alt = chosen ? rival(chosen, target, situation) : null
   const switches = t.choice && chosen && chosen.tier !== t.choice.tier ? t.switches + 1 : t.switches
-  return { ...s, task: { ...t, choice: chosen, rival: alt, switches, teamModel, ...(asksCheaper(t) ? { cheaper } : {}) } }
+  return { ...s, task: { ...t, choice: chosen, rival: alt, switches, teamModel, base: { tier: s.baseTier, effort: s.baseEffort }, ...(asksCheaper(t) ? { cheaper } : {}) } }
 }
 
 /** The task as it would start without the cheaper step it asked for: what a tool compares its own pick with (cli/route.ts, adapters/engine.ts). */
@@ -93,6 +122,8 @@ function pickAt(s: State, t: Task, env: Env, level: number): Picked {
     limits,
     cal: env.cal,
     allowMax: t.read.thinkMax,
+    least: leastEfforts(s),
+    own: s.effortIsMinimum ? undefined : s.baseTier,
   }
   let chosen = plan(target, situation)
   // Hold the model within a task: at most one switch beyond the start, unless an escalation asks.
@@ -268,8 +299,9 @@ export function applied(s: State, env: Env): Applied | null {
     const pf = policyFloors(env.policy, t.filesChanged)
     if (pf.effort) effort = maxEffort(effort, pf.effort)
   }
-  // The person's explicit higher effort is respected.
-  if (s.baseEffort && effortRank(s.baseEffort) > effortRank('medium') && !s.messageEffort) effort = maxEffort(effort, s.baseEffort)
+  // The person's own higher effort is respected: the pick holds it already, what came after it (a quick step, the pace) may not.
+  const own = ownEffort(s, tier)
+  if (own && !s.messageEffort) effort = maxEffort(effort, own)
   if (env.limits.maxEffort) effort = minEffort(effort, env.limits.maxEffort)
   if (s.pinTier) {
     tier = s.pinTier

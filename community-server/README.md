@@ -5,7 +5,7 @@ into defaults. See [docs/PRIVACY.md](../docs/PRIVACY.md) for what is collected a
 
 ## What it stores
 
-Exactly the validated contribution (`core/community.ts → validContribution`): category, starting
+Exactly the validated contribution (`core/community-validate.ts → validContribution`): category, starting
 level, noisy counts, a random install id, the plugin version and data date, and optionally noisy
 counts per provider model and effort (keys limited to `core/providers.ts`). Pooled provider counts
 appear in the defaults under `providers`, only for cells at least 30 installs sent.

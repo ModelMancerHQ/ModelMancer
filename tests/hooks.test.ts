@@ -665,3 +665,13 @@ test('an agent with a model of its own keeps it, wherever it is defined; the oth
   vars.CLAUDE_CODE_SUBAGENT_MODEL_FORCE = '1'
   expect(await run('Explore', 'engine')).toBe('own')
 })
+
+for (const known of [true, false]) test(`a Sonnet user's first question stays on Sonnet (${known ? 'the app says the model' : 'known from the first request'})`, { options: { mode: 'on' } }, async ($, on) => {
+  const seen: Seen = []
+  engine(on, seen)
+  if (known) on('session.model', () => ({ value: 'claude-sonnet-5-5' }))
+  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
+  await $.prompt.submit({ text: 'Where is the retry limit set? Name the file.' } as any)
+  await step($, 1, 'claude-sonnet-5-5', 'high')
+  expect(seen).toEqual([{ model: 'claude-sonnet-5-5', effort: 'high' }])
+})

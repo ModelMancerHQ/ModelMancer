@@ -136,6 +136,8 @@ export interface Task {
   /** How much work this is: from the words, the repository and Claude's own plan. */
   size: SizeRead
   /** The fit check when the task began (for the one warning if it gets worse, and calibration). */
+  /** The person's own model and effort when the task was planned: its receipt compares against them, whatever /model says later. */
+  base?: { tier: Tier; effort: Effort | null }
   fitAtStart: { verdict: FitVerdict; usd: [number, number] | null; requests?: [number, number] | null; percent?: [number, number] | null } | null
   fitWarned: boolean
   /** Helper agents started for this task (on mode), and how their work was judged. */
@@ -362,6 +364,8 @@ export interface State {
   /** The session runs on a model that is in no table: nothing is changed, and the status line says so. */
   otherModel?: string | null
   baseEffort: Effort | null
+  /** The own effort is a minimum the person stated for every model (`--effort`, the adapters' setting), not the level their model is set to. */
+  effortIsMinimum?: true
   /** The model the main conversation actually ran on last. */
   currentTier: Tier | null
   lastMainRequestAt: number
