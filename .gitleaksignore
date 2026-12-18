@@ -1,0 +1,8 @@
+# Known false positives, checked by hand: the curl examples in 0.8.10 (commit bd3a863) used the
+# placeholder YOUR_ADMIN_SECRET, which the scan reads as a written-out token. No secret was in them;
+# 0.8.11 uses <ADMIN_SECRET>. Only these five lines of that one commit are listed here.
+bd3a86337e8bd5d4e3cb2060e1566705e866ca59:community-server/proposal.ts:curl-auth-header:132
+bd3a86337e8bd5d4e3cb2060e1566705e866ca59:community-server/proposal.ts:curl-auth-header:136
+bd3a86337e8bd5d4e3cb2060e1566705e866ca59:community-server/README.md:curl-auth-header:150
+bd3a86337e8bd5d4e3cb2060e1566705e866ca59:community-server/README.md:curl-auth-header:193
+bd3a86337e8bd5d4e3cb2060e1566705e866ca59:community-server/README.md:curl-auth-header:200
