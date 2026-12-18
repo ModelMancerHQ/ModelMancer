@@ -5,6 +5,22 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.13] - 2026-12-18
+
+### Changed
+- The README states everything the Claude Code plugin reads, runs, writes and sends: every
+  environment variable, the files it reads (agent definitions, its own data, past conversations
+  for `/mancer replay`), each `git` command and where its arguments come from, each button, and
+  when a small model reads a message.
+- `$.mancer` lists its methods by name and is set before the other plugins' calls, so it never
+  takes the place of another plugin's `$.mancer`.
+- Community counts and the version check are sent from named fields, and counts only when they pass
+  the service's own check. The preview shows the fields in the order they are sent.
+- `git grep` gets its pattern after `-e` and ends its options with `--`.
+- The directory rules check (`scripts/directory_check.mjs`, run in CI) also fails on a `$` call or an
+  environment variable the README does not state, a request body that is not built from named
+  fields, and an `engine.create` hook that could replace another plugin's call.
+
 ## [0.8.12] - 2026-12-18
 
 ### Changed

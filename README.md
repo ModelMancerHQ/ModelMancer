@@ -403,7 +403,7 @@ tool.
 |---|---|---|
 | Network requests | **One a day at most:** the version check, which sends only the version number and whether it is the first check of the week and month (off with `versionCheck` or `DO_NOT_TRACK=1`; the OpenCode, Gemini CLI and proxy engines and `modelmancer route` send the same check, off with `MODELMANCER_VERSION_CHECK=off`) | Second opinion (your own Claude connection); community sharing (weekly, with consent) |
 | Prompt text stored | **Never** | Never |
-| Your past conversations | **Read only when you run `/mancer replay`**, on this machine; nothing kept or sent | |
+| Your past conversations | **Read only when you run `/mancer replay`**, on this machine; nothing kept | A summary in counts of past weeks, sent once only when you type `/mancer replay share send` after its preview |
 | What is stored locally | Learned starting points, token averages, receipts and lessons (numbers, labels, folder names, hashed words, the codebase type), a decision log without prompt text; for 3 days, the paths of files each task changed, to notice later fixes; your 👍/👎 and its fixed reason on the receipt | |
 | Data shared | **None** beyond the version number above | Noisy counts per kind of work and starting level, and per provider model and effort (also split by coding tool and codebase type: main language, size bucket, tests yes/no); how many of those tasks fell in each size band (tokens and minutes), had passing or failing checks at the end, ended in a commit, had that commit undone within 7 days, or, before 0.5.11, ran on a pick the explore setting swapped; per model, kind of work and size, how many tasks came in below, inside or above the estimate shown and how many requests they took (bands); the limit rate measured on this computer as a 25%-wide band, with the plan you stated (or `unknown`); the version of the consent wording you agreed to; how the newer features fared (stretch outcomes per kind of work, review verdicts per trigger, 👍/👎 against the guessed outcome, the fixed 👍/👎 reasons per kind of work, nudges shown and followed). Nothing else. `/mancer share preview` shows the exact JSON |
 
@@ -443,47 +443,99 @@ ModelMancer is a Claude Code mod. Everything it can do, in one place:
   agents' briefs and Claude's replies as they are. The one change to your message: the `m:` words you
   type for ModelMancer (`m:opus`, `m:wrong too weak`) are taken out before it goes to Claude, and a
   message of nothing but `m:` words is answered by ModelMancer on screen and not sent to Claude.
-- **Model and effort:** in `on` mode it sets the model and effort of each request (`turn.step`) and
-  of each helper agent (`agent.spawn`). It changes nothing else in a request.
+- **Model and effort:** in `on` mode it sets the model and effort of each request (`turn.step`),
+  yours and your helper agents', and the model and effort a helper agent starts with
+  (`agent.spawn`). It changes nothing else in a request.
+- **What it reads in Claude Code:** every message you send (`prompt.submit`), to tell the kind of
+  work, its size and its risk; the text is never stored or sent. Each tool call's name, input and
+  result (the files it changes, the command it runs, whether a test or build passed). Each
+  request's model, effort and token use. Of the session: its model, the repository's name and root,
+  where its conversation file is, its token use, and the login kind (claude.ai, API key or Console),
+  only to tell a subscription from pay per use. The list of running helper agents, only to see
+  whether one has an effort of its own. Claude Code's settings rows, only to find its own
+  `modelmancer.mode`. The list of loaded plugins (`$.state`, `engine.plugins`), only to tell whether
+  this copy was added on claude.ai.
+- **Environment variables it reads:** `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`,
+  `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_MANTLE` and `ANTHROPIC_BASE_URL` (which provider
+  runs Claude); `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` (a model you set
+  for all helpers, which it keeps); `HOME`, `USERPROFILE`, `CLAUDE_CONFIG_DIR`,
+  `CLAUDE_CODE_PLUGIN_CACHE_DIR` and `MODELMANCER_HOME` (where the files below are); `DO_NOT_TRACK`
+  and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` (either one turns the version check off). It reads
+  no other variable and no key or token.
+- **Files it reads:** the repository's `.modelmancer.json` (team rules). At each start,
+  `~/.modelmancer/community.json`, the install id and sharing answer it shares with the command line. Helper agent definitions,
+  only for the model one sets for itself: `.claude/agents` in the folders from the current one up to
+  the repository's root, `agents` in your Claude folder (`CLAUDE_CONFIG_DIR` or `~/.claude`), and for
+  an agent from a plugin, that plugin's `agents` folder and `.claude-plugin/plugin.json`, found
+  through Claude Code's `plugins/installed_plugins.json`, `plugins/known_marketplaces.json`, the
+  marketplace's `.claude-plugin/marketplace.json` or `plugins/synced`. Its own files in
+  `~/.modelmancer`: `community.json`, `share-asked.json` and `outcomes.json`, and, only when the
+  command line shares too, `opencode-receipts.jsonl`, `gemini-cli-receipts.jsonl`,
+  `proxy-receipts.jsonl` and `route-picks.json`, the other tools' records it then sends with its own
+  weekly counts. Only when you run `/mancer replay`: Claude Code's saved conversations (`.jsonl`)
+  of this project, or of every project with `all`, from the last 30 days or the days you give; read on
+  this machine, kept nowhere and sent nowhere.
 - **Tool calls:** every tool call runs as Claude asked. ModelMancer holds none, changes none, answers
-  none in a tool's place and takes no permission decision. It reads which files a call changes and
-  whether a test or build passed, to pick the next effort.
+  none in a tool's place and takes no permission decision. It reads each call's input and result:
+  the file paths of edits and writes, the text of each shell command (which files it writes, whether
+  it commits or pushes) and of its output (whether a test or build passed, how long the output was),
+  and a helper agent's report (whether it left parts out). This picks the next effort and the notes
+  below; nothing of it is stored as text or sent.
 - **Notes on screen:** short notes for you (toasts, the status line, a row above the prompt), such as
   the note before a risky commit. They are shown to you only.
 - **Network:** it contacts only `api.modelmancer.dev` (the daily version check above) and
   `community.modelmancer.dev` (weekly counts, only after you said yes to sharing). Both are fixed
   addresses in the code and listed in `plugin.json`.
-- **Programs:** it runs only `git`, read-only, with fixed arguments and no shell, in the current
-  repository: `git diff --cached --name-only` before a commit (for the review note);
-  `git rev-parse`, `git for-each-ref` and `git log` to see whether a commit from a finished task was
-  later reverted; `git ls-files` and `git grep` for the codebase type. Nothing is downloaded or
+- **Programs:** it runs only `git`, read-only, with no shell, in the current repository:
+  `git diff --cached --name-only` before a commit or push in `on` mode, only when `commitReview`
+  is not `off` or a team rule asks for reviews (for the review note); `git rev-parse`,
+  `git for-each-ref` and `git log` with a commit hash it kept, to see whether a commit from a finished
+  task was later undone (only once you said yes to sharing at its current wording); `git ls-files` for the list of tracked files (the
+  codebase type and the files a task names); and `git grep`, with a pattern made of the area names
+  in your message (words of letters, digits and dashes only), to count how many files import that
+  area. The output stays on your computer. Nothing is downloaded or
   installed, and nothing it fetches is ever run.
 - **Its own calls:** it adds one call of its own, `$.mancer` (the `engine.create` hook), for
-  ModelMancer Pro and other plugins: its numbers and labels, and the notes it worked out (risk
-  checklists, where a helper would fit, a commit that may want a review). ModelMancer itself never
-  gives these notes to Claude; a plugin that asks for them decides what to do with them and says so in
-  its own description. `$.mancer` replaces no built-in call (files, network, programs and the rest
-  stay Claude Code's own).
+  ModelMancer Pro and any other plugin you install. To read: its status (version, mode, repository
+  name, provider, current pick, context size, stated plan), limit readings and forecasts, receipts
+  (without commit hashes), what it learned (numbers and hashed words) and lessons (labels, folder
+  names, hashed words), your sharing answer, and the kind of work of a piece of text. The notes it
+  worked out (risk checklists, where a helper would fit, a commit that may want a review): `preview`
+  works them out on a copy, `notes` hands over a tool call's notes and drops them, `review` marks a
+  staged diff as handled. To give: learning from your other machines (`setPeers`), advice on starting
+  levels (`setAdvice`), team rules (`setTeamRules`), fresher community defaults (`setDefaults`) and a
+  team's request to share (`setTeamAsks`). What it is given is checked whole, kept in memory only,
+  and works inside ModelMancer's own floors; a team's request to share only asks you. ModelMancer
+  itself never gives the notes to Claude; a plugin that asks for them decides what to do with them
+  and says so in its own description. `$.mancer` replaces no built-in call and no other plugin's
+  `$.mancer` (files, network, programs and the rest stay Claude Code's own).
 - **What it reads of Claude Code:** the list of loaded plugins (`$.state`, `engine.plugins`), only to
   tell whether this copy was added on claude.ai, so the update hint names the right way to update.
-- **Prompts and commands it runs:** only when you click a button that says so. Shorten it runs
-  `/compact` with fixed instructions on what to keep; Hand off submits one fixed prompt asking Claude
-  to write a handoff summary. Both texts are in `core/session-nudges.ts`, and neither carries anything
+- **Prompts and commands it runs:** only when you ask. The Shorten it button compacts the
+  conversation with fixed instructions on what to keep (`$.session.compact`, or the `/compact`
+  command where a program running Claude Code takes only that); `/mancer handoff` submits one fixed
+  prompt asking Claude to write a handoff summary. Both texts are in `core/session-nudges.ts`, and neither carries anything
   out of your computer: they go to Claude like any message you type. It registers one command of its
   own, `/mancer`.
-- **Second opinion:** only with `secondOpinion` on, a small model reads your message (up to 1,500
-  characters) through your own Claude connection.
+- **Second opinion:** only with `secondOpinion` on, or after you press Use it where ModelMancer
+  asks (in the row above the prompt, when it could not tell the kind of work several times), a small
+  model reads the start of your message (up to 1,500 characters) through your own Claude
+  connection and answers with a kind of work. No thanks, or `secondOpinion` off before you pressed
+  Use it, keeps it off.
 - **Settings it changes:** only its own `mode` setting (`modelmancer.mode`), when you run
   `/mancer on`, `observe` or `off` or press Turn on, so the choice holds in new sessions. No Claude
   Code setting, permission mode or environment variable is changed.
 - **Files it writes:** its own data in `~/.modelmancer` (or `MODELMANCER_HOME`): `community.json`,
-  your sharing choice, and Claude Code's plugin storage. None of them is a settings, instructions,
+  your sharing choice (a damaged copy is kept beside it as `community.json.bad`), and Claude
+  Code's plugin storage. None of them is a settings, instructions,
   build or start-up file, and no other tool runs or reads them. It never writes into your project or
   into its own plugin folder.
 - **What it sends, and where:** to `api.modelmancer.dev`, the version number once a day; to
   `community.modelmancer.dev`, only after you said yes, weekly counts (tasks, models, efforts,
-  outcomes) with no prompt text, code, file names or paths. Nothing it reads from the conversation is
-  sent anywhere else.
+  outcomes) with no prompt text, code, file names or paths, and, only when you type
+  `/mancer replay share send` after its preview, the summary of past weeks that preview showed.
+  Each request is built from named fields and sent only if it passes the same check the service
+  makes. Nothing it reads from the conversation is sent anywhere else.
 - **Credentials:** the Claude Code plugin reads none. The separate command-line adapters for other
   tools (OpenCode, Gemini CLI, the proxy) use the API key you already gave that tool.
 
@@ -492,16 +544,16 @@ Each event it hooks, and what it does there:
 | Event | What ModelMancer does |
 |---|---|
 | `engine.create` | Adds `$.mancer` (above). |
-| `session.start` | Reads its settings, its stored data, the repository's `.modelmancer.json` and the list of tracked files; registers `/mancer`; runs the daily version check and, if you said yes, the weekly share. Changes nothing in the session. |
-| `session.attach` | Notes that an app (the desktop app) is attached, so its notes are shown there. |
-| `prompt.submit` | Reads your message to tell the kind of work, its size and risk. Takes out `m:` words; answers a message of nothing but `m:` words itself. Adds nothing. |
-| `turn.step` | In `on` mode, sets the model and effort of the request; reads the request's token use. |
-| `turn.complete` | Notes that Claude's turn ended (for the status line and the row above the prompt). |
+| `session.start` | Reads its settings, its stored data, the environment variables and files above, the repository's `.modelmancer.json` and the list of tracked files; registers `/mancer`; runs the daily version check and, if you said yes, the weekly share and the commit check. Changes nothing in the session. |
+| `session.attach` | Notes that an app (the desktop app) is attached, so its notes are shown there; the first time, its greeting and the daily version check run there. |
+| `prompt.submit` | Reads your message to tell the kind of work, its size and risk; with the second opinion on, a small model reads it too; for a task that names an area, runs the `git grep` above. Takes out `m:` words; answers a message of nothing but `m:` words itself. Adds nothing. |
+| `turn.step` | In `on` mode, sets the model and effort of the request, yours or a helper's; reads its model, effort, token use and limit readings, and the list of running helpers. |
+| `turn.complete` | Notes that Claude's turn ended and reads the token use (for the status line and the row above the prompt). |
 | `session.compact` | Notes that the conversation was shortened. Changes nothing in the summary. |
-| `agent.spawn` | In `on` mode, sets a helper agent's model and effort for its job; a model you or the agent's definition set stays. The brief goes on unchanged. |
+| `agent.spawn` | In `on` mode, sets a helper agent's model and effort for its job; a model you or the agent's definition set stays (it reads the definition files above to find it). The brief goes on unchanged. |
 | `tool.call` | Reads which files a call changes and whether checks pass; before `git commit` or `git push`, reads the staged file names (`git diff --cached --name-only`) for the review note. The call and its result go on unchanged. |
-| `command.run` | Answers `/mancer`. |
-| `ui.render` | Draws its own row above the prompt (`AbovePrompt`). |
+| `command.run` | Answers `/mancer`, including `/mancer replay` (reads past conversations, above), `/mancer replay share` (sends a summary you previewed, only on `send`), `/mancer handoff` (submits the hand-off prompt), `/mancer share on`, `off` or `reset` (your sharing answer in `community.json`), `/mancer reading on` or `off` (the second opinion), `/mancer forget yes` (clears what it learned, in its own storage) and `/mancer on`, `observe` or `off` (its own mode setting). Its answers are shown to you only. |
+| `ui.render` | Draws its own row above the prompt (`AbovePrompt`). Its buttons do what they say: 👍/👎 and a reason (kept on the receipt), Turn on or Keep watching (its mode setting), Shorten it (compacts the conversation), Share counts or No thanks (your sharing answer), Use it or No thanks (the second opinion). |
 | `session.end` | Keeps the finished task's receipt in its own storage. |
 
 The full statement is in [docs/PRIVACY.md](docs/PRIVACY.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).

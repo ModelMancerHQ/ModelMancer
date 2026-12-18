@@ -27,9 +27,14 @@ function gave(c: Ctx, what: AddonGift, on: boolean) {
  * Whether a commit of these staged files wants one review first, by the commitReview setting, the
  * repository's and the team's rules: once per diff (the diff is marked as seen), else null.
  */
+/** Whether a commit can get a review note at all: commitReview not off, or a team rule asking for reviews. */
+export function reviewWanted(c: Ctx): boolean {
+  return (c.team.commitReview ?? c.opt.commitReview) !== 'off' || !!c.teamPolicy?.rules.some((r) => r.review)
+}
+
 export function commitReview(c: Ctx, files: string[]): { d: ReviewDecision; reviewer: string } | null {
   const mode = c.team.commitReview ?? c.opt.commitReview
-  if (!files.length || (mode === 'off' && !c.teamPolicy?.rules.some((r) => r.review))) return null
+  if (!files.length || !reviewWanted(c)) return null
   const t = c.s.task
   const pf = policyFloors(c.teamPolicy, files)
   const d = needsReview(files, mode, c.teamPaths, { cheaper: !!t && levelOf(t) < 0, advised: adviceReview(c.advice, c.repo, files), team: pf.review ? pf.matched[0] : null })
@@ -47,6 +52,11 @@ type MancerNote = { kind: NoteKind; text: string }
 // Pro) use. Module-level, as the interface is built before any hook runs.
 
 /** $.mancer: a read-only view for other plugins. Numbers and labels only, never prompt text. */
+/** A value as plain JSON data: a deep copy, undefined fields left out, NaN and Infinity as null. */
+function plain<T>(x: T): T {
+  return JSON.parse(JSON.stringify(x)) as T
+}
+
 export function mancerNoun() {
   return {
     async receipts(input: { since?: number } = {}) {
@@ -59,13 +69,14 @@ export function mancerNoun() {
       const c = live.c
       if (!c) return null
       const a = applied(c.s, env(c))
-      return { version: VERSION, mode: c.s.mode, repo: c.repo, provider: c.provider, fable: c.fable, line: a?.line ?? null, category: c.s.task?.category ?? null, contextTokens: c.s.contextTokens, generation: MODEL_GENERATION, forgotAt: c.persisted.forgotAt, codebase: c.codebase ? codebaseKey(c.codebase) : null, plan: c.persisted.plan ?? null }
+      // A copy as plain JSON: nothing of ModelMancer's own state, no undefined or NaN.
+      return plain({ version: VERSION, mode: c.s.mode, repo: c.repo, provider: c.provider, fable: c.fable, line: a?.line ?? null, category: c.s.task?.category ?? null, contextTokens: c.s.contextTokens, generation: MODEL_GENERATION, forgotAt: c.persisted.forgotAt, codebase: c.codebase ? codebaseKey(c.codebase) : null, plan: c.persisted.plan ?? null })
     },
     async limits(_input: Record<string, never> = {}) {
       const c = live.c
       if (!c) return null
       const last = c.s.quotaSamples[c.s.quotaSamples.length - 1] ?? null
-      return { last, weekly: weeklyForecast(c), fiveHour: forecast(c.s, now(), 'five-hour', c.persisted.ledger), fit: fitCheck(c.s, c.persisted.fit, env(c)) }
+      return plain({ last, weekly: weeklyForecast(c), fiveHour: forecast(c.s, now(), 'five-hour', c.persisted.ledger), fit: fitCheck(c.s, c.persisted.fit, env(c)) })
     },
     /** This machine's own learning (numbers and hashed word features), for the person's sync. */
     async learned(_input: Record<string, never> = {}) {

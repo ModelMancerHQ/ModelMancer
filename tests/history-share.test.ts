@@ -221,7 +221,7 @@ test('evidenceOf and emptyTally: a tally with tasks gives the weekly counts, an 
 })
 
 test('gate: no yes, an older wording, the setting off, or no community service each stop it, and never ask', () => {
-  const ok = { consent: 'yes' as const, version: CONSENT_VERSION, setting: 'ask' as const, url: COMMUNITY_URL }
+  const ok = { consent: 'yes' as const, version: CONSENT_VERSION, setting: 'ask' as const }
   expect(historyShareBlock(ok)).toBeNull()
   expect(historyShareBlock({ ...ok, setting: 'share' })).toBeNull()
   expect(historyShareBlock({ ...ok, consent: 'unasked' })).toContain('needs your yes')
@@ -229,8 +229,7 @@ test('gate: no yes, an older wording, the setting off, or no community service e
   expect(historyShareBlock({ ...ok, version: CONSENT_VERSION - 1 })).toContain('wording of sharing has changed')
   expect(historyShareBlock({ ...ok, version: 0 })).toContain('wording of sharing has changed')
   expect(historyShareBlock({ ...ok, setting: 'off' })).toContain('turned off')
-  expect(historyShareBlock({ ...ok, url: '' })).toContain('not live yet')
-  for (const bad of [{ ...ok, consent: 'no' as const }, { ...ok, version: 0 }, { ...ok, url: '' }]) expect(historyShareBlock(bad)).toContain('Nothing was built or sent')
+  for (const bad of [{ ...ok, consent: 'no' as const }, { ...ok, version: 0 }]) expect(historyShareBlock(bad)).toContain('Nothing was built or sent')
 })
 
 // ---------------------------------------------------------------------------------------------

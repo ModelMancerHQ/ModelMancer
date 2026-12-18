@@ -25,7 +25,9 @@ import { claimWeek, ASK_FILE, cliSharing, heldNo, readSharedText, releaseWeek, S
 /** The release these counts come from (core/release.ts, as .claude-plugin/plugin.json). */
 export const SHARE_VERSION = RELEASE
 /** The adapters whose receipts are read. */
-export const RECEIPT_TOOLS = ['opencode', 'gemini-cli', 'proxy'] as const
+import { readToolReceipts, RECEIPT_TOOLS } from '../core/tool-receipts'
+import { wire } from '../core/community-validate'
+export { RECEIPT_TOOLS, readToolReceipts }
 const WEEK_MS = 7 * 86400_000
 
 /** The files sharing reads and writes, by name, under ~/.modelmancer. */
@@ -68,25 +70,6 @@ export function ensureInstall(io: ShareIO): SharedCommunity {
     const r = withInstall(s, s.install ?? io.newId())
     return r.changed ? r.shared : null
   })
-}
-
-/** The adapters' receipts that ended in the last 7 days. Lines that are not receipts are skipped. */
-export function readToolReceipts(io: ShareIO, now: number): ToolReceipt[] {
-  const out: ToolReceipt[] = []
-  for (const tool of RECEIPT_TOOLS) {
-    const text = io.read(`${tool}-receipts.jsonl`)
-    if (!text) continue
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue
-      try {
-        const r = JSON.parse(line) as ToolReceipt
-        if (r && typeof r === 'object' && typeof r.endedAt === 'number' && r.endedAt > now - WEEK_MS && r.endedAt <= now) out.push({ ...r, tool: typeof r.tool === 'string' ? r.tool : tool })
-      } catch {
-        // a cut line: skipped
-      }
-    }
-  }
-  return out
 }
 
 function readOutcomesFrom(io: ShareIO) {
@@ -155,7 +138,7 @@ export async function maybeShare(io: ShareIO, send: Fetch, now: number, rand: ()
   try {
     const week = isoWeek(now)
     let s = readShared(io)
-    if (!cliSharing(s) || !COMMUNITY_URL) return 'off'
+    if (!cliSharing(s)) return 'off'
     if (s.cliTried === week) return 'tried'
     if (!weekFree(s, week) || pluginFirst(s, now)) return 'taken'
     s = ensureInstall(io)
@@ -171,7 +154,7 @@ export async function maybeShare(io: ShareIO, send: Fetch, now: number, rand: ()
       return mine ? claimWeek({ ...x, cliTried: week }, week, 'cli') : null
     })
     if (!mine) return cliSharing(at) ? 'taken' : 'off'
-    const res = await send(COMMUNITY_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
+    const res = await send(COMMUNITY_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(wire(body)) }).catch(() => null)
     if (res?.ok) return 'sent'
     // Give back only this sender's claim.
     changeShared(io, (x) => ({ ...releaseWeek(x, week, 'cli'), cliTried: week }))

@@ -150,7 +150,7 @@ export async function runVersionCheck(io: CheckIO, t: number, version: string, n
   if (!plan) return 'not-due'
   const claim = await io.write(plan.next, held.version)
   if (!claim.isSet) return 'not-due'
-  const res = await io.post(JSON.stringify(plan.body)).catch(() => null)
+  const res = await io.post(JSON.stringify({ version: plan.body.version, week: plan.body.week, month: plan.body.month })).catch(() => null)
   if (!res || !res.ok) {
     // Not counted (no answer, rate-limited or a server error): try again next session. Any other
     // refusal would repeat, so the day stays claimed.

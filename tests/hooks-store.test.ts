@@ -72,7 +72,9 @@ test('F2-1: the importer search reaches git as one line, and its count sizes the
   await tick()
   expect(greps.length).toBe(1)
   expect(greps[0]!.some((a) => a.includes('\n'))).toBe(false)
-  const pattern = greps[0]![greps[0]!.length - 1]!
+  // The pattern follows -e, and -- ends the options: no word of a message can be read as one.
+  expect(greps[0]![greps[0]!.length - 1]).toBe('--')
+  const pattern = greps[0]![greps[0]!.indexOf('-e') + 1]!
   expect(new RegExp(pattern, 'i').test("import { total } from './billing/invoice'")).toBe(true)
   // 30 importers less the 2 files in the area: the size read says so.
   const fit: any = await $.command.run({ command: 'mancer', args: 'fit' } as any)

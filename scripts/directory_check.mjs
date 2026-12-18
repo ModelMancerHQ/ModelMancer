@@ -104,6 +104,28 @@ each(reg, /\$\.process\.run\(\s*([^)]*)/g, (m, line) => {
 })
 each(reg, /\$\.process\.run\([^)]*'-C'/g, (_m, line) => fail(REGISTER, line, 'git -C: run git in the folder with { cwd } instead'))
 
+// 4b. Only the calls the README states. A new one fails here until the README's "What the plugin
+// does inside Claude Code" says what it does and this list names it.
+const CALLS = ['agent.list', 'clock.after', 'clock.sleep', 'command.register', 'command.run', 'config.list', 'config.set', 'env.get', 'fs.list', 'fs.read', 'fs.write', 'http.fetch', 'model.complete', 'process.run', 'prompt.submit', 'session.compact', 'session.identity', 'session.info', 'session.model', 'session.repo', 'session.usage', 'state.get', 'store.get', 'store.set', 'ui.invalidate', 'ui.resolve', 'ui.status', 'ui.toast']
+each(reg, /\$\.([a-z]+)\.([a-zA-Z]+)\b/g, (m, line) => {
+  if (!CALLS.includes(`${m[1]}.${m[2]}`)) fail(REGISTER, line, `$.${m[1]}.${m[2]}, a call the README does not state (scripts/directory_check.mjs CALLS)`)
+})
+each(reg, /\$\.env\.get\(\s*'([A-Z0-9_]+)'/g, (m, line) => {
+  if (!readme.includes(`\`${m[1]}\``)) fail(REGISTER, line, `reads ${m[1]}, which the README's list of environment variables does not name`)
+})
+// What it sends is built from named fields where it is sent.
+each(reg, /\$\.http\.fetch\([^\n]*?body:\s*([^\n]{0,40})/g, (m, line) => {
+  if (!/^JSON\.stringify\(\{/.test(m[1])) fail(REGISTER, line, '$.http.fetch with a body that is not an object literal of named fields')
+})
+// engine.create: its own noun, keys written out, everything beneath spread after it (replacing no one's).
+{
+  const at = reg.indexOf("on('engine.create'")
+  const body = at < 0 ? '' : reg.slice(at, reg.indexOf('\n  })', at))
+  if (at >= 0 && !/\.\.\.\(await next\(e\)\),?\s*\}\s*$/.test(body)) fail(REGISTER, lineOf(reg, at), 'engine.create: end the noun object with ...(await next(e)), so no noun beneath is replaced')
+  if (/__proto__|\bconstructor\b|\bprototype\b/.test(body)) fail(REGISTER, lineOf(reg, at), 'engine.create: __proto__, constructor or prototype')
+  if (/mancer:\s*mancerNoun\(\)|\.\.\.n\b/.test(body)) fail(REGISTER, lineOf(reg, at), 'engine.create: write the noun\'s keys out')
+}
+
 // 5. The plugin's one hooks module.
 const hooksJson = JSON.parse(read('hooks/hooks.json'))
 if (JSON.stringify(hooksJson.modules) !== JSON.stringify(['./register.ts'])) fail('hooks/hooks.json', 0, 'names a module other than ./register.ts')

@@ -1,7 +1,7 @@
 // Sharing anonymous counts (after a yes), and what this computer's other tools recorded.
 
-import { readToolReceipts, RECEIPT_TOOLS } from '../adapters/share'
-import { buildContribution, COMMUNITY_URL, CONSENT_VERSION, emptyFeatureCounts, hasCounts, isoWeek, mergeTallies, type PickCells, sharedOutcomes, tallyEstimates, tallyReceipts, tallyToolReceipts, type ToolReceipt, withEstimates, withEvidence, withFeatureCells, withinBudget, withLimitBands, withPicks, withProviderCells, withSliceCells } from '../core/community'
+import { readToolReceipts, RECEIPT_TOOLS } from '../core/tool-receipts'
+import { buildContribution, CONSENT_VERSION, emptyFeatureCounts, hasCounts, isoWeek, mergeTallies, type PickCells, sharedOutcomes, tallyEstimates, tallyReceipts, tallyToolReceipts, type ToolReceipt, withEstimates, withEvidence, withFeatureCells, withinBudget, withLimitBands, withPicks, withProviderCells, withSliceCells } from '../core/community'
 import { claimWeek, ASK_FILE, cliSharing, heldNo, readSharedText, releaseWeek, SHARED_FILE, type SharedCommunity, weekFree, withInstall } from '../core/install'
 import { ratesOf } from '../core/ledger'
 import { DATA_AS_OF } from '../core/models'

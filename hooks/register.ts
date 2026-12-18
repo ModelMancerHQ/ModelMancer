@@ -3,12 +3,13 @@
 // unchanged, and after repeated errors ModelMancer switches itself off for the session.
 
 import type { Register } from 'claude-code'
-import { readToolReceipts, RECEIPT_TOOLS } from '../adapters/share'
+import { readToolReceipts, RECEIPT_TOOLS } from '../core/tool-receipts'
 import { foldersUp, modelIn, ownModel as agentOwnModel, shippedModel, type AgentSource } from '../core/agents'
 import { agentCategory, ownWords, parseOverrides } from '../core/classify'
 import { codebaseKey, codebaseOf } from '../core/codebase'
-import { COMMUNITY_URL, CONSENT_TEXT, CONSENT_VERSION, countNudge, emptyFeatureCounts, hasCounts, isoWeek, previewText, SHARE_LEAD, SHARE_LEAD_SHORT, SHARE_TEAM_LEAD, sharedOutcomes, type PickCells } from '../core/community'
+import { CONSENT_TEXT, CONSENT_VERSION, countNudge, emptyFeatureCounts, hasCounts, isoWeek, previewText, SHARE_LEAD, SHARE_LEAD_SHORT, SHARE_TEAM_LEAD, sharedOutcomes, type PickCells } from '../core/community'
 import { COMMUNITY_DEFAULTS } from '../core/community-defaults'
+import { type Contribution, validContribution } from '../core/community-validate'
 import { checkBrief, FOOTER_MARK } from '../core/delegation'
 import { helperNotice } from '../core/handback'
 import { buildHistory, historyPreviewText, historyShareBlock } from '../core/history'
@@ -37,7 +38,7 @@ import { available, cap, change, consentCurrent, type Ctx, env, freshCommunity, 
 import { AGENT_FILES, AGENT_FOLDERS, inside } from './helpers'
 import { checkCost, learnRework, logReading, logSpend, MAX_FILES, recordFinished, weeklyForecast } from './learning'
 import { working } from './notices'
-import { commitReview, mancerNoun } from './noun'
+import { commitReview, mancerNoun, reviewWanted } from './noun'
 import { AUTOMATIC, FROM_PERSON, noteUnsure, READING_COMMAND, readingOn, readingTier, readRowDue } from './reading'
 import { READ_CHUNK, replayEnv, type ReplayRun, replayWords } from './replay'
 import { bandAfterPrompt, bandWanted, compacted, type Kept, maybeObserveNudge, modeChosen, modeReply, SHARE_NO, SHARE_THANKS, shareDue, shareMoment, TURN_ON_NO } from './rows'
@@ -76,9 +77,30 @@ export const register: Register = (on, options) => {
   /** The session start has read what was stored. */
   let started = false
 
+  // One noun of its own, $.mancer, written first: every noun beneath is spread after it, so a mancer
+  // noun already there stays and ModelMancer replaces no one's.
   on('engine.create', async ($, e, next) => {
-    const beneath = await next(e)
-    return { ...beneath, mancer: mancerNoun() }
+    const n = mancerNoun()
+    return {
+      mancer: {
+        receipts: n.receipts,
+        status: n.status,
+        limits: n.limits,
+        learned: n.learned,
+        lessons: n.lessons,
+        classify: n.classify,
+        preview: n.preview,
+        notes: n.notes,
+        review: n.review,
+        shareAnswer: n.shareAnswer,
+        setPeers: n.setPeers,
+        setAdvice: n.setAdvice,
+        setTeamRules: n.setTeamRules,
+        setDefaults: n.setDefaults,
+        setTeamAsks: n.setTeamAsks,
+      },
+      ...(await next(e)),
+    }
   })
 
   // -------------------------------------------------------------------------------------------
@@ -423,7 +445,8 @@ export const register: Register = (on, options) => {
     if (tool !== 'Bash' || typeof e.command !== 'string') return afterTool($, c, e, await next(e))
     const command: string = e.command
     // A risky commit: a note for the person, once per diff. The commit goes ahead unchanged.
-    if (c.s.mode === 'on' && /\bgit\s+(commit|push)\b/.test(command)) {
+    // git runs only where a review note can come of it: commitReview not off, or a team rule asking for reviews.
+    if (c.s.mode === 'on' && reviewWanted(c) && /\bgit\s+(commit|push)\b/.test(command)) {
       await safe($, c, 'review', undefined, async () => {
         const staged = await $.process.run(['git', 'diff', '--cached', '--name-only'], { cwd: c.cwd }).catch(() => null)
         const files = staged?.exitCode === 0 ? staged.stdout.split('\n').filter(Boolean) : []
@@ -626,7 +649,7 @@ export async function mancerCommand($: any, c: Ctx, e: { args: string }) {
       }
       // Claude writes it. Where a plugin may not start a turn, the instruction to send is shown instead.
       void submitHandoff($, c)
-      return { text: 'Asked Claude to write a summary of this conversation. Paste it into a new one to continue there.' }
+      return reply('Asked Claude to write a summary of this conversation. Paste it into a new one to continue there.')
     case 'week': {
       const v = rest[0]?.toLowerCase()
       if (v !== undefined && v !== 'last') return reply(notOneOf(rest[0]!, 'a week', ['last'], 'Use /mancer week, or /mancer week last for all of last week.'))
@@ -708,7 +731,7 @@ export async function mancerCommand($: any, c: Ctx, e: { args: string }) {
         [
           `Community sharing: ${state}.`,
           ...(open ? ['', CONSENT_TEXT, '', 'Yes: /mancer share on · No: /mancer share off · See exactly what would be sent: /mancer share preview', ''] : []),
-          `Last shared: ${cm.lastUpload ? localDate(cm.lastUpload) : 'never'}${COMMUNITY_URL ? '' : ' (the community service is not live yet, so nothing is sent)'}`,
+          `Last shared: ${cm.lastUpload ? localDate(cm.lastUpload) : 'never'}`,
           `Your install id: ${cm.install}. To have your raw contributions deleted, email this id to ${SUPPORT_EMAIL}. /mancer share reset gives this computer a new id.`,
           `Starting picks from shared counts in this release: ${COMMUNITY_DEFAULTS ? `yes, from ${COMMUNITY_DEFAULTS.installs} installs` : 'not yet'}.`,
           ...(sharing(c) ? ['Your past weeks can be shared once too: /mancer replay share preview shows exactly what, /mancer replay share send sends it.'] : []),
@@ -918,7 +941,7 @@ async function commitState($: any, root: string, hash: string, endedAt: number):
 export async function settleCommits($: any, c: Ctx) {
   const at = now()
   const stale = c.persisted.receipts.some((r) => r.commits && at - r.endedAt > SETTLE_UNTIL_MS)
-  const due = wantsToShare(c) ? dueForSettling(c.persisted.receipts, c.repo, at) : []
+  const due = sharing(c) ? dueForSettling(c.persisted.receipts, c.repo, at) : []
   if (!stale && !due.length) return
   const key = (r: Receipt) => `${r.id}:${r.endedAt}`
   const lookups = async () => {
@@ -951,7 +974,7 @@ export async function importers($: any, c: Ctx, terms: string[]): Promise<number
   if (!terms.length || !c.files) return null
   // git grep is line-based and reads each line of a pattern as its own pattern: `.*` stays on one line.
   const pattern = `(import|require|from|include|using|use).*(${terms.join('|')})`
-  const run = $.process.run(['git', 'grep', '-l', '-i', '-E', '--max-count=1', pattern], { cwd: c.root }).catch(() => null)
+  const run = $.process.run(['git', 'grep', '-l', '-i', '-E', '--max-count=1', '-e', pattern, '--'], { cwd: c.root }).catch(() => null)
   const r = await Promise.race([run, $.clock.sleep(1500).then(() => null)]).catch(() => null)
   if (!r || (r.exitCode !== 0 && r.exitCode !== 1) || typeof r.stdout !== 'string') return null
   return r.stdout.split('\n').filter(Boolean).length
@@ -991,7 +1014,7 @@ async function versionCheck($: any, c: Ctx) {
   if (!plan) return
   const claim = await writeVersionCheck($, plan.next, held.version)
   if (!claim.isSet) return
-  const res = await $.http.fetch('https://api.modelmancer.dev/v1/version', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(plan.body), timeoutMs: VERSION_TIMEOUT_MS }).catch(() => null)
+  const res = await $.http.fetch('https://api.modelmancer.dev/v1/version', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: plan.body.version, week: plan.body.week, month: plan.body.month }), timeoutMs: VERSION_TIMEOUT_MS }).catch(() => null)
   if (!res || !res.ok) {
     // Not counted (no answer, rate-limited or a server error): try again next session. Any other
     // refusal would repeat, so the day stays claimed.
@@ -1122,10 +1145,6 @@ export async function atRest($: any, c: Ctx, last: number | null = null) {
     c.cacheTimer = null
     if (c.idle) void atRest($, c, end).catch(() => {})
   })
-}
-
-function toastAll($: any, c: Ctx, notes: string[]) {
-  for (const n of notes) toast($, c, n)
 }
 
 // From hooks/reading.ts's logic.
@@ -1281,7 +1300,7 @@ export async function replayShare($: any, c: Ctx, what: string, rest: string[]):
   const again = rest.some((a) => a === '--again' || a === 'again')
   const args = rest.filter((a) => a !== '--again' && a !== 'again')
   const cm = c.persisted.community
-  const block = historyShareBlock({ consent: cm.consent, version: cm.version, setting: c.opt.community, url: COMMUNITY_URL })
+  const block = historyShareBlock({ consent: cm.consent, version: cm.version, setting: c.opt.community })
   if (block) return block
   const { all, days, bad } = replayArgs(args)
   if (bad !== undefined) return replayWords(bad)
@@ -1295,7 +1314,8 @@ export async function replayShare($: any, c: Ctx, what: string, rest: string[]):
     const done: string[] = []
     let failed: string | null = null
     for (const body of todo) {
-      const res = await $.http.fetch('https://community.modelmancer.dev/v1/contribute', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
+      const out = sendable(body)
+      const res = out ? await $.http.fetch('https://community.modelmancer.dev/v1/contribute', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ schema: out.schema, install: out.install, week: out.week, version: out.version, data: out.data, format: out.format, consent: out.consent, source: out.source, cats: out.cats, providers: out.providers, slices: out.slices, features: out.features, picks: out.picks, est: out.est, lim: out.lim }) }).catch(() => null) : null
       if (!res?.ok) {
         failed = body.week
         break
@@ -1612,13 +1632,18 @@ export async function syncInstall($: any, c: Ctx) {
   })
 }
 
+/** A body as the community service takes it, or null: what does not pass its own check is never sent. */
+export function sendable(body: unknown): Contribution | null {
+  return validContribution(body) ? body : null
+}
+
 /**
  * Weekly, only with consent, only once a community service exists. Failures are silent and retried next
  * session. A week the command line already sent is skipped; the week is claimed in the shared file
  * just before sending, so the command line skips it too.
  */
 export async function communityUpload($: any, c: Ctx) {
-  if (!sharing(c) || !COMMUNITY_URL || now() - c.persisted.community.lastUpload < 7 * 86400_000) return
+  if (!sharing(c) || now() - c.persisted.community.lastUpload < 7 * 86400_000) return
   const week = isoWeek(now())
   const f = await readShared($)
   if (f && !weekFree(f.shared, week)) return
@@ -1636,7 +1661,8 @@ export async function communityUpload($: any, c: Ctx) {
       return taken ? null : claimWeek(withInstall(s, c.persisted.community.install).shared, week, 'claude-code')
     })
   if (taken) return
-  const res = await $.http.fetch('https://community.modelmancer.dev/v1/contribute', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
+  const out = sendable(body)
+  const res = out ? await $.http.fetch('https://community.modelmancer.dev/v1/contribute', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ schema: out.schema, install: out.install, week: out.week, version: out.version, data: out.data, format: out.format, consent: out.consent, source: out.source, cats: out.cats, providers: out.providers, slices: out.slices, features: out.features, picks: out.picks, est: out.est, lim: out.lim }) }).catch(() => null) : null
   if (!res?.ok && f) {
     // Give the week back (only this sender's claim): the command line, or the next session, may send it.
     await changeShared($, (s, exists) => (exists ? releaseWeek(s, week, 'claude-code') : null))

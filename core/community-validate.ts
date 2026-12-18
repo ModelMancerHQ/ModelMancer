@@ -249,6 +249,18 @@ const plain = (cell: Cell): Cell => (cell.wk ? { n: cell.n, good: cell.good, bad
  * consent version is on it.
  */
 export function withinBudget(c: Contribution): Contribution {
+  return wire(trimmed(c))
+}
+
+/**
+ * A contribution as it is shown and sent: its named fields in one fixed order (the plugin's request
+ * names the same fields in the same order), so the preview is the sent text byte for byte.
+ */
+export function wire(c: Contribution): Contribution {
+  return JSON.parse(JSON.stringify({ schema: c.schema, install: c.install, week: c.week, version: c.version, data: c.data, format: c.format, consent: c.consent, source: c.source, cats: c.cats, providers: c.providers, slices: c.slices, features: c.features, picks: c.picks, est: c.est, lim: c.lim }))
+}
+
+function trimmed(c: Contribution): Contribution {
   if (JSON.stringify(c).length <= BODY_BUDGET) return c
   let out: Contribution = c
   const fits = () => JSON.stringify(out).length <= BODY_BUDGET

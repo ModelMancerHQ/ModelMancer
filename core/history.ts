@@ -216,11 +216,10 @@ export function buildHistory(inputs: readonly HistoryInput[], o: HistoryOptions)
 }
 
 /** What stops history sharing, or null when it may go ahead. Never asks: a yes is the person's own, through /mancer share on. */
-export function historyShareBlock(o: { consent: Consent; version: number; setting: 'ask' | 'share' | 'off'; url: string }): string | null {
+export function historyShareBlock(o: { consent: Consent; version: number; setting: 'ask' | 'share' | 'off' }): string | null {
   if (o.setting === 'off') return 'Sharing is turned off by the plugin setting "community": "off". Nothing was built or sent.'
   if (o.consent !== 'yes') return 'Sharing past history needs your yes to weekly sharing first. Read the wording with /mancer share, and say yes with /mancer share on. Nothing was built or sent.'
   if (o.version < CONSENT_VERSION) return 'The wording of sharing has changed since your yes, so nothing is sent until you say yes again: /mancer share shows the wording, /mancer share on agrees to it. Nothing was built or sent.'
-  if (!o.url) return 'The community service is not live yet, so there is nowhere to send history. Nothing was built or sent.'
   return null
 }
 

@@ -1,7 +1,7 @@
 // The /mancer command.
 
 import type { Override } from '../core/classify'
-import { COMMUNITY_URL, CONSENT_TEXT, countNudge, emptyFeatureCounts, previewText, sharedOutcomes } from '../core/community'
+import { CONSENT_TEXT, countNudge, emptyFeatureCounts, previewText, sharedOutcomes } from '../core/community'
 import { COMMUNITY_DEFAULTS } from '../core/community-defaults'
 import { emptyLearned, SAY_WHICH_WAY } from '../core/learn'
 import { ratesOf, weeklyRisk } from '../core/ledger'

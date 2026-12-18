@@ -1,7 +1,6 @@
 // /mancer replay: past conversations on this computer, read locally and only when asked.
 
 import { codebaseKey } from '../core/codebase'
-import { COMMUNITY_URL } from '../core/community'
 import { buildHistory, historyPreviewText, historyShareBlock } from '../core/history'
 import { DATA_AS_OF } from '../core/models'
 import { RELEASE as VERSION } from '../core/release'
