@@ -1,7 +1,7 @@
 {
   "name": "modelmancer",
   "displayName": "ModelMancer",
-  "version": "0.8.13",
+  "version": "0.8.14",
   "description": "Picks the right Claude model and effort for every task and helper agent: best quality at the lowest cost, learning from your outcomes.",
   "license": "MIT",
   "userConfig": {
@@ -111,12 +111,6 @@
   },
   "repository": "https://github.com/ModelMancerHQ/ModelMancer",
   "types": "./types/index.d.ts",
-  "network": {
-    "hosts": [
-      "api.modelmancer.dev",
-      "community.modelmancer.dev"
-    ]
-  },
   "keywords": [
     "model-routing",
     "cost",

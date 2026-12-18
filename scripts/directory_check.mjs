@@ -92,12 +92,12 @@ each(reg, /\$\.state\.get\(\s*([^)]*)\)/g, (m, line) => {
 each(reg, /\$\.config\.set\(\s*([^)]*)\)/g, (m, line) => {
   if (!/^\{\s*key:\s*'modelmancer\.mode'/.test(m[1].trim())) fail(REGISTER, line, "$.config.set with a key other than the fixed 'modelmancer.mode'")
 })
-const manifest = JSON.parse(read('.claude-plugin/plugin.json'))
-const hosts = manifest.network?.hosts ?? []
+// The only hosts the hooks module may fetch from; the README's "What it sends" names the same two.
+const hosts = ['api.modelmancer.dev', 'community.modelmancer.dev']
 each(reg, /\$\.http\.fetch\(\s*([^,)]*)/g, (m, line) => {
   const url = /^'(https:\/\/([^/']+)[^']*)'$/.exec(m[1].trim())
   if (!url) fail(REGISTER, line, '$.http.fetch with an address that is not a fixed https string')
-  else if (!hosts.includes(url[2])) fail(REGISTER, line, `$.http.fetch to ${url[2]}, which plugin.json's network.hosts does not list`)
+  else if (!hosts.includes(url[2])) fail(REGISTER, line, `$.http.fetch to ${url[2]}, which this check's host list does not list`)
 })
 each(reg, /\$\.process\.run\(\s*([^)]*)/g, (m, line) => {
   if (!/^\[\s*'git'/.test(m[1].trim())) fail(REGISTER, line, '$.process.run runs something other than a fixed git command')

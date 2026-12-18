@@ -404,7 +404,7 @@ agyx() { agy $(mm route --tool agy --format args "$*") -p "$*"; }
 
 ### GitHub Copilot CLI
 
-Install: `npm install -g @github/copilot` (or `brew install --cask copilot-cli`)
+Install: follow the install instructions at https://github.com/github/copilot-cli
 ([install](https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli)).
 Flags: `--model=<id>`, `--effort=<level>` (alias `--reasoning-effort`, low to max), one-shot
 `-p "<prompt>"`; `COPILOT_MODEL` sets the model (no effort variable); `~/.copilot/settings.json` takes
@@ -420,7 +420,7 @@ copilotx() { copilot $(mm route --tool copilot --format args "$*") -p "$*"; }
 
 ### Aider
 
-Install: `python -m pip install aider-install && aider-install`
+Install: follow the install instructions at https://aider.chat/docs/install.html
 ([install](https://aider.chat/docs/llms/openai.html)). Flags: `--model <provider>/<id>`,
 `--reasoning-effort` (documented values low, medium, high, so the command stays within them),
 one-shot `--message "<task>"`; variables `AIDER_MODEL`, `AIDER_REASONING_EFFORT`; settings in
@@ -436,7 +436,7 @@ aiderx() { aider $(mm route --tool aider --format args "$*") --message "$*"; }
 
 ### Cline CLI
 
-Install: `npm install -g cline` (Node 20 or later). Flags: `-P <provider>` (`anthropic`,
+Install: follow the install instructions at https://cline.bot (Node 20 or later). Flags: `-P <provider>` (`anthropic`,
 `openai-native`, `gemini`), `-m <model-id>`, `--thinking none|low|medium|high|xhigh`; a task is the
 argument ([CLI reference](https://docs.cline.bot/cli/), [model orchestration](https://docs.cline.bot/cli/samples/model-orchestration)).
 Cline runs without asking for approval by default; add `--auto-approve false` to keep approvals.
@@ -470,7 +470,7 @@ command never waits. Without `share on` nothing is counted or sent
 
 ### OpenCode
 
-Install: follow the install instructions at https://opencode.ai (or `npm install -g @opencode/cli`)
+Install: follow the install instructions at https://opencode.ai
 ([docs](https://opencode.ai/docs/)). The model and effort go together as
 `--model provider/model#variant` for `opencode run` ([models](https://opencode.ai/docs/models/),
 [CLI](https://opencode.ai/docs/cli/)). Variants come from each model's catalog entry, and a variant

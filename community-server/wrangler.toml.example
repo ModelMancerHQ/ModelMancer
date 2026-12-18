@@ -5,7 +5,7 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "modelmancer-community"
-database_id = "<from: npx wrangler d1 create modelmancer-community>"
+database_id = "<from: wrangler d1 create modelmancer-community>"
 
 # Cloudflare Email Sending, for the owner's weekly proposal email (sender hello@modelmancer.dev).
 # Optional: without it, the weekly check logs and sends nothing.
@@ -23,7 +23,7 @@ simple = { limit = 10, period = 60 }
 [triggers]
 crons = ["0 8 * * 1"]
 
-# Secrets, not here: npx wrangler secret put ADMIN_SECRET / READ_SECRET / OWNER_EMAIL
+# Secrets, not here: wrangler secret put ADMIN_SECRET / READ_SECRET / OWNER_EMAIL
 
 # Logs off: the service keeps no request logs.
 [observability]

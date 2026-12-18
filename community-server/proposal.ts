@@ -137,7 +137,7 @@ export function proposalMail(p: Proposal): { subject: string; text: string } {
     ``,
     `   A 409 means the pool moved on since this email: fetch the proposal again and approve its hash.`,
     `3. For the free plugin, paste its "free" object (without the cells cut by codebase type, which only ModelMancer Pro gets) into core/community-defaults.ts as COMMUNITY_DEFAULTS, run claude plugin test . and release.`,
-    `4. Redeploy the community service (npx wrangler deploy in community-server/) so it compares with the new release.`,
+    `4. Redeploy the community service (wrangler deploy in community-server/) so it compares with the new release.`,
     ``,
     `Proposal ${p.hash?.slice(0, 12)}. You get one email per distinct proposal.`,
   ]
