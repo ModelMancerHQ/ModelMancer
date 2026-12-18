@@ -445,23 +445,44 @@ ModelMancer is a Claude Code mod. Everything it can do, in one place:
 - **Network:** it contacts only `api.modelmancer.dev` (the daily version check above) and
   `community.modelmancer.dev` (weekly counts, only after you said yes to sharing). Both are fixed
   addresses in the code and listed in `plugin.json`.
-- **Programs:** it runs only `git`, with fixed arguments and no shell: `git diff --cached --name-only`
-  before a commit (for the commit review), and `git log`, `git ls-files` and `git grep` in the
-  current repository to notice later fixes and the codebase type. Nothing is downloaded or installed.
-- **Model and effort:** in `on` mode it sets the model and effort of each request and helper agent.
-  It does not change what Claude writes.
+- **Programs:** it runs only `git`, read-only, with fixed arguments and no shell, in the current
+  repository: `git diff --cached --name-only` before a commit (for the commit review);
+  `git rev-parse`, `git for-each-ref` and `git log` to see whether a commit from a finished task was
+  later reverted; `git ls-files` and `git grep` for the codebase type. Nothing is downloaded or
+  installed, and nothing it fetches is ever run.
+- **Model and effort:** in `on` mode it sets the model and effort of each request (the `turn.step`
+  hook) and of each helper agent (`agent.spawn`). It changes nothing else in a request, and nothing in
+  Claude's reply: it adds no tool calls, changes none, and takes no permission decision.
 - **Tool calls:** before a `git commit` or `git push` it may hold the commit for one independent
   review (setting `commitReview`) by answering that call with a note instead of running it; other
   tool calls run as Claude asked.
-- **Text it adds:** short notes beside your prompt or a tool result (risk reminders, the delegation
-  policy, a failing check).
-- **Prompts it sends:** only when you click a button that says so, such as the handoff summary or
-  shortening the conversation (`/compact`); the text is fixed in the code (`core/session-nudges.ts`).
+- **Text it adds:** short notes beside your prompt or a tool result (risk reminders, a failing
+  check), and, with `delegation` on, one section at the end of the system prompt (the `prompt.compose`
+  hook): the delegation policy, fixed text in `core/delegation.ts`. It removes and changes no other
+  section.
+- **Its own calls:** it adds one call of its own, `$.mancer` (the `engine.create` hook), a read-only
+  view of its numbers that ModelMancer Pro and other plugins can ask for. It replaces no built-in call
+  (files, network, programs and the rest stay Claude Code's own).
+- **What it reads of Claude Code:** the list of loaded plugins (`$.state`, `engine.plugins`), only to
+  tell whether this copy was added on claude.ai, so the update hint names the right way to update.
+- **Prompts and commands it runs:** only when you click a button that says so. Shorten it runs
+  `/compact` with fixed instructions on what to keep; Hand off submits one fixed prompt asking Claude
+  to write a handoff summary. Both texts are in `core/session-nudges.ts`, and neither carries anything
+  out of your computer: they go to Claude like any message you type. It registers one command of its
+  own, `/mancer`.
 - **Second opinion:** only with `secondOpinion` on, a small model reads your message (up to 1,500
   characters) through your own Claude connection.
-- **Settings it changes:** only its own `mode` setting, when you run `/mancer on`, `observe` or `off`.
-- **Files it writes:** its own data in `~/.modelmancer` (or `MODELMANCER_HOME`) and Claude Code's
-  plugin storage. It never writes into your project or into its own plugin folder.
+- **Settings it changes:** only its own `mode` setting (`modelmancer.mode`), when you run
+  `/mancer on`, `observe` or `off` or press Turn on, so the choice holds in new sessions. No Claude
+  Code setting, permission mode or environment variable is changed.
+- **Files it writes:** its own data in `~/.modelmancer` (or `MODELMANCER_HOME`): `community.json`,
+  your sharing choice, and Claude Code's plugin storage. None of them is a settings, instructions,
+  build or start-up file, and no other tool runs or reads them. It never writes into your project or
+  into its own plugin folder.
+- **What it sends, and where:** to `api.modelmancer.dev`, the version number once a day; to
+  `community.modelmancer.dev`, only after you said yes, weekly counts (tasks, models, efforts,
+  outcomes) with no prompt text, code, file names or paths. Nothing it reads from the conversation is
+  sent anywhere else.
 - **Credentials:** the Claude Code plugin reads none. The separate command-line adapters for other
   tools (OpenCode, Gemini CLI, the proxy) use the API key you already gave that tool.
 

@@ -16,7 +16,7 @@ const scalar = (raw: string): string => {
 
 /** Reads an agent file's frontmatter (`---` on its first line); null when it has none. */
 export function parseAgentFile(text: string): AgentFile | null {
-  const lines = text.replace(/^﻿/, '').split(/\r?\n/)
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
   if (lines[0]?.trim() !== '---') return null
   const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---')
   if (end < 0) return null

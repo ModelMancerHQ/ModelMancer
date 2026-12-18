@@ -20,7 +20,6 @@ import type { TeamPolicy } from '../core/policy'
 import { appendLog, type LogEntry } from '../core/report'
 import { emptyFitHistory, emptyWatched, type Env, type FinishedRef, type FitHistory, freshNudgeMemory, initialState, type Mode, type NudgeMemory, type ObserveNudgeMemory, observeNudgeMemory, type Receipt, type State, type Watched } from '../core/session'
 import type { UpdatePath } from '../core/versioncheck'
-import { toast } from './notices'
 
 export const MAX_ERRORS = 5
 
@@ -248,21 +247,6 @@ export function log(c: Ctx, event: string, detail: string) {
   change(c, (p) => ({ ...p, log: appendLog(p.log, entry) }))
 }
 
-/** Runs a piece of engine work; on error counts it, logs it, and returns the fallback. */
-export async function safe<T>($: any, c: Ctx, what: string, fallback: T, work: () => Promise<T> | T): Promise<T> {
-  if (c.errors >= MAX_ERRORS) return fallback
-  try {
-    return await work()
-  } catch (err) {
-    c.errors++
-    log(c, 'error', `${what}: ${String((err as Error)?.message ?? err).slice(0, 200)}`)
-    if (c.errors >= MAX_ERRORS) {
-      c.s = { ...c.s, mode: 'off' }
-      toast($, c, 'ModelMancer hit repeated internal errors and switched itself off for this session. /mancer log shows why.')
-    }
-    return fallback
-  }
-}
 
 /** One change to the saved data, as a function of it, so it can be replayed on a newer copy. */
 type Change = (p: Persisted) => Persisted

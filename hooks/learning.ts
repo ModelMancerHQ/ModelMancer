@@ -15,73 +15,11 @@ import { keptRecent, pinModel, RECEIPT_LIMIT } from './stored'
 
 export const LESSON_LIMIT = 300
 
-/**
- * What local git history says about one commit a task made: on no branch or tag any more (undone),
- * reverted in the week after the task (undone), or still there (kept). Any failure to ask, or a commit
- * this clone does not have, is no answer: the task stays unsettled. Only the verdict leaves this function.
- */
-async function commitState($: any, root: string, hash: string, endedAt: number): Promise<CommitState> {
-  if (!/^[0-9a-f]{7,40}$/.test(hash)) return 'unknown'
-  const git = (args: string[]) => $.process.run(['git', '-C', root, ...args]).catch(() => null)
-  const answer = (r: any): string | null => (r?.exitCode === 0 && typeof r.stdout === 'string' ? r.stdout.trim() : null)
-  const id = answer(await git(['rev-parse', '--verify', '--quiet', `${hash}^{commit}`]))
-  if (!id || !/^[0-9a-f]{40,64}$/.test(id)) return 'unknown'
-  const refs = answer(await git(['for-each-ref', '--contains', id, '--count=1', '--format=%(refname)']))
-  if (refs === null) return 'unknown'
-  if (!refs) return 'undone'
-  const since = Math.floor(endedAt / 1000)
-  const revert = answer(await git(['log', '--all', '--fixed-strings', `--grep=This reverts commit ${id}`, '--format=%H', '-n', '1', `--since=${since}`, `--until=${since + 7 * 86400}`]))
-  return revert === null ? 'unknown' : revert ? 'undone' : 'kept'
-}
 
-/**
- * On a session start: tasks a week or two old whose commits are not judged yet are looked up in the
- * local git history, for installs that share (only the count of undone commits is ever sent). Hashes
- * of tasks too old to judge are dropped. Bounded in time; never blocks work for long.
- */
-export async function settleCommits($: any, c: Ctx) {
-  const at = now()
-  const stale = c.persisted.receipts.some((r) => r.commits && at - r.endedAt > SETTLE_UNTIL_MS)
-  const due = wantsToShare(c) ? dueForSettling(c.persisted.receipts, c.repo, at) : []
-  if (!stale && !due.length) return
-  const key = (r: Receipt) => `${r.id}:${r.endedAt}`
-  const lookups = async () => {
-    const out = new Map<string, CommitState[]>()
-    for (const i of due) {
-      const r = c.persisted.receipts[i]!
-      const states: CommitState[] = []
-      for (const h of r.commits ?? []) states.push(await commitState($, c.root, h, r.endedAt))
-      out.set(key(r), states)
-    }
-    return out
-  }
-  const verdicts = due.length ? await Promise.race([lookups(), $.clock.sleep(5000).then(() => new Map<string, CommitState[]>())]).catch(() => new Map<string, CommitState[]>()) : new Map<string, CommitState[]>()
-  change(c, (p) => ({ ...p, receipts: dropStaleHashes(p.receipts.map((r) => (verdicts.has(key(r)) ? settleReceipt(r, verdicts.get(key(r))!, at) : r)), at) }))
-  c.dirty = true
-}
 
-const MAX_FILES = 50_000
+export const MAX_FILES = 50_000
 
-/** The repository's tracked file paths; null outside a git repository. */
-export async function trackedFiles($: any, root: string): Promise<string[] | null> {
-  const r = await $.process.run(['git', '-C', root, 'ls-files']).catch(() => null)
-  if (r?.exitCode !== 0 || typeof r.stdout !== 'string') return null
-  return r.stdout.split('\n', MAX_FILES).filter(Boolean)
-}
 
-/**
- * How many files import the area a task names: the blast radius of a change there. One bounded
- * `git grep` (fixed terms of letters, digits and dashes only), given up on after 1.5 seconds.
- */
-export async function importers($: any, c: Ctx, terms: string[]): Promise<number | null> {
-  if (!terms.length || !c.files) return null
-  // git grep is line-based and reads each line of a pattern as its own pattern: `.*` stays on one line.
-  const pattern = `(import|require|from|include|using|use).*(${terms.join('|')})`
-  const run = $.process.run(['git', '-C', c.root, 'grep', '-l', '-i', '-E', '--max-count=1', pattern]).catch(() => null)
-  const r = await Promise.race([run, $.clock.sleep(1500).then(() => null)]).catch(() => null)
-  if (!r || (r.exitCode !== 0 && r.exitCode !== 1) || typeof r.stdout !== 'string') return null
-  return r.stdout.split('\n').filter(Boolean).length
-}
 
 /** A task ended: learn from it, keep its receipt. */
 export function recordFinished(c: Ctx, f: { task: Task; receipt: Receipt }) {

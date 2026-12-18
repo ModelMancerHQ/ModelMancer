@@ -3,7 +3,7 @@
 
 import { expect, test } from 'claude-code/testing'
 import { change, MAX_ERRORS, newCtx, optionsOf } from '../hooks/context'
-import { save } from '../hooks/stored'
+import { save } from '../hooks/register'
 import { logText } from '../core/report'
 
 function engine(on: any) {

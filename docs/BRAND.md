@@ -9,11 +9,11 @@ The crow is the one that picks the step.
 
 | File | Use |
 |---|---|
-| `assets/logo-mark.svg` | Light backgrounds |
-| `assets/logo-mark-dark.svg` | Dark backgrounds |
-| `assets/logo-monochrome.svg` | One colour, follows the text colour (`currentColor`) |
-| `assets/icon.svg`, `assets/icon.png` (512 px) | App icon: the mark on a dark rounded tile |
-| `assets/favicon.svg` | Browser tab icon, same as the app icon |
+| assets/logo-mark.svg | Light backgrounds |
+| assets/logo-mark-dark.svg | Dark backgrounds |
+| assets/logo-monochrome.svg | One colour, follows the text colour (`currentColor`) |
+| assets/icon.svg, assets/icon.png (512 px) | App icon: the mark on a dark rounded tile |
+| assets/favicon.svg | Browser tab icon, same as the app icon |
 
 - The eye is cut out of the shape, so the background shows through on any colour.
 - Keep clear space around the mark of at least the height of the tallest step.
@@ -49,7 +49,7 @@ The effort steps are drawn as a staircase, light to ink, with the crow on the st
 
 ## Social preview
 
-`assets/social-preview.png` (1200 × 630) is the share image of modelmancer.dev and the GitHub social preview: set it in the repository's Settings, General, Social preview.
+assets/social-preview.png (1200 × 630) is the share image of modelmancer.dev and the GitHub social preview: set it in the repository's Settings, General, Social preview.
 
 ## Type
 

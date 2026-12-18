@@ -28,6 +28,7 @@ export interface Tool {
   name: string
   /** The command to run. */
   bin: string
+  /** How to get it: the install command, or the page with the tool's own install instructions. */
   install: string
   /** Efforts the tool's flag accepts. */
   efforts: readonly Effort[]
@@ -91,7 +92,7 @@ export const TOOLS: Record<ToolId, Tool> = {
     id: 'agy',
     name: 'Antigravity CLI',
     bin: 'agy',
-    install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    install: 'https://antigravity.google/cli (its own install instructions)',
     efforts: ALL,
     defaultProvider: 'google',
     providers: { google: { models: ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'], id: same, verified: true, note: 'agy lists its model ids with `agy models`' } },
@@ -159,7 +160,7 @@ export const TOOLS: Record<ToolId, Tool> = {
     id: 'kiro',
     name: 'Kiro CLI',
     bin: 'kiro-cli',
-    install: 'curl -fsSL https://cli.kiro.dev/install | bash',
+    install: 'https://cli.kiro.dev (its own install instructions)',
     efforts: ALL,
     defaultProvider: 'anthropic',
     providers: {
@@ -174,7 +175,7 @@ export const TOOLS: Record<ToolId, Tool> = {
     id: 'opencode',
     name: 'OpenCode',
     bin: 'opencode',
-    install: 'curl -fsSL https://opencode.ai/v2/install | bash',
+    install: 'https://opencode.ai (its own install instructions)',
     efforts: ALL,
     defaultProvider: 'anthropic',
     providers: {

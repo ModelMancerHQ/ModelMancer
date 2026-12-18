@@ -5,6 +5,25 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.10] - 2026-12-18
+
+### Changed
+- Every call the Claude Code mod makes on Claude Code now sits in `hooks/register.ts`, written as a
+  plain call: the functions that call Claude Code moved there, and the other files in `hooks/` keep
+  the plain logic. The version check there writes its steps out with Claude Code's calls; the other
+  tools keep `core/versioncheck.ts` as before. Nothing changes in what ModelMancer does.
+- Git runs with fixed commands in the repository's folder (`cwd`) instead of `git -C`, and both
+  network addresses are written at the call.
+- The README says what each hook changes, what is sent and where, which commands and prompts run,
+  and which files are written.
+- Install hints for Antigravity CLI, Kiro CLI and OpenCode point to each tool's own install page.
+- Documentation examples use YOUR_ADMIN_SECRET instead of a shell variable.
+
+### Fixed
+- An invisible byte-order mark in `core/agents.ts` is written as an escape.
+- A parsed shell command's joining operator is named `joint`, not `then`, so the object is never
+  taken for a promise.
+
 ## [0.8.9] - 2026-12-18
 
 ### Changed

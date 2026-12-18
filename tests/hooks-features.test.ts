@@ -382,7 +382,7 @@ test('observe nudge: not when the setting is on', { options: { mode: 'on' } }, a
 test('keepMode: the choice goes to the plugin\'s mode row in /config, unless a trusted source owns it', async () => {
   const fake = (rows: any[], deny?: string) => {
     const set: any[] = []
-    return { set, $: { config: { list: async () => rows, setMode: async (value: any) => (set.push({ key: 'modelmancer.mode', value }), deny ? { deny } : { value }) } } }
+    return { set, $: { config: { list: async () => rows, set: async (a: any) => (set.push(a), deny ? { deny } : { value: a.value }) } } }
   }
   const row = (o: any = {}) => ({ key: 'modelmancer.mode', provider: { plugin: 'modelmancer' }, isLocked: false, value: 'observe', ...o })
   let f = fake([{ key: 'theme', provider: { plugin: 'engine' }, isLocked: false, value: 'dark' }, row()])

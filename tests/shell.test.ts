@@ -36,7 +36,7 @@ test('a check is a command that runs, not a word in the line', () => {
 })
 
 test('commands, joins, quotes and substitutions', () => {
-  expect(shellCommands('a "b c" && d | e; f & g').map((c) => [c.words, c.then])).toEqual([[['a', 'b c'], '&&'], [['d'], '|'], [['e'], ';'], [['f'], '&'], [['g'], '']])
+  expect(shellCommands('a "b c" && d | e; f & g').map((c) => [c.words, c.joint])).toEqual([[['a', 'b c'], '&&'], [['d'], '|'], [['e'], ';'], [['f'], '&'], [['g'], '']])
   expect(shellCommands('echo "$(npm test; x)" `pytest` 2>&1').map((c) => c.words.length)).toEqual([3])
   expect(shellCommands('')).toEqual([])
   expect(shellCommands('echo "open').map((c) => c.words)).toEqual([['echo', 'open']])

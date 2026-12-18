@@ -386,7 +386,7 @@ version number and two yes/no flags; the command never waits). Off with `MODELMA
 
 ### Antigravity CLI (`agy`)
 
-Install: `curl -fsSL https://antigravity.google/cli/install.sh | bash`
+Install: follow the install instructions at https://antigravity.google/cli
 ([getting started](https://antigravity.google/docs/getting-started?tab=cli)).
 Flags: `--model`, `--effort` (low to max by model; Neon and Hydrogen add xhigh), one-shot
 `-p "<prompt>"` ([CLI reference](https://antigravity.google/docs/cli/reference),
@@ -448,7 +448,7 @@ clinex() { cline $(mm route --tool cline --format args "$*") "$*"; }
 
 ### Kiro CLI
 
-Install: `curl -fsSL https://cli.kiro.dev/install | bash`
+Install: follow the install instructions at https://cli.kiro.dev
 ([installation](https://kiro.dev/docs/getting-started/installation/)). Flags:
 `kiro-cli chat --model <id> --effort low|medium|high|xhigh|max`, one-shot
 `--no-interactive "<prompt>"`; `kiro-cli settings chat.defaultModel <id>` sets the default
@@ -470,7 +470,7 @@ command never waits. Without `share on` nothing is counted or sent
 
 ### OpenCode
 
-Install: `curl -fsSL https://opencode.ai/v2/install | bash` (or `npm install -g @opencode/cli`)
+Install: follow the install instructions at https://opencode.ai (or `npm install -g @opencode/cli`)
 ([docs](https://opencode.ai/docs/)). The model and effort go together as
 `--model provider/model#variant` for `opencode run` ([models](https://opencode.ai/docs/models/),
 [CLI](https://opencode.ai/docs/cli/)). Variants come from each model's catalog entry, and a variant

@@ -190,11 +190,11 @@ const PRINTED_FAILURE = /\b\w*(?:exit|code|status|result|rc)\w*\W{0,4}[1-9]\d{0,
 function printedExit(all: readonly ShellCommand[], i: number, output: string): boolean | null {
   // `$?` is the code of the command right before it; PIPESTATUS[0] that of the first in the pipe.
   let at = i + 1
-  while (all[at - 1]?.then === '|') at++
+  while (all[at - 1]?.joint === '|') at++
   const text = (c: ShellCommand | undefined) => (c && PRINTS.test(c.words[0] ?? '') ? c.words.slice(1).join(' ').replace(/\\n$/, '') : '')
   const mine = text(all[at])
   const code = mine.match(CODE)?.[0]
-  if (!code || all[at - 1]!.then !== ';' || (code === '$?' && at !== i + 1) || (at > i + 1 && all[i - 1]?.then === '|')) return null
+  if (!code || all[at - 1]!.joint !== ';' || (code === '$?' && at !== i + 1) || (at > i + 1 && all[i - 1]?.joint === '|')) return null
   const [before, after] = [mine.slice(0, mine.indexOf(code)), mine.slice(mine.indexOf(code) + code.length)]
   if (/\$/.test(before + after)) return null
   const plain = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -218,11 +218,11 @@ const fileName = (w: string) => w.replace(/^(?:\.\/)+/, '').replace(/\$\{(\w+)\}
  * command's. Words printed only for how it ended (`npm test > log && echo OK || echo FAILED`) still count.
  */
 function unseen(all: readonly ShellCommand[], i: number): boolean {
-  const { away, then } = all[i]!
+  const { away, joint } = all[i]!
   if (!away) return false
   const files = away.files.map(fileName)
   const after = all.slice(i + 1)
-  if (/^(?:&&|\|\|)$/.test(then) && after.every((c) => PRINTS.test(c.words[0] ?? ''))) return false
+  if (/^(?:&&|\|\|)$/.test(joint) && after.every((c) => PRINTS.test(c.words[0] ?? ''))) return false
   return !after.some((c) => READS_BACK.test(bareWords(c.words)[0] ?? '') && c.words.some((w) => files.includes(fileName(w))))
 }
 
@@ -251,8 +251,8 @@ export function checkRuns(command: string, failed: boolean, output: string): Che
   // With only its standard output gone, a failure on the screen is still its own where it is the only check (Jest writes to standard error).
   const saidOf = (i: number) => (!unseen(all, i) || (said === false && at.length === 1 && !all[i]!.away!.errors) ? said : null)
   // From the check to the end, does its failure reach the exit code?
-  const reaches = (i: number) => all.slice(i, -1).every((c) => c.then === '&&' || (c.then === '|' && pipefail) || (c.then === ';' && stops))
-  const here = at.filter((x) => all[x.i]!.then !== '&')
+  const reaches = (i: number) => all.slice(i, -1).every((c) => c.joint === '&&' || (c.joint === '|' && pipefail) || (c.joint === ';' && stops))
+  const here = at.filter((x) => all[x.i]!.joint !== '&')
   const printed = here.map((x) => (failed || turned(all[x.i]!) || reaches(x.i) ? null : printedExit(all, x.i, output)))
   const runs: CheckRun[] = here.map((x, i) => ({ key: x.key, scope: x.scope, passed: failed ? null : turned(all[x.i]!) ? saidOf(x.i) : reaches(x.i) ? true : printed[i] ?? saidOf(x.i) }))
   const last = here.at(-1)
@@ -269,7 +269,7 @@ export function checkRuns(command: string, failed: boolean, output: string): Che
   const others = all.slice(here[here.length - 1]!.i + 1).some((c) => !/^(echo|printf|true|tail|head|cat|tee|sed|awk|wc|sort)$/.test(bareWords(c.words)[0] ?? ''))
   const own = saidOf(here[who]!.i)
   const result = own === true && others ? true : own === null && others ? null : false
-  const led = (i: number) => all.slice(here[i]!.i, here[who]!.i).every((c) => c.then === '&&')
+  const led = (i: number) => all.slice(here[i]!.i, here[who]!.i).every((c) => c.joint === '&&')
   return runs.map((r, i) => (i === who ? { ...r, passed: result } : i < who && led(i) ? { ...r, passed: true } : r))
 }
 

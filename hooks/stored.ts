@@ -30,16 +30,6 @@ export function pinModel(r: Receipt): Receipt {
   return id ? { ...r, model: id } : r
 }
 
-/**
- * Reads the stored data with its version. Claude Code versions without versioned reads answer the
- * plain value: then the version is null.
- */
-export async function readStore($: any, key = 'persisted'): Promise<{ value: unknown; version: number | null }> {
-  const r = (await ($.store.get as any)(key, { isVersioned: true })) as unknown
-  const v = r as { value?: unknown; version?: unknown } | null
-  if (v && typeof v === 'object' && typeof v.version === 'number' && Object.keys(v).every((k) => k === 'value' || k === 'version')) return { value: v.value, version: v.version }
-  return { value: r, version: null }
-}
 
 /** The learned record's shape; an older one without vocabUpdates is completed. */
 function storedLearned(x: unknown): Learned | null {
@@ -145,21 +135,9 @@ export function fromStored(saved: unknown): Persisted | null {
   }
 }
 
-/**
- * Saves this session's changes. Several sessions share the store, so a save reads it first and
- * replays this session's changes on what is there, keeping what other sessions saved meanwhile.
- * Where Claude Code has versioned writes it writes only if nobody wrote in between, else retries.
- * Changes made while saving stay for the next save. Saves in one session wait for each other:
- * two at once (parallel tool calls, a session ending) would each count off the same changes.
- */
-export function save($: any, c: Ctx): Promise<void> {
-  const run = c.saving.then(() => saveNow($, c))
-  c.saving = run.catch(() => {})
-  return run
-}
 
 /** Tries of a save whose versioned write found another session's write in between. */
-const SAVE_TRIES = 4
+export const SAVE_TRIES = 4
 
 /**
  * A save that did not get through, said once in the decision log (/mancer log). It is not one of the
@@ -169,26 +147,3 @@ export function saveFailed(c: Ctx, why: string): void {
   log(c, 'error', `save: ${why.slice(0, 200)}`)
 }
 
-async function saveNow($: any, c: Ctx) {
-  if (!c.changes.length) return
-  const n = c.changes.length
-  try {
-    for (let attempt = 0; attempt < SAVE_TRIES; attempt++) {
-      const held = await readStore($)
-      const next = c.changes.slice(0, n).reduce((p, f) => f(p), fromStored(held.value) ?? c.saved)
-      // Claude Code without versioned writes: a plain write straight after the read.
-      const r = held.version === null ? (await $.store.set('persisted', next), { isSet: true, version: null }) : ((await $.store.set('persisted', next, { ifVersion: held.version })) as { isSet: boolean; version: number })
-      if (!r.isSet) continue
-      c.saved = next
-      c.changes = c.changes.slice(n)
-      c.persisted = c.changes.reduce((p, f) => f(p), next)
-      c.dirty = c.changes.length > 0
-      return
-    }
-    // Another session wrote in between every time: the changes stay for the next save.
-    saveFailed(c, `another session kept writing; gave up after ${SAVE_TRIES} tries, kept for the next save`)
-  } catch (err) {
-    // fail open: the changes stay for the next save
-    saveFailed(c, String((err as Error)?.message ?? err))
-  }
-}

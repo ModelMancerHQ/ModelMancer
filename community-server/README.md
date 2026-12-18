@@ -82,13 +82,13 @@ install ids.
 
    ```bash
    curl -sS -X POST https://community.modelmancer.dev/v1/admin/forget \
-     -H "Authorization: Bearer $MM_ADMIN_SECRET" \
+     -H "Authorization: Bearer YOUR_ADMIN_SECRET" \
      -H 'content-type: application/json' \
      -d '{"install": "00000000-0000-4000-8000-000000000000"}'
    ```
 
    It answers `{"deleted": n}`: the raw rows removed (0 when none were stored, for example after the
-   26 weeks). Keep `MM_ADMIN_SECRET` (your `ADMIN_SECRET`) out of your shell history.
+   26 weeks). Put your `ADMIN_SECRET` in place of YOUR_ADMIN_SECRET, and keep it out of your shell history.
 3. Reply with the count; do not keep the id. The worker logs only the count, never the id.
 
 ## Endpoints
@@ -147,7 +147,7 @@ Then set `COMMUNITY_URL` in `core/community.ts` to `https://<your worker>/v1/con
 ## Publishing defaults
 
 ```bash
-curl -s -H "Authorization: Bearer $ADMIN_SECRET" https://<your worker>/v1/defaults
+curl -s -H "Authorization: Bearer YOUR_ADMIN_SECRET" https://<your worker>/v1/defaults
 ```
 
 Review the result, then paste it into `core/community-defaults.ts` in a pull request. It leaves
@@ -190,14 +190,14 @@ and sends nothing; a failed send is retried the next week. See it run with `npx 
 Read the current proposal (admin secret only):
 
 ```bash
-curl -s -H "Authorization: Bearer $ADMIN_SECRET" https://<your worker>/v1/proposal
+curl -s -H "Authorization: Bearer YOUR_ADMIN_SECRET" https://<your worker>/v1/proposal
 ```
 
 It returns `changes`, the full `defaults` to paste into `core/community-defaults.ts`, and the
 proposal `hash`. To let ModelMancer Pro use it, approve that hash:
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $ADMIN_SECRET" -d '{"hash":"<hash>"}' https://<your worker>/v1/approve
+curl -s -X POST -H "Authorization: Bearer YOUR_ADMIN_SECRET" -d '{"hash":"<hash>"}' https://<your worker>/v1/approve
 ```
 
 204 means approved; 409 means the pool has moved on since that proposal (read it again). After
