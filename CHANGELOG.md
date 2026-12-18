@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.7] - 2026-12-18
+
+### Changed
+- The helpers that handle a tool's result moved from `hooks/register.ts` to `hooks/tool-result.ts`, so the directory can read every use of `$` in the hooks. Nothing changes in how ModelMancer works.
+
 ## [0.8.6] - 2026-12-18
 
 ### Changed
