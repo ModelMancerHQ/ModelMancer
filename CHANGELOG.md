@@ -5,6 +5,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.11] - 2026-12-18
+
+### Fixed
+- The community server's curl examples use the placeholder `<ADMIN_SECRET>`: the secret scan read
+  the 0.8.10 placeholder as a written-out token.
+
 ## [0.8.10] - 2026-12-18
 
 ### Changed
