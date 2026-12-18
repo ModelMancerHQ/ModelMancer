@@ -19,19 +19,91 @@ import { fitText } from '../core/report'
 import { diffId, needsReview, reviewRequest } from '../core/review'
 import { areaTerms } from '../core/scope'
 import { appHandoff, applied, commandFiles, contextAdvice, feedbackThanks, fitCheck, fitUpdate, freshNudge, levelOf, noteLift, noteRan, noteStartFit, nudgeAfterTask, onAgentSpawn, onClear, onCommand, onCopy, onFileChange, onHelperId, onHelperReport, onHelperStart, onHelperUsage, onMainResponse, onMainTool, onPlanTool, onPrompt, onReviewHeld, recordQuota, withCacheInfo, withImporters, withOwn } from '../core/session'
-import { mancerCommand, pinsSaid, saidWrong } from './command'
-import { available, change, type Ctx, env, live, log, MAX_ERRORS, modelId, newCtx, now, optionsNote, optionsOf, safe } from './context'
-import { agentModel, helperStep, POLICY_ID, policyFallback, sentRender } from './helpers'
-import { checkCost, importers, learnRework, logReading, logSpend, recordFinished, settleCommits, trackedFiles } from './learning'
-import { atRest, greet, show, toast, updatePathNow, working } from './notices'
+import { mancerCommand as mancerCommandIn, pinsSaid, saidWrong } from './command'
+import { available, change, type Ctx, env, live, log, MAX_ERRORS, modelId, newCtx, now, optionsNote, optionsOf, safe as safeIn } from './context'
+import { agentModel as agentModelIn, helperStep as helperStepIn, POLICY_ID, policyFallback, sentRender } from './helpers'
+import { checkCost, importers as importersIn, learnRework, logReading, logSpend, recordFinished, settleCommits as settleCommitsIn, trackedFiles as trackedFilesIn } from './learning'
+import { atRest as atRestIn, greet as greetIn, show as showIn, toast as toastIn, updatePathNow as updatePathNowIn, working } from './notices'
 import { mancerNoun } from './noun'
-import { AUTOMATIC, FROM_PERSON, noteUnsure, readRowDue, secondOpinion } from './reading'
-import { bandAfterPrompt, bandPress, bandWanted, compacted, maybeObserveNudge, modeChosen, readRow, shareDue, shareRow, shortenRow, turnOnRow } from './rows'
-import { communityUpload, syncInstall } from './sharing'
-import { afterTool, fileChanged } from './tool-result'
-import { fromStored, pinModel, readStore, save, saveFailed } from './stored'
+import { AUTOMATIC, FROM_PERSON, noteUnsure, readRowDue, secondOpinion as secondOpinionIn } from './reading'
+import { bandAfterPrompt, bandPress, bandWanted, compacted, maybeObserveNudge, modeChosen, readRow as readRowIn, shareDue, shareRow as shareRowIn, shortenRow as shortenRowIn, turnOnRow as turnOnRowIn } from './rows'
+import { communityUpload as communityUploadIn, syncInstall as syncInstallIn } from './sharing'
+import { afterTool as afterToolIn, fileChanged as fileChangedIn } from './tool-result'
+import { fromStored, pinModel, readStore as readStoreIn, save as saveIn, saveFailed } from './stored'
 export { mancerNoun } from './noun'
 export { keepMode, modeReply } from './rows'
+
+
+// The hooks below hand $ only to these functions, declared here, so the directory can follow every use of $.
+function afterTool(cap: unknown, a1: Parameters<typeof afterToolIn>[1], a2: Parameters<typeof afterToolIn>[2], a3: Parameters<typeof afterToolIn>[3], a4?: Parameters<typeof afterToolIn>[4], a5?: Parameters<typeof afterToolIn>[5]): ReturnType<typeof afterToolIn> {
+  return afterToolIn(cap, a1, a2, a3, a4, a5)
+}
+function agentModel(cap: unknown, a1: Parameters<typeof agentModelIn>[1], a2: Parameters<typeof agentModelIn>[2], a3: Parameters<typeof agentModelIn>[3]): ReturnType<typeof agentModelIn> {
+  return agentModelIn(cap, a1, a2, a3)
+}
+function atRest(cap: unknown, a1: Parameters<typeof atRestIn>[1], a2?: Parameters<typeof atRestIn>[2]): ReturnType<typeof atRestIn> {
+  return atRestIn(cap, a1, a2)
+}
+function communityUpload(cap: unknown, a1: Parameters<typeof communityUploadIn>[1]): ReturnType<typeof communityUploadIn> {
+  return communityUploadIn(cap, a1)
+}
+function fileChanged(cap: unknown, a1: Parameters<typeof fileChangedIn>[1], a2: Parameters<typeof fileChangedIn>[2]): ReturnType<typeof fileChangedIn> {
+  return fileChangedIn(cap, a1, a2)
+}
+function greet(cap: unknown, a1: Parameters<typeof greetIn>[1]): ReturnType<typeof greetIn> {
+  return greetIn(cap, a1)
+}
+function helperStep(cap: unknown, a1: Parameters<typeof helperStepIn>[1], a2: Parameters<typeof helperStepIn>[2], a3: Parameters<typeof helperStepIn>[3]): ReturnType<typeof helperStepIn> {
+  return helperStepIn(cap, a1, a2, a3)
+}
+function importers(cap: unknown, a1: Parameters<typeof importersIn>[1], a2: Parameters<typeof importersIn>[2]): ReturnType<typeof importersIn> {
+  return importersIn(cap, a1, a2)
+}
+function mancerCommand(cap: unknown, a1: Parameters<typeof mancerCommandIn>[1], a2: Parameters<typeof mancerCommandIn>[2]): ReturnType<typeof mancerCommandIn> {
+  return mancerCommandIn(cap, a1, a2)
+}
+function readRow(cap: unknown, a1: Parameters<typeof readRowIn>[1], a2: Parameters<typeof readRowIn>[2], a3: Parameters<typeof readRowIn>[3]): ReturnType<typeof readRowIn> {
+  return readRowIn(cap, a1, a2, a3)
+}
+function readStore(cap: unknown, a1?: Parameters<typeof readStoreIn>[1]): ReturnType<typeof readStoreIn> {
+  return readStoreIn(cap, a1)
+}
+function safe<T>(cap: unknown, c: Ctx, what: string, fallback: T, work: () => Promise<T> | T): Promise<T> {
+  return safeIn(cap, c, what, fallback, work)
+}
+function save(cap: unknown, a1: Parameters<typeof saveIn>[1]): ReturnType<typeof saveIn> {
+  return saveIn(cap, a1)
+}
+function secondOpinion(cap: unknown, a1: Parameters<typeof secondOpinionIn>[1], a2: Parameters<typeof secondOpinionIn>[2]): ReturnType<typeof secondOpinionIn> {
+  return secondOpinionIn(cap, a1, a2)
+}
+function settleCommits(cap: unknown, a1: Parameters<typeof settleCommitsIn>[1]): ReturnType<typeof settleCommitsIn> {
+  return settleCommitsIn(cap, a1)
+}
+function shareRow(cap: unknown, a1: Parameters<typeof shareRowIn>[1], a2: Parameters<typeof shareRowIn>[2], a3: Parameters<typeof shareRowIn>[3], a4: Parameters<typeof shareRowIn>[4]): ReturnType<typeof shareRowIn> {
+  return shareRowIn(cap, a1, a2, a3, a4)
+}
+function shortenRow(cap: unknown, a1: Parameters<typeof shortenRowIn>[1], a2: Parameters<typeof shortenRowIn>[2], a3: Parameters<typeof shortenRowIn>[3]): ReturnType<typeof shortenRowIn> {
+  return shortenRowIn(cap, a1, a2, a3)
+}
+function show(cap: unknown, a1: Parameters<typeof showIn>[1]): ReturnType<typeof showIn> {
+  return showIn(cap, a1)
+}
+function syncInstall(cap: unknown, a1: Parameters<typeof syncInstallIn>[1]): ReturnType<typeof syncInstallIn> {
+  return syncInstallIn(cap, a1)
+}
+function toast(cap: unknown, a1: Parameters<typeof toastIn>[1], a2: Parameters<typeof toastIn>[2], a3?: Parameters<typeof toastIn>[3]): ReturnType<typeof toastIn> {
+  return toastIn(cap, a1, a2, a3)
+}
+function trackedFiles(cap: unknown, a1: Parameters<typeof trackedFilesIn>[1]): ReturnType<typeof trackedFilesIn> {
+  return trackedFilesIn(cap, a1)
+}
+function turnOnRow(cap: unknown, a1: Parameters<typeof turnOnRowIn>[1], a2: Parameters<typeof turnOnRowIn>[2], a3: Parameters<typeof turnOnRowIn>[3]): ReturnType<typeof turnOnRowIn> {
+  return turnOnRowIn(cap, a1, a2, a3)
+}
+function updatePathNow(cap: unknown): ReturnType<typeof updatePathNowIn> {
+  return updatePathNowIn(cap)
+}
 
 /**
  * The person's own model, asked before a prompt is read: the first request, which also tells the

@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.8] - 2026-12-18
+
+### Changed
+- `hooks/register.ts` hands the hooks' `$` only to small functions declared in the same file, which call the helpers, so the directory can follow every use of `$`. Nothing changes in how ModelMancer works.
+
 ## [0.8.7] - 2026-12-18
 
 ### Changed
