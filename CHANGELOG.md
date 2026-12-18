@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-18
+
+### Changed
+- The plugin's listing links to its documentation, privacy policy and support page.
+
 ## [0.8.5] - 2026-12-18
 
 ### Changed
