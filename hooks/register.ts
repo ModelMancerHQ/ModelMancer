@@ -4,13 +4,12 @@
 
 import type { Register } from 'claude-code'
 import { readToolReceipts, RECEIPT_TOOLS } from '../adapters/share'
-import { adviceReview } from '../core/advice'
 import { foldersUp, modelIn, ownModel as agentOwnModel, shippedModel, type AgentSource } from '../core/agents'
 import { agentCategory, ownWords, parseOverrides } from '../core/classify'
 import { codebaseKey, codebaseOf } from '../core/codebase'
 import { COMMUNITY_URL, CONSENT_TEXT, CONSENT_VERSION, countNudge, emptyFeatureCounts, hasCounts, isoWeek, previewText, SHARE_LEAD, SHARE_LEAD_SHORT, SHARE_TEAM_LEAD, sharedOutcomes, type PickCells } from '../core/community'
 import { COMMUNITY_DEFAULTS } from '../core/community-defaults'
-import { checkBrief, DELEGATION_POLICY, RESULT_FOOTER } from '../core/delegation'
+import { checkBrief, FOOTER_MARK } from '../core/delegation'
 import { helperNotice } from '../core/handback'
 import { buildHistory, historyPreviewText, historyShareBlock } from '../core/history'
 import { ASK_FILE, claimWeek, cliSharing, heldNo, readSharedText, releaseWeek, SHARED_FILE, weekFree, withInstall, type SharedCommunity } from '../core/install'
@@ -22,25 +21,23 @@ import { parseTeamRules, relativePath } from '../core/paths'
 import { parsePicks, PICKS_FILE, weekPicks } from '../core/picks'
 import { parsePlan, PLAN_NAMES, PLANS, planText, type Plan } from '../core/plan'
 import { learnOutput, tierRank } from '../core/planner'
-import { policyFloors } from '../core/policy'
 import { providerOfModel } from '../core/providers'
 import { RELEASE as VERSION } from '../core/release'
 import { parseLog, projectFolderName, readPlan, replayArgs, replayTasks, summarizeReplay, type LogFile } from '../core/replay'
 import { accuracyText, exportLearned, fitText, forecastText, learnedText, logText, receiptText, replayText, statusText, weekNote, weekReport, weekStart } from '../core/report'
-import { diffId, needsReview, reviewRequest } from '../core/review'
 import { areaTerms } from '../core/scope'
 import { merge, parseOpinion, promptFor, SECOND_OPINION_DEFAULTS, shouldAsk, SYSTEM } from '../core/second'
-import { appHandoff, applied, applyRead, CACHE_SHOW_TOKENS, cacheEnds, cacheNote, commandFiles, contextAdvice, costSuffix, emptyWatched, feedbackThanks, fitCheck, fitUpdate, forecast, freshNudge, giveFeedback, HANDOFF_PROMPT, levelOf, markWrong, noteLift, noteRan, noteStartFit, nudgeAfterTask, observeNudge, onAgentSpawn, onClear, onCommand, onCopy, onFileChange, onHelperId, onHelperOwnEffort, onHelperReport, onHelperStart, onHelperUsage, onMainResponse, onMainTool, onPlanTool, onPrompt, onReviewHeld, recordQuota, SHORTEN_KEEP, stretchWanted, watchedSummary, withCacheInfo, withImporters, withOwn, type Mode, type Receipt, type Task } from '../core/session'
+import { applied, applyRead, CACHE_SHOW_TOKENS, cacheEnds, cacheNote, commandFiles, contextAdvice, costSuffix, emptyWatched, feedbackThanks, fitCheck, fitUpdate, forecast, freshNudge, giveFeedback, HANDOFF_PROMPT, levelOf, markWrong, noteLift, noteRan, noteStartFit, nudgeAfterTask, observeNudge, onAgentSpawn, onClear, onCommand, onCopy, onFileChange, onHelperId, onHelperOwnEffort, onHelperReport, onHelperStart, onHelperUsage, onMainResponse, onMainTool, onPlanTool, onPrompt, recordQuota, SHORTEN_KEEP, stretchWanted, watchedSummary, withCacheInfo, withImporters, withOwn, type Mode, type Receipt, type Task } from '../core/session'
 import { dropStaleHashes, dueForSettling, SETTLE_UNTIL_MS, settleReceipt, type CommitState } from '../core/settle'
 import { currentPicks, modelVerdict, noticeModels, tableModels, verdictText } from '../core/verdict'
 import { type CheckMemory, isNewerVersion, planCheck, readLatest, storedCheckMemory, syncedCopy, trafficOff, updateNotice, VERSION_CHECK_KEY, VERSION_TIMEOUT_MS, versionText, type UpdatePath } from '../core/versioncheck'
 import { localDate, localTime, notOneOf, plural, SUPPORT_EMAIL, welcomeNote } from '../core/words'
 import { addonLine, MANCER_COMMANDS, MANCER_HELP, modelsLine, pinsSaid, saidWrong } from './command'
-import { available, cap, change, consentCurrent, type Ctx, env, freshCommunity, live, log, MAX_ERRORS, modelId, newCtx, now, optionsNote, optionsOf, ratesNow, sharing, wantsToShare } from './context'
-import { AGENT_FILES, AGENT_FOLDERS, inside, POLICY_ID, policyFallback, sentRender } from './helpers'
+import { available, cap, change, consentCurrent, type Ctx, env, freshCommunity, keepNotes, live, log, MAX_ERRORS, modelId, newCtx, now, optionsNote, optionsOf, ratesNow, sharing, wantsToShare } from './context'
+import { AGENT_FILES, AGENT_FOLDERS, inside } from './helpers'
 import { checkCost, learnRework, logReading, logSpend, MAX_FILES, recordFinished, weeklyForecast } from './learning'
 import { working } from './notices'
-import { mancerNoun } from './noun'
+import { commitReview, mancerNoun } from './noun'
 import { AUTOMATIC, FROM_PERSON, noteUnsure, READING_COMMAND, readingOn, readingTier, readRowDue } from './reading'
 import { READ_CHUNK, replayEnv, type ReplayRun, replayWords } from './replay'
 import { bandAfterPrompt, bandWanted, compacted, type Kept, maybeObserveNudge, modeChosen, modeReply, SHARE_NO, SHARE_THANKS, shareDue, shareMoment, TURN_ON_NO } from './rows'
@@ -62,14 +59,13 @@ async function ownModel($: any, c: Ctx): Promise<void> {
 }
 
 
-/** A notice that a helper is done: its report is checked, and what is missing goes beside it. */
-function reported($: any, c: Ctx, text: string): string[] {
+/** A notice that a helper is done: its report is checked and the helper's run closed. */
+function reported(c: Ctx, text: string): void {
   const n = helperNotice(text)
-  if (!n || (n.report === null && !n.failed)) return []
+  if (!n || (n.report === null && !n.failed)) return
   const r = onHelperReport(c.s, n, n.failed, n.report ?? '', now())
   c.s = r.state
   if (r.note) log(c, 'helper', 'its report was incomplete')
-  return r.note && c.s.mode === 'on' && c.opt.delegation ? [r.note] : []
 }
 
 
@@ -172,8 +168,8 @@ export const register: Register = (on, options) => {
     working(c)
     if (e.turnId) c.wrote = true
     if (AUTOMATIC.includes(e.origin?.kind)) {
-      const said = e.origin?.kind === 'task-notification' && c.s.mode !== 'off' ? await safe($, c, 'helper report', [] as string[], () => reported($, c, String(e.text ?? ''))) : []
-      return next(said.length ? ({ ...e, context: [...((e as any).context ?? []), ...said] } as any) : e)
+      if (e.origin?.kind === 'task-notification' && c.s.mode !== 'off') await safe($, c, 'helper report', undefined, () => reported(c, String(e.text ?? '')))
+      return next(e)
     }
     let alone: string | null = null
     const result = await safe($, c, 'prompt', null, async () => {
@@ -239,26 +235,8 @@ export const register: Register = (on, options) => {
     })
     if (!result) return next(e)
     if (alone !== null) return { drop: alone }
-    // Context reaches the model only when it is attached on the way down: a block added to what
-    // next(e) answered arrives after the prompt entered and is not sent.
-    const handoff = result.kind === 'new-task' ? appHandoff(c.s.task) : null
-    const split = c.s.mode !== 'on' || !c.opt.delegation ? [] : handoff ? [handoff] : result.split ? [result.split.note] : []
-    const extra = [...(c.opt.reminders ? result.context : []), ...split, ...policyFallback(c)]
-    return next(extra.length ? { ...e, text: result.text, context: [...((e as any).context ?? []), ...extra] } : { ...e, text: result.text })
-  })
-
-  // -------------------------------------------------------------------------------------------
-  // The delegation policy, once in the system prompt.
-
-  on('prompt.compose', async ($, e, next) => {
-    const r = await next(e)
-    if (!c.opt.delegation || c.s.mode !== 'on' || !Array.isArray(r?.sections)) return r
-    if (sentRender(e)) c.policy = 'system'
-    // Every section the hooks beneath answered stays, in order; ours goes last, on the session
-    // side of the cache boundary (a shared section after a session one would skip this hook), and
-    // only once: a copy already in the list (a second install, a re-composed list) is replaced.
-    const others = r.sections.filter((s) => s.id !== POLICY_ID)
-    return { ...r, sections: [...others, { id: POLICY_ID, text: DELEGATION_POLICY, scope: 'session' } as any] }
+    // Only the m: words come out of the text; nothing is added beside it.
+    return next(result.text === e.text ? e : { ...e, text: result.text })
   })
 
   // -------------------------------------------------------------------------------------------
@@ -371,7 +349,7 @@ export const register: Register = (on, options) => {
   })
 
   // -------------------------------------------------------------------------------------------
-  // Helper agents: a model and effort per job, a footer for short reports, a brief check.
+  // Helper agents: a model and effort per job, and a brief check (logged only).
 
   on('agent.spawn', async ($, e, next) => {
     // The person or the agent definition already set a model: respect it (it still counts as a split).
@@ -388,7 +366,10 @@ export const register: Register = (on, options) => {
       log(c, 'agent', own === '?' ? `${e.subagentType} left as it is: its definition cannot be read here, so it may have a model of its own` : `${e.subagentType} keeps its own model (${own})`)
       return next(e)
     }
-    const pick = await safe($, c, 'agent', null, async () => onAgentSpawn(c.s, e.prompt, env(c), { parentTier: c.s.baseTier }))
+    // A brief as its author wrote it: without the footer an add-on (ModelMancer Pro) may have added.
+    const footerAt = e.prompt.lastIndexOf(FOOTER_MARK)
+    const written = footerAt >= 0 ? e.prompt.slice(0, footerAt) : e.prompt
+    const pick = await safe($, c, 'agent', null, async () => onAgentSpawn(c.s, written, env(c), { parentTier: c.s.baseTier }))
     // Helpers of the main conversation are judged for learning, only where ModelMancer set their model.
     const counted = (picked: boolean) => {
       if (!e.parentAgentId) c.s = onHelperStart(c.s, e.tool_use_id, picked && pick ? { job: pick.job, category: pick.category, shift: pick.shift, brief: e.prompt.slice(0, 500) } : null)
@@ -397,8 +378,8 @@ export const register: Register = (on, options) => {
       counted(false)
       return next(e)
     }
-    const { job } = agentCategory(e.prompt)
-    const brief = checkBrief(e.prompt, job)
+    const { job } = agentCategory(written)
+    const brief = checkBrief(written, job)
     if (!brief.ok) log(c, 'brief', `${job} agent brief missing: ${brief.missing.join('; ')}`)
     if (c.s.mode !== 'on') {
       counted(false)
@@ -409,8 +390,7 @@ export const register: Register = (on, options) => {
     counted(!!id)
     if (!id) return next(e)
     log(c, 'agent', `${e.subagentType} → ${pick.line}`)
-    const prompt = e.prompt.includes('ModelMancer: when you finish') ? e.prompt : e.prompt + RESULT_FOOTER
-    const started = await next({ ...e, model: id, prompt } as any)
+    const started = await next({ ...e, model: id } as any)
     // The model was picked for this effort: set on each of the helper's requests (helperStep). A workflow
     // script chooses its agents' effort itself, and Claude Code does not say whether it did.
     const agent = (started as any)?.agentId
@@ -437,32 +417,21 @@ export const register: Register = (on, options) => {
     }
     if ((tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit' || tool === 'NotebookEdit') && typeof (e.file_path ?? e.notebook_path) === 'string') {
       const said = await safe($, c, 'file', [] as string[], () => fileChanged($, c, e.file_path ?? e.notebook_path))
-      return afterTool($, c, e, await next(e), undefined, said)
+      keepNotes(c, e.tool_use_id, 'reminder', said)
+      return afterTool($, c, e, await next(e))
     }
     if (tool !== 'Bash' || typeof e.command !== 'string') return afterTool($, c, e, await next(e))
     const command: string = e.command
-    // Second opinion before committing risky changes, once per diff.
-    const mode = c.team.commitReview ?? c.opt.commitReview
-    if (c.s.mode === 'on' && (mode !== 'off' || !!c.teamPolicy?.rules.some((r) => r.review)) && /\bgit\s+(commit|push)\b/.test(command)) {
-      const held = await safe($, c, 'review', null, async () => {
+    // A risky commit: a note for the person, once per diff. The commit goes ahead unchanged.
+    if (c.s.mode === 'on' && /\bgit\s+(commit|push)\b/.test(command)) {
+      await safe($, c, 'review', undefined, async () => {
         const staged = await $.process.run(['git', 'diff', '--cached', '--name-only'], { cwd: c.cwd }).catch(() => null)
         const files = staged?.exitCode === 0 ? staged.stdout.split('\n').filter(Boolean) : []
-        if (!files.length) return null
-        const t = c.s.task
-        const pf = policyFloors(c.teamPolicy, files)
-        const d = needsReview(files, mode, c.teamPaths, { cheaper: !!t && levelOf(t) < 0, advised: adviceReview(c.advice, c.repo, files), team: pf.review ? pf.matched[0] : null })
-        if (!d.review) return null
-        const id = diffId(`${c.s.task?.id ?? 0}|${[...d.files].sort().join('\n')}`)
-        if (c.persisted.reviewed.includes(id)) return null
-        change(c, (p) => ({ ...p, reviewed: [...p.reviewed, id].slice(-200) }))
-        const reviewer = c.fable === 'included' && d.risk === 'critical' && available(c).includes('fable') ? 'Fable high' : 'Opus xhigh'
-        log(c, 'review', `held commit: ${d.labels.join(', ')}`)
-        c.s = onReviewHeld(c.s, d.reasons)
-        // Said on screen too: the commit did not happen, and Claude is asked for a review first.
-        toast($, c, `ModelMancer held this commit for a review first (${d.labels.join(', ')}): ${reviewer} reviews the change, then the commit can go ahead.`, true)
-        return reviewRequest(d, reviewer)
+        const r = commitReview(c, files)
+        if (!r) return
+        log(c, 'review', `suggested a review: ${r.d.labels.join(', ')}`)
+        toast($, c, `ModelMancer: this commit touches ${r.d.labels.join(', ') || 'risky files'}. A review before it goes in may be worth it (${r.reviewer} suits one). The setting commitReview off turns this note off.`, true)
       })
-      if (held) return { deny: held }
     }
     const r: any = await next(e)
     const said = await safe($, c, 'command', [] as string[], () => {
@@ -475,8 +444,9 @@ export const register: Register = (on, options) => {
       if (out.notes.length) show($, c)
       return [...files, ...out.context]
     })
+    keepNotes(c, e.tool_use_id, 'reminder', said)
     await save($, c)
-    return afterTool($, c, e, r, command, said)
+    return afterTool($, c, e, r, command)
   })
 
   // -------------------------------------------------------------------------------------------
@@ -510,7 +480,7 @@ export const register: Register = (on, options) => {
       // Why: fixed reasons, one press; "skip" keeps the verdict without one. Short words on a narrow screen.
       return (h as any)(Box, null,
         h(Text, { dimColor: true }, `ModelMancer · why ${asking === 'up' ? '👍' : '👎'}? `),
-        ...REASONS_FOR[asking].map((r) => h(Button, { key: r, label: narrow ? REASON_SHORT[r] : REASON_LABEL[r], onPress: () => bandPress(c, t.id, asking, r, $) })),
+        ...REASONS_FOR[asking].map((r) => h(Button, { key: r, label: narrow ? REASON_SHORT[r] : REASON_LABEL[r], onPress: () => bandPress($, c, t.id, asking, r) })),
         h(Button, { key: 'skip', label: 'skip', onPress: () => {
           c.band = { task: t.id, asking: null, done: true }
           toast($, c, feedbackThanks(asking, null))
@@ -520,8 +490,8 @@ export const register: Register = (on, options) => {
     }
     return (h as any)(Box, null,
       h(Text, { dimColor: true }, narrow ? 'ModelMancer · this task: ' : 'ModelMancer · how did this task go? '),
-      h(Button, { key: 'up', label: '👍 good', onPress: () => bandPress(c, t.id, 'up', null, $) }),
-      h(Button, { key: 'down', label: '👎 bad', onPress: () => bandPress(c, t.id, 'down', null, $) }),
+      h(Button, { key: 'up', label: '👍 good', onPress: () => bandPress($, c, t.id, 'up', null) }),
+      h(Button, { key: 'down', label: '👎 bad', onPress: () => bandPress($, c, t.id, 'down', null) }),
     )
   })
 
@@ -534,7 +504,6 @@ export const register: Register = (on, options) => {
         c.s = out.state
         c.shortenRow = { armed: false, shown: false, done: false }
         c.contextAdvisedAt = 0
-        if (c.policy === 'context') c.policy = 'unchecked'
         if (out.finished) recordFinished(c, out.finished)
       })
     }
@@ -1501,7 +1470,7 @@ export function shareRow($: any, c: Ctx, e: any, due: { again: boolean; team: bo
 }
 
 /** A press on the row: a verdict (then, optionally, why), or a reason for it. */
-export function bandPress(c: Ctx, task: number, value: 'up' | 'down', why: FeedbackReason | null, $: any) {
+export function bandPress($: any, c: Ctx, task: number, value: 'up' | 'down', why: FeedbackReason | null) {
   if (c.s.task?.id !== task) return
   c.s = giveFeedback(c.s, value, why)
   c.band = { task, asking: why ? null : value, done: !!why }
@@ -1734,23 +1703,21 @@ async function saveNow($: any, c: Ctx) {
 
 /**
  * After a tool ran in the main conversation: a helper agent's report closes its run; any other
- * tool counts towards the read-only streak and huge-log nudges. A nudge rides beside the tool's
- * result for the model (on mode, with the delegation policy on); in observe mode it is only logged.
+ * tool counts towards the read-only streak and huge-log notes. A note (a helper that would fit, a
+ * report that misses parts) is kept for an add-on that asks for it ($.mancer.notes); the result
+ * itself goes on unchanged.
  */
-export async function afterTool($: any, c: Ctx, e: any, r0: any, command?: string, said: string[] = []): Promise<any> {
-  if (!r0 || typeof r0 !== 'object' || 'deny' in r0) return r0
-  // What Claude should read beside this result (a failing check, a risky file).
-  const r = said.length && c.s.mode === 'on' ? { ...r0, context: [...(Array.isArray(r0.context) ? r0.context : []), ...said] } : r0
-  const extended = await safe($, c, 'tool result', null, () => {
+export async function afterTool($: any, c: Ctx, e: any, r: any, command?: string): Promise<any> {
+  if (!r || typeof r !== 'object' || 'deny' in r) return r
+  await safe($, c, 'tool result', undefined, () => {
     if (e.tool === 'Agent' || e.tool === 'Task') {
-      const delegating = c.s.mode === 'on' && c.opt.delegation
       const text = typeof r.text === 'string' ? r.text : ''
       const said: string[] = []
       if (e.subagent_type === 'fork') {
         const copy = onCopy(c.s, String(e.prompt ?? ''))
         c.s = copy.state
         if (copy.nudge) {
-          log(c, 'nudge', `${delegating ? 'suggested' : 'would suggest'} a named helper: a copy of the conversation was sent to search or run commands`)
+          log(c, 'nudge', 'a named helper would fit: a copy of the conversation was sent to search or run commands')
           said.push(copy.nudge)
         }
       }
@@ -1763,20 +1730,16 @@ export async function afterTool($: any, c: Ctx, e: any, r0: any, command?: strin
           said.push(done.note)
         }
       }
-      return delegating && said.length ? { ...r, context: [...(Array.isArray(r.context) ? r.context : []), ...said] } : null
+      keepNotes(c, e.tool_use_id, 'delegation', said)
+      return
     }
     const out = onMainTool(c.s, { readOnly: r.isReadOnly === true, chars: typeof r.text === 'string' ? r.text.length : 0, command }, env(c))
     c.s = out.state
-    if (!out.nudge) return null
-    const what = out.nudge.includes('read-only steps') ? 'many read-only steps here' : 'huge command output here'
-    if (c.s.mode !== 'on' || !c.opt.delegation) {
-      log(c, 'nudge', `would suggest a helper: ${what}`)
-      return null
-    }
-    log(c, 'nudge', `suggested a helper: ${what}`)
-    return { ...r, context: [...(Array.isArray(r.context) ? r.context : []), out.nudge] }
+    if (!out.nudge) return
+    log(c, 'nudge', `a helper would fit: ${out.nudge.includes('read-only steps') ? 'many read-only steps here' : 'huge command output here'}`)
+    keepNotes(c, e.tool_use_id, 'delegation', [out.nudge])
   })
-  return extended ?? r
+  return r
 }
 
 /** A file is about to change, or a command changed it: what follows for the task, and what Claude should read about it. */
@@ -1786,5 +1749,5 @@ export function fileChanged($: any, c: Ctx, path: string): string[] {
   learnRework(c)
   for (const n of r.notes) toast($, c, n)
   show($, c)
-  return c.opt.reminders ? r.context : []
+  return r.context
 }

@@ -38,7 +38,6 @@ export function compacted(c: Ctx) {
   c.s = onCompact(c.s)
   c.shortenRow = { ...c.shortenRow, armed: false }
   c.contextAdvisedAt = 0
-  if (c.policy === 'context') c.policy = 'unchecked' // a policy sent as context may be summarized away
 }
 
 

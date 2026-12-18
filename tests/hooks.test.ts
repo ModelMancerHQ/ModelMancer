@@ -4,6 +4,7 @@
 import { expect, test } from 'claude-code/testing'
 import { mancerNoun } from '../hooks/register'
 import { DELEGATION_POLICY } from '../core/delegation'
+import { ADDON } from './addon'
 
 type Seen = { model: string; effort: unknown }[]
 
@@ -71,12 +72,12 @@ test('/mancer status answers', async ($, on) => {
   expect(r.text).toContain('mode: watching (it shows its picks and changes nothing)')
 })
 
-test('the delegation policy is added only in on mode', { options: { mode: 'on' } }, async ($, on) => {
+test('no delegation policy in the system prompt, in any mode: the free plugin adds no section', { options: { mode: 'on' } }, async ($, on) => {
   on('prompt.compose', () => ({ sections: [] }))
   engine(on, [])
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
   const r = await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: [], tools: [], outputStyle: null, traits: [] } as any)
-  expect(r.sections.some((s: any) => s.id === 'modelmancer:delegation')).toBe(true)
+  expect(r.sections).toEqual([])
 })
 
 // MM-23: other plugins on prompt.compose. The test's own hooks are the engine; `prepend` loads a
@@ -122,31 +123,18 @@ const answersAlone = {
   },
 }
 
-test('MM-23: plugins above and below on prompt.compose keep their sections; the policy is there once', { options: { mode: 'on' }, plugins: [above, below] }, async ($, on) => {
+test('MM-23: plugins above and below on prompt.compose keep their sections, untouched; nothing goes beside the prompt', { options: { mode: 'on' }, plugins: [above, below] }, async ($, on) => {
   const contexts: unknown[][] = []
   core(on, contexts)
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
   const r = await $.prompt.compose(COMPOSE)
+  // Another plugin's section, even one under ModelMancer's old id, is left as that plugin wrote it.
   expect(r.sections.map((s: any) => s.id)).toEqual(['intro', 'env', 'other-below:notes', 'modelmancer:delegation', 'other-above:notes'])
-  const ours = r.sections.filter((s: any) => s.id === 'modelmancer:delegation')
-  expect(ours.length).toBe(1)
-  expect(ours[0]!.text).toBe(DELEGATION_POLICY)
-  expect(ours[0]!.scope).toBe('session')
-  // The system prompt carries it, so it is not sent again beside the prompt.
+  expect(r.sections.find((s: any) => s.id === 'modelmancer:delegation')!.text).toBe('old policy')
   await $.prompt.submit({ text: 'Add a CSV export to the reports page with date filters' } as any)
-  expect(contexts[0]!.some((x) => x === DELEGATION_POLICY)).toBe(false)
-})
-
-test('MM-23: a plugin above that answers prompt.compose alone: the policy goes with the prompt, once', { options: { mode: 'on' }, plugins: [answersAlone] }, async ($, on) => {
-  const contexts: unknown[][] = []
-  core(on, contexts)
-  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
-  const r = await $.prompt.compose(COMPOSE)
-  expect(r.sections.some((s: any) => s.id === 'modelmancer:delegation')).toBe(false) // the case that skipped the policy
-  await $.prompt.submit({ text: 'Add a CSV export to the reports page with date filters' } as any)
-  await $.prompt.submit({ text: 'Now add pagination to the reports API endpoint' } as any)
-  expect(contexts[0]!.filter((x) => x === DELEGATION_POLICY).length).toBe(1)
-  expect(contexts[1]!.some((x) => x === DELEGATION_POLICY)).toBe(false)
+  await $.prompt.submit({ text: 'Write the data migration that splits the orders.address column' } as any)
+  await $.prompt.submit({ text: SPLITTABLE } as any)
+  expect(contexts).toEqual([[], [], []])
 })
 
 test('MM-23: in observe mode no policy is sent, whatever is installed', { plugins: [answersAlone] }, async ($, on) => {
@@ -157,9 +145,7 @@ test('MM-23: in observe mode no policy is sent, whatever is installed', { plugin
   expect(contexts[0]!.some((x) => x === DELEGATION_POLICY)).toBe(false)
 })
 
-// The engine composes a plugin's own `$.prompt.compose` without that plugin's hooks, so only the
-// compose hook itself can tell whether the system prompt carries the policy. `hostPrompt` is a host
-// that sends its own system prompt (the desktop app): prompt.compose never reaches ModelMancer.
+// A host that sends its own system prompt (the desktop app), compaction and /clear: still nothing.
 function hostPrompt(on: any, contexts: unknown[][]) {
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.compact', (_: any, e: any) => ({ messages: e.messages }))
@@ -169,65 +155,36 @@ function hostPrompt(on: any, contexts: unknown[][]) {
     return { text: e.text, context: e.context }
   })
 }
-const policyCount = (ctx: unknown[]) => ctx.filter((x) => x === DELEGATION_POLICY).length
 
-test('a host that sends its own system prompt: the policy goes with the prompt once, and again after compaction and /clear', { options: { mode: 'on' } }, async ($, on) => {
+test('a host with its own system prompt, compaction and /clear: no policy beside the prompt', { options: { mode: 'on' } }, async ($, on) => {
   const contexts: unknown[][] = []
   hostPrompt(on, contexts)
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
   await $.prompt.submit({ text: 'Add a CSV export to the reports page with date filters' } as any)
-  await $.prompt.submit({ text: 'Now add pagination to the reports API endpoint' } as any)
-  expect(policyCount(contexts[0]!)).toBe(1)
-  expect(policyCount(contexts[1]!)).toBe(0)
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'earlier work', toolUses: [] }] } as any)
   await $.prompt.submit({ text: 'Then write the tests for the pagination' } as any)
-  expect(policyCount(contexts[2]!)).toBe(1)
   await $.session.end({ reason: 'clear' } as any)
   await $.prompt.submit({ text: 'Add a CSV export to the invoices page' } as any)
-  expect(policyCount(contexts[3]!)).toBe(1)
-  const r: any = await $.command.run({ command: 'mancer', args: 'log' } as any)
-  expect(r.text).toContain('has not carried the delegation policy')
-  expect(r.text).not.toContain('another plugin')
+  expect(contexts.flat().some((x) => x === DELEGATION_POLICY)).toBe(false)
+  expect(contexts).toEqual([[], [], []])
 })
 
-test('once the system prompt carries the policy, compaction and /clear do not send it beside the prompt', { options: { mode: 'on' } }, async ($, on) => {
-  const contexts: unknown[][] = []
-  hostPrompt(on, contexts)
-  on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'core intro', scope: 'shared' }] }))
-  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
-  // The terminal renders the first system prompt after the first prompt is submitted: one copy
-  // beside it then, rather than a first turn without the policy.
-  await $.prompt.submit({ text: 'Add a CSV export to the reports page with date filters' } as any)
-  expect(policyCount(contexts[0]!)).toBe(1)
-  const r = await $.prompt.compose(COMPOSE)
-  expect(r.sections.filter((s: any) => s.id === 'modelmancer:delegation').length).toBe(1)
-  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'earlier work', toolUses: [] }] } as any)
-  await $.prompt.submit({ text: 'Now add pagination to the reports API endpoint' } as any)
-  await $.session.end({ reason: 'clear' } as any)
-  await $.prompt.submit({ text: 'Add a CSV export to the invoices page' } as any)
-  expect(policyCount(contexts[1]!)).toBe(0)
-  expect(policyCount(contexts[2]!)).toBe(0)
-})
-
-test('a /context measurement or a teammate render does not count as carrying the policy', { options: { mode: 'on' } }, async ($, on) => {
-  const contexts: unknown[][] = []
-  hostPrompt(on, contexts)
-  on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'core intro', scope: 'shared' }] }))
-  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
-  await $.prompt.compose({ ...COMPOSE, traits: ['analysis'] })
-  await $.prompt.compose({ ...COMPOSE, traits: ['teammate'] })
-  await $.prompt.submit({ text: 'Add a CSV export to the reports page with date filters' } as any)
-  expect(policyCount(contexts[0]!)).toBe(1)
-})
-
-test('risk reminders are attached on the way down, so they reach the model', { options: { mode: 'on' } }, async ($, on) => {
+test('$.mancer.preview: the risk checklist and the split reach Claude only through an add-on above, in on mode', { options: { mode: 'on' }, plugins: [ADDON] }, async ($, on) => {
   const contexts: unknown[][] = []
   core(on, contexts)
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
   await $.prompt.submit({ text: 'Write the data migration that splits the orders.address column' } as any)
-  expect(contexts[0]!.some((x) => typeof x === 'string' && x.includes('reminder for this migration'))).toBe(true)
+  expect(contexts[0]!.some((x) => String(x).startsWith('reminder: ModelMancer reminder for this migration'))).toBe(true)
+  await $.prompt.submit({ text: SPLITTABLE } as any)
+  expect(contexts[1]!.some((x) => String(x).startsWith('delegation: ModelMancer split suggestion'))).toBe(true)
+  // The preview changed nothing: ModelMancer still read the prompt as its own new task.
+  const log: any = await $.command.run({ command: 'mancer', args: 'log' } as any)
+  expect(log.text).toContain('split: suggested split: search/read')
+  // Observe mode: no notes at all.
+  await $.command.run({ command: 'mancer', args: 'observe' } as any)
+  await $.prompt.submit({ text: 'Write the data migration that splits the invoices.address column' } as any)
+  expect(contexts[2]).toEqual([])
 })
-
 
 test('second opinion (when enabled) re-plans an unsure task', { options: { mode: 'on', secondOpinion: true } }, async ($, on) => {
   const seen: Seen = []
@@ -307,21 +264,30 @@ test('share preview includes the outcomes `modelmancer record` saved, read from 
 
 const SPLITTABLE = 'Find every place that reads the RETRY_LIMIT setting across the whole repo, then refactor the retry logic across the services to use the new config module and update the tests'
 
-test('a split suggestion goes beside the prompt in on mode only; observe mode only logs it', { options: { mode: 'on' } }, async ($, on) => {
+test('a split is worked out and logged; nothing goes beside the prompt', { options: { mode: 'on' } }, async ($, on) => {
   const contexts: unknown[][] = []
   core(on, contexts)
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
   await $.prompt.submit({ text: SPLITTABLE } as any)
-  expect(contexts[0]!.some((x) => String(x).startsWith('ModelMancer split suggestion'))).toBe(true)
   await $.command.run({ command: 'mancer', args: 'observe' } as any)
   await $.prompt.submit({ text: SPLITTABLE.replace('RETRY_LIMIT', 'TIMEOUT_MS') } as any)
-  expect(contexts[1]!.some((x) => String(x).startsWith('ModelMancer split suggestion'))).toBe(false)
+  expect(contexts).toEqual([[], []])
   const log: any = await $.command.run({ command: 'mancer', args: 'log' } as any)
   expect(log.text).toContain('split: suggested split: search/read')
   expect(log.text).toContain('split: would suggest split: search/read')
 })
 
-test('a long read-only streak in the main conversation gets a nudge beside a tool result, and another at twice as many steps', { options: { mode: 'on' } }, async ($, on) => {
+test('without an add-on, tool results go on unchanged', { options: { mode: 'on' } }, async ($, on) => {
+  engine(on, [])
+  on('tool.call', (_: any, e: any): any => ({ ref: 1, result: {}, text: e.tool === 'Bash' ? 'x'.repeat(60_000) : 'ok', isError: false, ...(e.tool === 'Read' ? { isReadOnly: true } : {}) }))
+  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
+  await $.prompt.submit({ text: SPLITTABLE } as any)
+  await step($, 1)
+  for (let i = 0; i < 8; i++) expect(((await $.tool.call({ tool: 'Read', file_path: `/repo/src/f${i}.ts`, tool_use_id: `r${i}` } as any)) as any).context).toBeUndefined()
+  expect(((await $.tool.call({ tool: 'Bash', command: 'npm test', tool_use_id: 'b1' } as any)) as any).context).toBeUndefined()
+})
+
+test('a long read-only streak: a note an add-on gives beside a tool result, and another at twice as many steps', { options: { mode: 'on' }, plugins: [ADDON] }, async ($, on) => {
   engine(on, [])
   on('tool.call', (_: any, e: any): any => ({ ref: 1, result: {}, text: e.tool === 'Bash' ? 'x'.repeat(60_000) : 'ok', isError: false, ...(e.tool === 'Read' ? { isReadOnly: true } : {}) }))
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
@@ -333,6 +299,7 @@ test('a long read-only streak in the main conversation gets a nudge beside a too
     contexts.push([...(r.context ?? [])])
   }
   expect(contexts.flat().filter((c) => c.includes('read-only steps in a row')).map((c) => Number(/(\d+) read-only/.exec(c)![1]))).toEqual([6, 12])
+  expect(contexts.flat().every((c) => c.startsWith('delegation: '))).toBe(true)
   const big: any = await $.tool.call({ tool: 'Bash', command: 'npm test', tool_use_id: 'b1' } as any)
   expect((big.context ?? []).join(' ')).toContain('k tokens')
 })
@@ -508,7 +475,7 @@ test('a fix in a later session marks the earlier task bad once, and its start le
   expect(log.text).toContain('fixed again: task')
 })
 
-test('a big app job: the note to hand it over, and the helper runs at the effort its model was picked for', { options: { mode: 'on' } }, async ($, on) => {
+test('a big app job: the hand-over note for an add-on, and the helper runs at the effort its model was picked for', { options: { mode: 'on' }, plugins: [ADDON] }, async ($, on) => {
   const seen: Seen = []
   const contexts: unknown[][] = []
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
@@ -521,7 +488,7 @@ test('a big app job: the note to hand it over, and the helper runs at the effort
   on('agent.list', () => ({ value: [{ id: 'a1', type: 'general-purpose' }] }) as any)
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
   await $.prompt.submit({ text: 'label every ticket in the Jira backlog by product area' } as any)
-  expect(contexts[0]!.some((x) => String(x).includes('App work:'))).toBe(true)
+  expect(contexts[0]!.some((x) => String(x).startsWith('delegation: ') && String(x).includes('App work:'))).toBe(true)
   const h: any = await $.agent.spawn({ prompt: 'App work: in Jira, label tickets A-1 to A-40 by product area. Leave closed ones alone.', description: 'label', subagentType: 'general-purpose', tool_use_id: 'tu1' } as any)
   expect(h.model).toContain('sonnet')
   const helper = $.turn.step({ turnId: 'h1', index: 0, model: 'claude-sonnet-5-5', effort: 'medium', messageCount: 1, agentId: 'a1' } as any)

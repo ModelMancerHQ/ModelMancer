@@ -40,8 +40,11 @@ export function delegationPolicyFor(tool: DelegatingTool): string {
 /** Claude Code's copy of the policy. */
 export const DELEGATION_POLICY = delegationPolicyFor('claude-code')
 
-/** Appended to a helper agent's brief so its report stays short. */
-export const RESULT_FOOTER = '\n\n(ModelMancer: when you finish, report concisely: conclusions, files changed with paths, open issues and how you verified. No raw logs or long file dumps.)'
+/** How the footer below begins: a brief is read without it. */
+export const FOOTER_MARK = '\n\n(ModelMancer: when you finish'
+
+/** Appended to a helper agent's brief so its report stays short (the other coding tools; in Claude Code, ModelMancer Pro). */
+export const RESULT_FOOTER = FOOTER_MARK + ', report concisely: conclusions, files changed with paths, open issues and how you verified. No raw logs or long file dumps.)'
 
 export interface BriefCheck {
   ok: boolean

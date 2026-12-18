@@ -4,6 +4,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { checkReport, helperNotice, reportNote } from '../core/handback'
 import { effortPerMessage } from '../core/models'
+import { ADDON } from './addon'
 
 type Seen = { model: string; effort: unknown }[]
 
@@ -33,7 +34,7 @@ test('which models hold their effort while a request runs', () => {
   for (const m of ['claude-opus-4-8', 'claude-sonnet-5', 'claude-haiku-4-5', 'claude-fable-5', 'sonnet']) expect(`${m} ${effortPerMessage(m)}`).toBe(`${m} false`)
 })
 
-test('a check failing twice in one turn: more effort is said for the next message, and Claude is asked to think now', { options: { mode: 'on' } }, async ($, on) => {
+test('a check failing twice in one turn: more effort is said for the next message, and the think-now note is kept for an add-on', { options: { mode: 'on' }, plugins: [ADDON] }, async ($, on) => {
   const seen: Seen = []
   const toasts: string[] = []
   engine(on, seen, (e) => (e.tool === 'Bash' ? FAIL : {}))
@@ -44,6 +45,7 @@ test('a check failing twice in one turn: more effort is said for the next messag
   const first = seen[0]!.effort
   const said: string[] = []
   for (let i = 0; i < 2; i++) {
+    // ModelMancer adds nothing to the result itself: the add-on above gives its notes to Claude.
     const edit: any = await $.tool.call({ tool: 'Edit', file_path: '/repo/src/settings.ts', old_string: 'a', new_string: 'b', tool_use_id: `e${i}` } as any)
     said.push(...(edit.context ?? []))
     const r: any = await $.tool.call({ tool: 'Bash', command: 'npm test', tool_use_id: `b${i}` } as any)
@@ -98,7 +100,7 @@ test('what a report lacks', () => {
   expect(reportNote({ bad: false, missing: [] }, 'read')).toBeNull()
 })
 
-test('a helper in the background is done when its notice comes, not when it starts; a poor report is said beside it', { options: { mode: 'on' } }, async ($, on) => {
+test('a helper in the background is done when its notice comes, not when it starts; a poor report is a note for an add-on', { options: { mode: 'on' }, plugins: [ADDON] }, async ($, on) => {
   const down: any[] = []
   engine(on, [], (e) => (e.tool === 'Agent' ? { text: 'Async agent launched successfully. agentId: a1' } : e.tool === 'Read' ? { isReadOnly: true } : {}), down)
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
@@ -110,10 +112,10 @@ test('a helper in the background is done when its notice comes, not when it star
   expect(started.context ?? []).toEqual([])
   const r: any = await $.prompt.submit({ text: notice(''), origin: { kind: 'task-notification' } } as any)
   const beside = [...(r?.context ?? []), ...(down.at(-1)?.context ?? [])].join(' ')
-  expect(beside).toContain("check this helper's report first")
+  expect(beside).toContain("delegation: ModelMancer: check this helper's report first")
 })
 
-test('a copy of the conversation sent to search: said once', { options: { mode: 'on' } }, async ($, on) => {
+test('a copy of the conversation sent to search: said once', { options: { mode: 'on' }, plugins: [ADDON] }, async ($, on) => {
   engine(on, [], () => ({ text: 'src/a.ts and src/b.ts import it' }))
   await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
   await $.prompt.submit({ text: 'add a dark mode toggle to the settings page' } as any)

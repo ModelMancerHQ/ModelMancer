@@ -1,16 +1,18 @@
 // What other plugins can ask ModelMancer ($.mancer, types/index.d.ts).
 
-import { type Advice, type Lesson, validAdvice } from '../core/advice'
+import { type Advice, adviceReview, type Lesson, validAdvice } from '../core/advice'
 import { ownWords, readTask } from '../core/classify'
 import { codebaseKey } from '../core/codebase'
 import { validDefaults, withKinds } from '../core/community'
 import { type Learned, validLearned } from '../core/learn'
 import { CATEGORIES, MODEL_GENERATION } from '../core/models'
-import { type TeamPolicy, validTeamPolicy } from '../core/policy'
+import { helperNotice } from '../core/handback'
+import { policyFloors, type TeamPolicy, validTeamPolicy } from '../core/policy'
 import { RELEASE as VERSION } from '../core/release'
+import { diffId, needsReview, type ReviewDecision, reviewRequest } from '../core/review'
 import { sizeOf } from '../core/scope'
-import { applied, fitCheck, forecast, type Receipt } from '../core/session'
-import { type AddonGift, type Ctx, env, isObject, live, log, now, sharing } from './context'
+import { appHandoff, applied, fitCheck, forecast, levelOf, onHelperReport, onPrompt, onReviewHeld, type Receipt } from '../core/session'
+import { type AddonGift, available, change, type Ctx, env, isObject, live, log, type NoteKind, now, sharing } from './context'
 import { weeklyForecast } from './learning'
 import { shareMoment } from './rows'
 
@@ -20,6 +22,26 @@ function gave(c: Ctx, what: AddonGift, on: boolean) {
   if (on && !has) c.addonGave = [...c.addonGave, what]
   if (!on && has) c.addonGave = c.addonGave.filter((x) => x !== what)
 }
+
+/**
+ * Whether a commit of these staged files wants one review first, by the commitReview setting, the
+ * repository's and the team's rules: once per diff (the diff is marked as seen), else null.
+ */
+export function commitReview(c: Ctx, files: string[]): { d: ReviewDecision; reviewer: string } | null {
+  const mode = c.team.commitReview ?? c.opt.commitReview
+  if (!files.length || (mode === 'off' && !c.teamPolicy?.rules.some((r) => r.review))) return null
+  const t = c.s.task
+  const pf = policyFloors(c.teamPolicy, files)
+  const d = needsReview(files, mode, c.teamPaths, { cheaper: !!t && levelOf(t) < 0, advised: adviceReview(c.advice, c.repo, files), team: pf.review ? pf.matched[0] : null })
+  if (!d.review) return null
+  const id = diffId(`${c.s.task?.id ?? 0}|${[...d.files].sort().join('\n')}`)
+  if (c.persisted.reviewed.includes(id)) return null
+  change(c, (p) => ({ ...p, reviewed: [...p.reviewed, id].slice(-200) }))
+  const reviewer = c.fable === 'included' && d.risk === 'critical' && available(c).includes('fable') ? 'Fable high' : 'Opus xhigh'
+  return { d, reviewer }
+}
+
+type MancerNote = { kind: NoteKind; text: string }
 
 // The current session's context, read by the $.mancer interface that other plugins (ModelMancer
 // Pro) use. Module-level, as the interface is built before any hook runs.
@@ -135,6 +157,52 @@ export function mancerNoun() {
       if (c.opt.community === 'off') return 'no' as const
       if (sharing(c)) return 'yes' as const
       return c.persisted.community.consent === 'no' ? ('no' as const) : ('unasked' as const)
+    },
+    /**
+     * The notes ModelMancer has for Claude about a prompt about to be sent (risk checklists, a split
+     * or hand-off to a helper) or, with notice, about a helper's finished report (parts it left out).
+     * Worked out on a copy: nothing changes. In on mode only. For an add-on (ModelMancer Pro) that
+     * gives them to Claude; ModelMancer itself sends none.
+     */
+    async preview(input: { text: string; notice?: boolean }): Promise<{ notes: MancerNote[] }> {
+      const c = live.c
+      if (!c || c.s.mode !== 'on' || typeof input?.text !== 'string') return { notes: [] }
+      if (input.notice) {
+        const n = helperNotice(input.text)
+        if (!n || (n.report === null && !n.failed)) return { notes: [] }
+        const done = onHelperReport(c.s, n, n.failed, n.report ?? '', now())
+        return { notes: done.note ? [{ kind: 'delegation', text: done.note }] : [] }
+      }
+      const r = onPrompt(c.s, input.text, env(c))
+      const notes: MancerNote[] = r.context.map((text) => ({ kind: 'reminder', text }))
+      const handoff = r.kind === 'new-task' ? appHandoff(r.state.task) : null
+      if (handoff) notes.push({ kind: 'delegation', text: handoff })
+      else if (r.split) notes.push({ kind: 'delegation', text: r.split.note })
+      return { notes }
+    },
+    /** The notes kept about one tool call of the main conversation, by its tool_use_id: handed over once. */
+    async notes(input: { call: string }): Promise<{ notes: MancerNote[] }> {
+      const c = live.c
+      const call = input?.call
+      if (!c || typeof call !== 'string' || !call) return { notes: [] }
+      const mine = c.notes.filter((n) => n.call === call)
+      if (!mine.length) return { notes: [] }
+      c.notes = c.notes.filter((n) => n.call !== call)
+      return { notes: mine.map(({ kind, text }) => ({ kind, text })) }
+    },
+    /**
+     * Whether a commit of these staged files wants one review first (once per diff), and Claude's
+     * brief for it: for an add-on (ModelMancer Pro) that holds the commit until then. null: no review.
+     */
+    async review(input: { files: string[] }): Promise<{ request: string; labels: string[]; reviewer: string } | null> {
+      const c = live.c
+      if (!c || c.s.mode !== 'on' || !Array.isArray(input?.files)) return null
+      const files = input.files.filter((f): f is string => typeof f === 'string' && f.length > 0).slice(0, 5000)
+      const r = commitReview(c, files)
+      if (!r) return null
+      c.s = onReviewHeld(c.s, r.d.reasons)
+      log(c, 'review', `an add-on held the commit for a review: ${r.d.labels.join(', ')}`)
+      return { request: reviewRequest(r.d, r.reviewer), labels: [...r.d.labels], reviewer: r.reviewer }
     },
     /** Kind of work and size for a piece of text (for example a commit message): labels only. */
     async classify(input: { text: string }) {

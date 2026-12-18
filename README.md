@@ -109,7 +109,7 @@ Three prompts to see what it does. Watch the status line and `/mancer receipt`:
 2. `find the root cause of the flaky login test`: debugging, a safety-floor kind of work, so it
    never starts below your default and steps up if a check fails.
 3. `add a database migration that renames the invoices total column`: a migration, so it raises
-   effort, adds a short risk checklist and holds the commit once for an independent review.
+   effort, and before the commit it tells you once that a review may be worth it.
 
 ModelMancer runs as a Claude Code hooks module (`hooks/`, TypeScript read by Claude Code
 itself): no shell scripts, no binaries, and no network requests apart from the daily version check
@@ -121,14 +121,12 @@ itself): no shell scripts, no binaries, and no network requests apart from the d
 |---|---|
 | **Picks per task** | 17 kinds of work, each read for size, difficulty and risk: coding, small edits, debugging, review, security, architecture, reasoning, research, writing, reading, orchestration, terminal work, long context, business, finance, legal, and steps in apps such as Jira, Gmail or a calendar. Size comes from your words, the files involved and Claude's own plan; risk from the files a task touches. Each kind of work has an evidence-based ladder of model and effort. |
 | **Counts the real cost** | Compares options on expected quality *and* cost, including the prompt-cache cost of switching models (the cache lives an hour on a subscription, five minutes otherwise), so it raises effort on the same model when that is cheaper than switching, and the extra steps and reading that higher effort takes. Of one model it takes the lowest effort that does the job, however long the conversation is. |
-| **Risky files** | Editing migrations, auth, payments, secrets or infrastructure raises effort automatically (from your next message on current Claude models, with a note to Claude to take care at once). |
-| **Smart escalation** | Reads *why* a check failed. Mechanical errors retry; logic errors get more effort; the same failure again gets a stronger model; flaky tests become a debugging task. At most two automatic steps, then it asks you. On current Claude models, Claude Code applies a change of effort from your next message; until then Claude is asked to think the failure through. A stronger model takes over at once. |
-| **Splits work before it starts** | When a new task has a part a helper agent can do more cheaply, such as a wide search before a change, it suggests handing that part to a helper (on mode, with the delegation policy on). It suggests a split only for medium or larger tasks, and only when its cost check expects at least 25% savings on that part. It never splits follow-ups or chained edits, and never lowers the main conversation's model. During a task it suggests a helper after 6 reading steps in a row or a large amount of text, up to three times, where the cost check says a helper saves, and after huge command outputs. |
+| **Risky files** | Editing migrations, auth, payments, secrets or infrastructure raises effort automatically (from your next message on current Claude models). |
+| **Smart escalation** | Reads *why* a check failed. Mechanical errors retry; logic errors get more effort; the same failure again gets a stronger model; flaky tests become a debugging task. At most two automatic steps, then it asks you. On current Claude models, Claude Code applies a change of effort from your next message; a stronger model takes over at once. |
+| **Splits work before it starts** | When a new task has a part a helper agent can do more cheaply, such as a wide search before a change, it works that out and notes it in `/mancer log`. It considers a split only for medium or larger tasks, and only when its cost check expects at least 25% savings on that part. It never splits follow-ups or chained edits, and never lowers the main conversation's model. During a task it notes where a helper would fit: after 6 reading steps in a row or a large amount of text, up to three times, where the cost check says a helper saves, and after huge command outputs. |
 | **Think high, type low** | Plans one effort level higher, then builds at the normal level on the same model. |
 | **Helper agents** | Each agent gets a model and an effort for its job: searching and reading cheaply, reviews and decisions carefully. A model or an effort you set for an agent yourself is always respected. |
-| **Delegation policy** | Tells Claude when to hand work to helpers and how to brief them, so the main conversation stays small. A helper's report that is empty, unfinished or does not say how a change was checked is flagged, so Claude confirms it before building on it. |
-| **Risk reminders** | A short checklist beside migration, security, money and infrastructure work. |
-| **Review before commit** | Commits that touch risky files, work done at a cheaper setting than usual, or 8 files or more are held once for an independent review. The reviewer's verdict counts toward how the task went. ModelMancer Pro learns which folders need reviews and where they never find anything. |
+| **Review before commit** | Before a commit that touches risky files, work done at a cheaper setting than usual, or 8 files or more, a note on screen says once that a review may be worth it. The commit goes ahead as Claude asked. |
 | **Stretch mode** | On a subscription, when a usage limit is close (85% or more) and would run out before it resets, routine work starts one step cheaper (Opus low instead of medium, for example) so your limit lasts. It never applies to security, debugging, architecture, reasoning or risky work, a failing check steps up as usual, and your own higher effort, a pin or a team rule still holds. It tells you once per session; `/mancer stretch off` turns it off for the session. ModelMancer Pro learns which kinds of work go wrong in stretch mode and skips them. |
 | **Shorten long conversations** | Every request rereads the whole conversation. After a task in a long one (150k tokens or more when the task was unrelated to the one before, 180k otherwise), a row above the prompt offers **Shorten it**: one press keeps a summary of the goal, what is done, decisions and next steps. It asks at most once an hour and goes quiet for a week after you pass it over three times in a row. |
 | **👍/👎** | After a task that changed files, a small row above the prompt asks how it went, with an optional fixed reason (quality too low, cost more than needed, misunderstood, broke something). It never shows while Claude works, disappears at your next message, and asks less often when you pass it over. You can also type `m:good` or `m:bad`, with a reason if you like. "Cost more than needed" teaches it to go cheaper, "quality too low" to go higher. |
@@ -229,9 +227,7 @@ Change them in `/config` under ModelMancer.
 |---|---|---|
 | `mode` | `observe` | `observe` shows picks only; `on` applies them; `off` does nothing |
 | `fable` | `auto` | `auto` suggests Fable but never spends on it by itself; `included` if your plan includes Fable; `credits`; `off` |
-| `delegation` | on | Adds the delegation policy to the system prompt (in `on` mode) |
-| `reminders` | on | Risk checklists beside prompts |
-| `commitReview` | `risky` | `risky` (risky files, work done cheaper than usual, or 8+ files), `always` or `off` |
+| `commitReview` | `risky` | When the note before a commit shows: `risky` (risky files, work done cheaper than usual, or 8+ files), `always` or `off` |
 | `stretch` | `auto` | `auto` starts routine work one step cheaper near a subscription limit that would run out before it resets; `on`; `off` |
 | `feedback` | on | The 👍/👎 row after tasks that changed files |
 | `statusLine` | on | Shows the current pick |
@@ -258,8 +254,8 @@ A trial never happens:
 - when the rules are unsure what kind of work a task is, or you asked it to think hard;
 - with a pinned model or effort (`m:`), and it changes nothing where your own higher effort, an effort floor or a team rule holds.
 
-A failing check or a risky file raises a trial like any other task, and its commit is held once for a
-review. A trial that needed raising after a failed check counts as "not enough", and one bad trial
+A failing check or a risky file raises a trial like any other task, and its commit gets the review
+note. A trial that needed raising after a failed check counts as "not enough", and one bad trial
 pauses them for about a dozen tasks of that kind. One you gave more effort or a stronger model
 yourself counts neither way.
 
@@ -342,8 +338,8 @@ Opus high (claude-opus-5-5)
   reminder: for this security-sensitive change: validate all inputs, keep secrets out of code and logs, check who is allowed to do what, and add a test for the failure path.
 ```
 
-The `reminder:` lines are the risk reminders Claude Code gives the model for such work: keep them in
-mind, or paste them with the task. Team rules and learning from an add-on (`MODELMANCER_ADDON`) apply as in Claude Code.
+The `reminder:` lines are risk checklists for such work: keep them in mind, or paste them with the
+task. Team rules and learning from an add-on (`MODELMANCER_ADDON`) apply as in Claude Code.
 
 | Option | |
 |---|---|
@@ -442,27 +438,32 @@ use one install id per machine and never both send the same week
 
 ModelMancer is a Claude Code mod. Everything it can do, in one place:
 
+- **What Claude reads:** ModelMancer adds no text for Claude anywhere. It adds no section to the
+  system prompt, nothing beside your prompt and nothing beside a tool result, and it leaves helper
+  agents' briefs and Claude's replies as they are. The one change to your message: the `m:` words you
+  type for ModelMancer (`m:opus`, `m:wrong too weak`) are taken out before it goes to Claude, and a
+  message of nothing but `m:` words is answered by ModelMancer on screen and not sent to Claude.
+- **Model and effort:** in `on` mode it sets the model and effort of each request (`turn.step`) and
+  of each helper agent (`agent.spawn`). It changes nothing else in a request.
+- **Tool calls:** every tool call runs as Claude asked. ModelMancer holds none, changes none, answers
+  none in a tool's place and takes no permission decision. It reads which files a call changes and
+  whether a test or build passed, to pick the next effort.
+- **Notes on screen:** short notes for you (toasts, the status line, a row above the prompt), such as
+  the note before a risky commit. They are shown to you only.
 - **Network:** it contacts only `api.modelmancer.dev` (the daily version check above) and
   `community.modelmancer.dev` (weekly counts, only after you said yes to sharing). Both are fixed
   addresses in the code and listed in `plugin.json`.
 - **Programs:** it runs only `git`, read-only, with fixed arguments and no shell, in the current
-  repository: `git diff --cached --name-only` before a commit (for the commit review);
+  repository: `git diff --cached --name-only` before a commit (for the review note);
   `git rev-parse`, `git for-each-ref` and `git log` to see whether a commit from a finished task was
   later reverted; `git ls-files` and `git grep` for the codebase type. Nothing is downloaded or
   installed, and nothing it fetches is ever run.
-- **Model and effort:** in `on` mode it sets the model and effort of each request (the `turn.step`
-  hook) and of each helper agent (`agent.spawn`). It changes nothing else in a request, and nothing in
-  Claude's reply: it adds no tool calls, changes none, and takes no permission decision.
-- **Tool calls:** before a `git commit` or `git push` it may hold the commit for one independent
-  review (setting `commitReview`) by answering that call with a note instead of running it; other
-  tool calls run as Claude asked.
-- **Text it adds:** short notes beside your prompt or a tool result (risk reminders, a failing
-  check), and, with `delegation` on, one section at the end of the system prompt (the `prompt.compose`
-  hook): the delegation policy, fixed text in `core/delegation.ts`. It removes and changes no other
-  section.
-- **Its own calls:** it adds one call of its own, `$.mancer` (the `engine.create` hook), a read-only
-  view of its numbers that ModelMancer Pro and other plugins can ask for. It replaces no built-in call
-  (files, network, programs and the rest stay Claude Code's own).
+- **Its own calls:** it adds one call of its own, `$.mancer` (the `engine.create` hook), for
+  ModelMancer Pro and other plugins: its numbers and labels, and the notes it worked out (risk
+  checklists, where a helper would fit, a commit that may want a review). ModelMancer itself never
+  gives these notes to Claude; a plugin that asks for them decides what to do with them and says so in
+  its own description. `$.mancer` replaces no built-in call (files, network, programs and the rest
+  stay Claude Code's own).
 - **What it reads of Claude Code:** the list of loaded plugins (`$.state`, `engine.plugins`), only to
   tell whether this copy was added on claude.ai, so the update hint names the right way to update.
 - **Prompts and commands it runs:** only when you click a button that says so. Shorten it runs
@@ -485,6 +486,23 @@ ModelMancer is a Claude Code mod. Everything it can do, in one place:
   sent anywhere else.
 - **Credentials:** the Claude Code plugin reads none. The separate command-line adapters for other
   tools (OpenCode, Gemini CLI, the proxy) use the API key you already gave that tool.
+
+Each event it hooks, and what it does there:
+
+| Event | What ModelMancer does |
+|---|---|
+| `engine.create` | Adds `$.mancer` (above). |
+| `session.start` | Reads its settings, its stored data, the repository's `.modelmancer.json` and the list of tracked files; registers `/mancer`; runs the daily version check and, if you said yes, the weekly share. Changes nothing in the session. |
+| `session.attach` | Notes that an app (the desktop app) is attached, so its notes are shown there. |
+| `prompt.submit` | Reads your message to tell the kind of work, its size and risk. Takes out `m:` words; answers a message of nothing but `m:` words itself. Adds nothing. |
+| `turn.step` | In `on` mode, sets the model and effort of the request; reads the request's token use. |
+| `turn.complete` | Notes that Claude's turn ended (for the status line and the row above the prompt). |
+| `session.compact` | Notes that the conversation was shortened. Changes nothing in the summary. |
+| `agent.spawn` | In `on` mode, sets a helper agent's model and effort for its job; a model you or the agent's definition set stays. The brief goes on unchanged. |
+| `tool.call` | Reads which files a call changes and whether checks pass; before `git commit` or `git push`, reads the staged file names (`git diff --cached --name-only`) for the review note. The call and its result go on unchanged. |
+| `command.run` | Answers `/mancer`. |
+| `ui.render` | Draws its own row above the prompt (`AbovePrompt`). |
+| `session.end` | Keeps the finished task's receipt in its own storage. |
 
 The full statement is in [docs/PRIVACY.md](docs/PRIVACY.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

@@ -5,6 +5,7 @@
 import { expect, test } from 'claude-code/testing'
 import { weekStart } from '../core/report'
 import { keepMode, modeReply } from '../hooks/register'
+import { ADDON } from './addon'
 
 function engine(on: any, cacheRead = 20_000, refuses = false) {
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
@@ -143,7 +144,28 @@ test('the Monday note: once a week, about last week', async ($, on) => {
   expect(s.get().reportedWeek).toMatch(/^\d{4}-W\d{2}$/)
 })
 
-test('commit review: many files are held once, and the reviewer\'s verdict reaches the receipt and the counts', { options: { mode: 'on' } }, async ($, on) => {
+test('commit review: a note for the person once per diff, and the commit goes ahead', { options: { mode: 'on' } }, async ($, on) => {
+  engine(on)
+  store(on)
+  const seen = toasts(on)
+  const staged = Array.from({ length: 9 }, (_, i) => `src/ui/c${i}.tsx`).join('\n')
+  on('process.run', (_: any, e: any): any => {
+    if (e.argv.includes('--cached')) return { value: { exitCode: 0, stdout: staged + '\n', stderr: '' } }
+    return { value: { exitCode: 1, stdout: '', stderr: '' } }
+  })
+  on('tool.call', (): any => ({ ref: 1, result: {}, text: 'ok', isError: false }))
+  await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
+  await $.prompt.submit({ text: 'Add a dark mode toggle to the settings page' } as any)
+  await step($, 1)
+  const first: any = await $.tool.call({ tool: 'Bash', command: 'git commit -m "dark mode"' } as any)
+  expect(first?.deny).toBeUndefined()
+  expect(first?.text).toBe('ok')
+  expect(seen.filter((t) => t.includes('A review before it goes in may be worth it')).length).toBe(1)
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m "dark mode"' } as any)
+  expect(seen.filter((t) => t.includes('A review before it goes in may be worth it')).length).toBe(1)
+})
+
+test('commit review through an add-on: $.mancer.review holds once per diff, and the reviewer\'s verdict reaches the receipt and the counts', { options: { mode: 'on' }, plugins: [ADDON] }, async ($, on) => {
   engine(on)
   const s = store(on)
   const staged = Array.from({ length: 9 }, (_, i) => `src/ui/c${i}.tsx`).join('\n')
@@ -156,10 +178,10 @@ test('commit review: many files are held once, and the reviewer\'s verdict reach
   await $.prompt.submit({ text: 'Add a dark mode toggle to the settings page' } as any)
   await step($, 1)
   const held: any = await $.tool.call({ tool: 'Bash', command: 'git commit -m "dark mode"' } as any)
-  expect(String(held?.deny ?? '')).toContain('9 files')
-  expect(String(held?.deny ?? '')).toContain('REVIEW: CLEAN')
+  expect(String(held?.deny ?? held?.text ?? '')).toContain('9 files')
+  expect(String(held?.deny ?? held?.text ?? '')).toContain('REVIEW: CLEAN')
   await $.tool.call({ tool: 'Agent', prompt: 'review the staged diff', tool_use_id: 'tu1' } as any)
-  // Held once: the same diff goes through the second time.
+  // Held once: the same diff goes through the second time, with no note on screen either.
   const again: any = await $.tool.call({ tool: 'Bash', command: 'git commit -m "dark mode"' } as any)
   expect(again?.deny).toBeUndefined()
   await $.prompt.submit({ text: 'Write the release notes for version 3 of the app' } as any)

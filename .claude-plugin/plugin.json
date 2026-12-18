@@ -1,7 +1,7 @@
 {
   "name": "modelmancer",
   "displayName": "ModelMancer",
-  "version": "0.8.11",
+  "version": "0.8.12",
   "description": "Picks the right Claude model and effort for every task and helper agent: best quality at the lowest cost, learning from your outcomes.",
   "license": "MIT",
   "userConfig": {
@@ -28,18 +28,6 @@
       ],
       "default": "auto"
     },
-    "delegation": {
-      "type": "boolean",
-      "title": "Delegation policy",
-      "description": "Add the cost-aware delegation policy to the system prompt (on mode only).",
-      "default": true
-    },
-    "reminders": {
-      "type": "boolean",
-      "title": "Risk reminders",
-      "description": "Short checklists beside prompts for migrations, security, money and infrastructure work.",
-      "default": true
-    },
     "stretch": {
       "type": "string",
       "title": "Stretch mode",
@@ -54,7 +42,7 @@
     "commitReview": {
       "type": "string",
       "title": "Commit review",
-      "description": "Hold a commit for one independent review: risky: for risky files, work done at a cheaper setting than usual, or 8+ files. always: every commit. off: never.",
+      "description": "Tell you when a commit may want one independent review first: risky: for risky files, work done at a cheaper setting than usual, or 8+ files. always: every commit. off: never. A note on screen only; the commit goes ahead.",
       "options": [
         "risky",
         "always",

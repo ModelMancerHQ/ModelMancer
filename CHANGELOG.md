@@ -5,6 +5,31 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.12] - 2026-12-18
+
+### Changed
+- In Claude Code, ModelMancer adds no text for Claude any more: no delegation policy in the system
+  prompt, no risk checklists or notes beside your prompt or a tool result, no footer on a helper
+  agent's brief, and no held commits. It still picks the model and effort for each request and each
+  helper agent, raises them for risky work and failing checks, and shows its notes to you.
+- Before a risky commit, a note on screen says once that a review may be worth it; the commit goes
+  ahead as Claude asked. `commitReview` decides when the note shows.
+- The notes ModelMancer works out (risk checklists, where a helper would fit, a commit that may want
+  a review) are offered to other plugins through `$.mancer` (`preview`, `notes`, `review`):
+  ModelMancer Pro gives them to Claude. The other coding tools (OpenCode, Gemini CLI, the proxy and
+  `modelmancer route`) are unchanged.
+- The README lists every event the plugin hooks and what it does there.
+
+### Removed
+- The settings `delegation` and `reminders`: with no text for Claude, they have nothing to turn off.
+
+### Added
+- `scripts/directory_check.mjs`, run in CI: the Claude plugin directory's rules for a hooks module, as
+  far as the source shows them.
+
+### Fixed
+- CI downloads the secret scanner again when a connection to github.com drops.
+
 ## [0.8.11] - 2026-12-18
 
 ### Fixed

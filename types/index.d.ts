@@ -1,6 +1,7 @@
 // ModelMancer's $.mancer interface, for plugins that depend on ModelMancer (such as ModelMancer Pro).
-// Read-only, apart from the advice and peer learning another plugin hands in. Numbers and labels
-// only, never prompt text (lessons also carry folder names and hashed word features).
+// Read-only, apart from the advice and peer learning another plugin hands in. Numbers and labels,
+// never prompt text (lessons also carry folder names and hashed word features); notes are
+// ModelMancer's own words.
 
 export type MancerUsage = { input: number; output: number; cacheRead: number; cacheWrite: number; usd: number; requests: number }
 
@@ -65,6 +66,9 @@ export type MancerReceipt = {
   undone?: boolean
   settledAt?: number
 }
+
+/** A note for Claude: care with risky work (reminder), or a helper agent that would fit (delegation). */
+export type MancerNote = { kind: 'reminder' | 'delegation'; text: string }
 
 export type MancerStatus = {
   version: string
@@ -228,6 +232,19 @@ export type Mancer = {
    * malformed; kept in memory for the session, never stored; null clears it.
    */
   setTeamRules(input: { rules: MancerTeamPolicy | null }): Promise<{ accepted: boolean }>
+  /**
+   * Since 0.8.12: the notes ModelMancer has for Claude about a prompt about to be sent (risk
+   * checklists, a split or hand-off to a helper) or, with `notice`, about a helper's finished report.
+   * Worked out on a copy, nothing changes; on mode only. ModelMancer itself sends none to Claude.
+   */
+  preview(input: { text: string; notice?: boolean }): Promise<{ notes: MancerNote[] }>
+  /** Since 0.8.12: the notes kept about one tool call of the main conversation (its tool_use_id), handed over once. */
+  notes(input: { call: string }): Promise<{ notes: MancerNote[] }>
+  /**
+   * Since 0.8.12: whether a commit of these staged files wants one review first (once per diff), with
+   * Claude's brief for it; null when it does not. ModelMancer itself only tells the person.
+   */
+  review(input: { files: string[] }): Promise<{ request: string; labels: string[]; reviewer: string } | null>
   /** Kind of work and size for a piece of text, such as a commit message. */
   classify(input: { text: string }): Promise<{ category: string; size: 'small' | 'medium' | 'large' }>
   /**

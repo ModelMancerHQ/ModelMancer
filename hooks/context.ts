@@ -73,8 +73,6 @@ export interface Persisted {
 interface Opt {
   mode: Mode
   fable: FableAccess | 'auto'
-  delegation: boolean
-  reminders: boolean
   commitReview: 'risky' | 'always' | 'off'
   statusLine: boolean
   statusCost: boolean
@@ -88,6 +86,9 @@ interface Opt {
   /** Say in the status line until when a long conversation's cache holds. */
   statusCache: boolean
 }
+
+/** What a note is about: care with risky work, or a helper agent that would fit. */
+export type NoteKind = 'reminder' | 'delegation'
 
 export interface Ctx {
   /** Learning from the person's other machines (set by ModelMancer Pro sync); in memory only. */
@@ -173,12 +174,11 @@ export interface Ctx {
   /** Redraws the status line when the cache runs out while the person is away. */
   cacheTimer: { cancel: () => void } | null
   /**
-   * Where the delegation policy reaches the model in this conversation: not yet; in the system
-   * prompt (ModelMancer's prompt.compose hook added it to a prompt the engine sends); or once as
-   * context beside a prompt, because no such render has gone through the hook. Context is sent
-   * again after compaction and /clear; the system prompt keeps carrying it through both.
+   * Notes ModelMancer worked out after a tool call in on mode (a risky file, a failing check, a
+   * helper that would fit), kept by the call's id for an add-on that asks for them
+   * ($.mancer.notes, ModelMancer Pro). ModelMancer itself sends none of them to Claude.
    */
-  policy: 'unchecked' | 'system' | 'context'
+  notes: { call: string; kind: NoteKind; text: string }[]
   /** Advice from a learner (ModelMancer Pro), validated; in memory only. */
   advice: Advice | null
   /**
@@ -293,8 +293,6 @@ export function optionsOf(options: Readonly<Record<string, unknown>>): Opt {
   return {
     mode: oneOf(options.mode, MODES, 'observe'),
     fable: oneOf(options.fable, FABLE, 'auto'),
-    delegation: options.delegation !== false,
-    reminders: options.reminders !== false,
     commitReview: oneOf(options.commitReview, REVIEWS, 'risky'),
     statusLine: options.statusLine !== false,
     statusCost: options.statusCost === true,
@@ -354,7 +352,7 @@ export function newCtx(opt: Opt): Ctx {
     stretchOverride: null,
     modeTouched: false,
     band: null,
-    policy: 'unchecked',
+    notes: [],
     advice: null,
     shareRow: { moment: false, shown: false, full: false, done: false },
     turnOnRow: { armed: false, shown: false, done: false },
@@ -373,3 +371,9 @@ export function newCtx(opt: Opt): Ctx {
 
 /** This session's context, for the noun other plugins call (set by register). */
 export const live: { c: Ctx | null } = { c: null }
+
+/** Keeps notes about one tool call for an add-on that asks for them (on mode only); the oldest go first. */
+export function keepNotes(c: Ctx, call: unknown, kind: NoteKind, texts: readonly string[]) {
+  if (typeof call !== 'string' || !call || !texts.length || c.s.mode !== 'on') return
+  c.notes = [...c.notes, ...texts.map((text) => ({ call, kind, text }))].slice(-40)
+}
