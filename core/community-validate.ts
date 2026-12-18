@@ -115,9 +115,9 @@ export const requestBand = (n: number): RequestBand => (n < 4 ? 'r0' : n < 8 ? '
 export const REQUEST_BAND_VALUE: Record<RequestBand, number> = { r0: 2, r1: 6, r2: 11, r3: 23, r4: 45, r5: 91, r6: 180 }
 
 /** Who an estimate cell is about: a Claude model tier, or another provider (its models' tiers are not Claude's). */
-export const EST_GROUPS = [...TIERS, ...PROVIDER_IDS.filter((p) => p !== 'anthropic')] as const
+export const EST_GROUPS = [...TIERS, ...PROVIDER_IDS.filter((p) => p !== 'anthropic')] as const;
 
-export type EstGroup = Tier | Exclude<ProviderId, 'anthropic'>
+export type EstGroup = Tier | Exclude<ProviderId, 'anthropic'>;
 
 /** At most this many estimate cells per contribution. */
 export const EST_CELL_LIMIT = 120

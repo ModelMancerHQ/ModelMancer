@@ -21,7 +21,8 @@ export interface Mailer {
 }
 
 /** Workers provide console; read from globalThis so the plugin's type check needs no ambient declaration. */
-const logger = (globalThis as unknown as { console: { log(...a: unknown[]): void; error(...a: unknown[]): void } }).console
+const out = () => (globalThis as unknown as { console: { log(...a: unknown[]): void; error(...a: unknown[]): void } }).console
+const logger = { log: (...a: unknown[]) => out().log(...a), error: (...a: unknown[]) => out().error(...a) }
 
 export const SENDER = 'hello@modelmancer.dev'
 const WEEK = 7 * 86400_000

@@ -78,10 +78,10 @@ interface WorkerRequest {
 interface WorkerResponse {
   status: number
 }
-declare const Response: { new (body: string | null, init?: { status?: number }): WorkerResponse; json(body: unknown): WorkerResponse }
-
-/** Workers provide console; the plugin's type check does not know it. */
-declare const console: { log(...a: unknown[]): void; error(...a: unknown[]): void }
+/** Workers provide Response and console; read from globalThis so the plugin's type check needs no ambient declaration. */
+const Reply = () => (globalThis as unknown as { Response: { new (body: string | null, init?: { status?: number }): WorkerResponse; json(body: unknown): WorkerResponse } }).Response
+const out = () => (globalThis as unknown as { console: { log(...a: unknown[]): void; error(...a: unknown[]): void } }).console
+const logger = { log: (...a: unknown[]) => out().log(...a), error: (...a: unknown[]) => out().error(...a) }
 
 const WEEK = 7 * 86400_000
 /** History contributions are accepted for this many full ISO weeks before the current one. */
@@ -102,92 +102,92 @@ export default {
   async fetch(req: WorkerRequest, env: Env): Promise<WorkerResponse> {
     const { pathname } = new URL(req.url)
     if (req.method === 'POST' && pathname === '/v1/contribute') {
-      if (!(await withinLimit(env, req.headers.get('cf-connecting-ip') ?? 'unknown'))) return new Response(null, { status: 429 })
-      if (Number(req.headers.get('content-length') ?? MAX_BODY + 1) > MAX_BODY) return new Response(null, { status: 413 })
+      if (!(await withinLimit(env, req.headers.get('cf-connecting-ip') ?? 'unknown'))) return new (Reply())(null, { status: 429 })
+      if (Number(req.headers.get('content-length') ?? MAX_BODY + 1) > MAX_BODY) return new (Reply())(null, { status: 413 })
       const raw = await req.text()
-      if (raw.length > MAX_BODY) return new Response(null, { status: 413 })
+      if (raw.length > MAX_BODY) return new (Reply())(null, { status: 413 })
       let body: unknown
       try {
         body = withoutUnknownModels(JSON.parse(raw))
       } catch {
-        return new Response(null, { status: 400 })
+        return new (Reply())(null, { status: 400 })
       }
-      if (!validContribution(body)) return new Response(null, { status: 422 })
+      if (!validContribution(body)) return new (Reply())(null, { status: 422 })
       const now = Date.now()
       const source = body.source === 'history' ? 'history' : 'live'
       // Live: only this week or the last (by server time): any other week would add a row per install.
       // History: only the last 12 full weeks (not this one): a past week is sent once.
       const weeks = source === 'live' ? [isoWeek(now), isoWeek(now - WEEK)] : Array.from({ length: HISTORY_WEEKS }, (_, i) => isoWeek(now - (i + 1) * WEEK))
-      if (!weeks.includes(body.week)) return new Response(null, { status: 422 })
+      if (!weeks.includes(body.week)) return new (Reply())(null, { status: 422 })
       // One row per install, week and source: a repeat replaces, so resending cannot add weight.
       await env.DB.prepare('INSERT INTO contributions (install, week, source, body, received) VALUES (?, ?, ?, ?, ?) ON CONFLICT (install, week, source) DO UPDATE SET body = excluded.body, received = excluded.received')
         .bind(body.install, body.week, source, JSON.stringify(canonical(body)), now)
         .run()
-      return new Response(null, { status: 204 })
+      return new (Reply())(null, { status: 204 })
     }
     const auth = req.headers.get('authorization') ?? ''
     const ok = (secret: string | undefined) => !!secret && secret.length >= 32 && constantTimeEqual(auth, `Bearer ${secret}`)
     if (req.method === 'GET' && pathname === '/v1/defaults') {
       // The admin gets what the free plugin ships (to paste into core/community-defaults.ts).
-      if (ok(env.ADMIN_SECRET)) return Response.json(shippedDefaults(await pooled(env.DB, Date.now())))
-      if (!ok(env.READ_SECRET)) return new Response(null, { status: 403 })
+      if (ok(env.ADMIN_SECRET)) return Reply().json(shippedDefaults(await pooled(env.DB, Date.now())))
+      if (!ok(env.READ_SECRET)) return new (Reply())(null, { status: 403 })
       // The read secret gets what the owner approved, never the live pool: a flood of made-up
       // contributions can't reach anyone without the owner's review.
       const defaults = await approved(env.DB)
-      return defaults ? Response.json(defaults) : new Response(null, { status: 404 })
+      return defaults ? Reply().json(defaults) : new (Reply())(null, { status: 404 })
     }
     if (req.method === 'POST' && pathname === '/v1/approve') {
-      if (!ok(env.ADMIN_SECRET)) return new Response(null, { status: 403 })
+      if (!ok(env.ADMIN_SECRET)) return new (Reply())(null, { status: 403 })
       let hash: unknown
       try {
         hash = (JSON.parse((await req.text()).slice(0, 1000)) as { hash?: unknown }).hash
       } catch {
-        return new Response(null, { status: 400 })
+        return new (Reply())(null, { status: 400 })
       }
-      if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return new Response(null, { status: 400 })
-      return new Response(null, { status: (await approve(env.DB, hash, Date.now())) ? 204 : 409 })
+      if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return new (Reply())(null, { status: 400 })
+      return new (Reply())(null, { status: (await approve(env.DB, hash, Date.now())) ? 204 : 409 })
     }
     if (req.method === 'GET' && pathname === '/v1/stats') {
-      if (!ok(env.ADMIN_SECRET) && !ok(env.READ_SECRET)) return new Response(null, { status: 403 })
-      return Response.json(await stats(env.DB, Date.now()))
+      if (!ok(env.ADMIN_SECRET) && !ok(env.READ_SECRET)) return new (Reply())(null, { status: 403 })
+      return Reply().json(await stats(env.DB, Date.now()))
     }
     // Admin only: the read secret is for the defaults and the counts, nothing else.
     if (req.method === 'GET' && pathname === '/v1/weekly') {
-      if (!ok(env.ADMIN_SECRET)) return new Response(null, { status: 403 })
+      if (!ok(env.ADMIN_SECRET)) return new (Reply())(null, { status: 403 })
       const from = new URL(req.url).searchParams.get('from')
-      if (from !== null && !/^\d{4}-W\d{2}$/.test(from)) return new Response(null, { status: 400 })
-      return Response.json({ schema: 1, weeks: await storedWeekly(env.DB, from) })
+      if (from !== null && !/^\d{4}-W\d{2}$/.test(from)) return new (Reply())(null, { status: 400 })
+      return Reply().json({ schema: 1, weeks: await storedWeekly(env.DB, from) })
     }
     // A deletion request: every raw row of one install goes, live and history. Only the count is logged.
     if (req.method === 'POST' && pathname === '/v1/admin/forget') {
-      if (!ok(env.ADMIN_SECRET)) return new Response(null, { status: 403 })
+      if (!ok(env.ADMIN_SECRET)) return new (Reply())(null, { status: 403 })
       let install: unknown
       try {
         install = (JSON.parse((await req.text()).slice(0, 1000)) as { install?: unknown }).install
       } catch {
-        return new Response(null, { status: 400 })
+        return new (Reply())(null, { status: 400 })
       }
-      if (!validForgetId(install)) return new Response(null, { status: 400 })
+      if (!validForgetId(install)) return new (Reply())(null, { status: 400 })
       const res = (await env.DB.prepare('DELETE FROM contributions WHERE install = ?').bind(install).run()) as { meta?: { changes?: number } } | undefined
       const deleted = Number(res?.meta?.changes ?? 0)
-      console.log(`modelmancer: forget: ${deleted} raw contributions deleted`)
-      return Response.json({ deleted })
+      logger.log(`modelmancer: forget: ${deleted} raw contributions deleted`)
+      return Reply().json({ deleted })
     }
     if (req.method === 'GET' && pathname === '/v1/proposal') {
-      if (!ok(env.ADMIN_SECRET)) return new Response(null, { status: 403 })
-      return Response.json(await proposal(env.DB, Date.now()))
+      if (!ok(env.ADMIN_SECRET)) return new (Reply())(null, { status: 403 })
+      return Reply().json(await proposal(env.DB, Date.now()))
     }
-    return new Response(null, { status: 404 })
+    return new (Reply())(null, { status: 404 })
   },
 
   async scheduled(_event: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<void> {
     // Weekly totals first: they pool the weeks the proposal check's retention is about to delete.
     ctx.waitUntil(
       updateWeekly(env.DB, Date.now())
-        .then((w) => console.log(`modelmancer: weekly totals: ${w.length} weeks`))
-        .catch((err) => console.error('modelmancer: weekly totals failed', err instanceof Error ? err.message : String(err)))
+        .then((w) => logger.log(`modelmancer: weekly totals: ${w.length} weeks`))
+        .catch((err) => logger.error('modelmancer: weekly totals failed', err instanceof Error ? err.message : String(err)))
         .then(() => checkProposal(env, Date.now()))
-        .then((r) => console.log(`modelmancer: proposal check: ${r}`)),
+        .then((r) => logger.log(`modelmancer: proposal check: ${r}`)),
     )
   },
 }

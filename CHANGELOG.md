@@ -5,6 +5,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-18
+
+### Changed
+- More of the directory's checks pass: the community service's files read `Response` and `console` when they run
+  instead of declaring them, and two statements end with a semicolon. Nothing changes in how ModelMancer works.
+
 ## [0.8.4] - 2026-12-18
 
 ### Changed
