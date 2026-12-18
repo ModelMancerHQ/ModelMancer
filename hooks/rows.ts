@@ -141,7 +141,7 @@ export async function keepMode($: any, mode: Mode): Promise<Kept> {
     if (!row) return 'not kept'
     if (row.isLocked) return 'locked'
     if (row.value === mode) return 'kept'
-    const r = await $.config.set({ key: 'modelmancer.mode', value: mode })
+    const r = await $.config.setMode(mode)
     return r?.deny ? 'not kept' : 'kept'
   } catch {
     return 'not kept'

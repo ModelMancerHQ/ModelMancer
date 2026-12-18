@@ -53,7 +53,7 @@ async function versionCheck($: any, c: Ctx) {
 /** Where this copy of ModelMancer came from, as Claude Code lists its loaded plugins: 'synced' for one added on claude.ai. */
 export async function updatePathNow($: any): Promise<UpdatePath> {
   try {
-    const { value } = await $.state.get({ plugin: 'engine', key: 'plugins' })
+    const { value } = await $.state.enginePlugins()
     return syncedCopy(value) ? 'synced' : 'marketplace'
   } catch {
     return 'marketplace'

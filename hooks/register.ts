@@ -34,75 +34,138 @@ export { mancerNoun } from './noun'
 export { keepMode, modeReply } from './rows'
 
 
-// The hooks below hand $ only to these functions, declared here, so the directory can follow every use of $.
-function afterTool(cap: unknown, a1: Parameters<typeof afterToolIn>[1], a2: Parameters<typeof afterToolIn>[2], a3: Parameters<typeof afterToolIn>[3], a4?: Parameters<typeof afterToolIn>[4], a5?: Parameters<typeof afterToolIn>[5]): ReturnType<typeof afterToolIn> {
-  return afterToolIn(cap, a1, a2, a3, a4, a5)
+/**
+ * The calls that ModelMancer's helper files make, each written here as a plain call on $, so the directory
+ * reads every call the mod makes in this file. The helpers get this object, never $ itself.
+ */
+function capsOf($: any) {
+  return {
+    agent: { list: () => $.agent.list() },
+    clock: {
+      after: (ms: number, run: () => void) => $.clock.after(ms, run),
+      sleep: (ms: number, o?: any) => (o === undefined ? $.clock.sleep(ms) : $.clock.sleep(ms, o)),
+    },
+    command: { run: (a: any) => $.command.run(a) },
+    config: {
+      list: () => $.config.list(),
+      setMode: (value: string) => $.config.set({ key: 'modelmancer.mode', value }),
+    },
+    env: {
+      // Fixed names only: every variable the helpers read is listed here.
+      get: (name: string): Promise<string | undefined> =>
+      name === 'ANTHROPIC_BASE_URL' ? $.env.get('ANTHROPIC_BASE_URL') :
+      name === 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC' ? $.env.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC') :
+      name === 'CLAUDE_CODE_PLUGIN_CACHE_DIR' ? $.env.get('CLAUDE_CODE_PLUGIN_CACHE_DIR') :
+      name === 'CLAUDE_CODE_SUBAGENT_MODEL' ? $.env.get('CLAUDE_CODE_SUBAGENT_MODEL') :
+      name === 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE' ? $.env.get('CLAUDE_CODE_SUBAGENT_MODEL_FORCE') :
+      name === 'CLAUDE_CODE_USE_BEDROCK' ? $.env.get('CLAUDE_CODE_USE_BEDROCK') :
+      name === 'CLAUDE_CODE_USE_FOUNDRY' ? $.env.get('CLAUDE_CODE_USE_FOUNDRY') :
+      name === 'CLAUDE_CODE_USE_MANTLE' ? $.env.get('CLAUDE_CODE_USE_MANTLE') :
+      name === 'CLAUDE_CODE_USE_VERTEX' ? $.env.get('CLAUDE_CODE_USE_VERTEX') :
+      name === 'CLAUDE_CONFIG_DIR' ? $.env.get('CLAUDE_CONFIG_DIR') :
+      name === 'DO_NOT_TRACK' ? $.env.get('DO_NOT_TRACK') :
+      name === 'HOME' ? $.env.get('HOME') :
+      name === 'MODELMANCER_HOME' ? $.env.get('MODELMANCER_HOME') :
+      name === 'USERPROFILE' ? $.env.get('USERPROFILE') :
+      Promise.resolve(undefined),
+    },
+    fs: {
+      list: (dir: string) => $.fs.list(dir),
+      read: (path: string, o?: any) => (o === undefined ? $.fs.read(path) : $.fs.read(path, o)),
+      write: (path: string, data: string) => $.fs.write(path, data),
+    },
+    http: { fetch: (url: string, init: any) => $.http.fetch(url, init) },
+    model: { complete: (a: any, o?: any) => (o === undefined ? $.model.complete(a) : $.model.complete(a, o)) },
+    process: { run: (argv: string[]) => $.process.run(argv) },
+    prompt: { submit: (a: any) => $.prompt.submit(a) },
+    session: {
+      compact: (a: any) => $.session.compact(a),
+      info: () => $.session.info(),
+      usage: () => $.session.usage(),
+    },
+    state: { enginePlugins: () => $.state.get({ plugin: 'engine', key: 'plugins' }) },
+    store: {
+      get: (key: string, o?: any) => (o === undefined ? $.store.get(key) : $.store.get(key, o)),
+      set: (key: string, value: unknown, o?: any) => (o === undefined ? $.store.set(key, value) : $.store.set(key, value, o)),
+    },
+    ui: {
+      invalidate: (name: string) => $.ui.invalidate(name),
+      resolve: (e: any) => $.ui.resolve(e),
+      status: (text: string | undefined) => $.ui.status(text),
+      toast: (text: string) => $.ui.toast(text),
+    },
+  }
 }
-function agentModel(cap: unknown, a1: Parameters<typeof agentModelIn>[1], a2: Parameters<typeof agentModelIn>[2], a3: Parameters<typeof agentModelIn>[3]): ReturnType<typeof agentModelIn> {
-  return agentModelIn(cap, a1, a2, a3)
+
+// The hooks hand $ only to these functions; each gives the helper the calls above, not $.
+function afterTool($: any, a1: Parameters<typeof afterToolIn>[1], a2: Parameters<typeof afterToolIn>[2], a3: Parameters<typeof afterToolIn>[3], a4?: Parameters<typeof afterToolIn>[4], a5?: Parameters<typeof afterToolIn>[5]): ReturnType<typeof afterToolIn> {
+  return afterToolIn(capsOf($), a1, a2, a3, a4, a5)
 }
-function atRest(cap: unknown, a1: Parameters<typeof atRestIn>[1], a2?: Parameters<typeof atRestIn>[2]): ReturnType<typeof atRestIn> {
-  return atRestIn(cap, a1, a2)
+function agentModel($: any, a1: Parameters<typeof agentModelIn>[1], a2: Parameters<typeof agentModelIn>[2], a3: Parameters<typeof agentModelIn>[3]): ReturnType<typeof agentModelIn> {
+  return agentModelIn(capsOf($), a1, a2, a3)
 }
-function communityUpload(cap: unknown, a1: Parameters<typeof communityUploadIn>[1]): ReturnType<typeof communityUploadIn> {
-  return communityUploadIn(cap, a1)
+function atRest($: any, a1: Parameters<typeof atRestIn>[1], a2?: Parameters<typeof atRestIn>[2]): ReturnType<typeof atRestIn> {
+  return atRestIn(capsOf($), a1, a2)
 }
-function fileChanged(cap: unknown, a1: Parameters<typeof fileChangedIn>[1], a2: Parameters<typeof fileChangedIn>[2]): ReturnType<typeof fileChangedIn> {
-  return fileChangedIn(cap, a1, a2)
+function communityUpload($: any, a1: Parameters<typeof communityUploadIn>[1]): ReturnType<typeof communityUploadIn> {
+  return communityUploadIn(capsOf($), a1)
 }
-function greet(cap: unknown, a1: Parameters<typeof greetIn>[1]): ReturnType<typeof greetIn> {
-  return greetIn(cap, a1)
+function fileChanged($: any, a1: Parameters<typeof fileChangedIn>[1], a2: Parameters<typeof fileChangedIn>[2]): ReturnType<typeof fileChangedIn> {
+  return fileChangedIn(capsOf($), a1, a2)
 }
-function helperStep(cap: unknown, a1: Parameters<typeof helperStepIn>[1], a2: Parameters<typeof helperStepIn>[2], a3: Parameters<typeof helperStepIn>[3]): ReturnType<typeof helperStepIn> {
-  return helperStepIn(cap, a1, a2, a3)
+function greet($: any, a1: Parameters<typeof greetIn>[1]): ReturnType<typeof greetIn> {
+  return greetIn(capsOf($), a1)
 }
-function importers(cap: unknown, a1: Parameters<typeof importersIn>[1], a2: Parameters<typeof importersIn>[2]): ReturnType<typeof importersIn> {
-  return importersIn(cap, a1, a2)
+function helperStep($: any, a1: Parameters<typeof helperStepIn>[1], a2: Parameters<typeof helperStepIn>[2], a3: Parameters<typeof helperStepIn>[3]): ReturnType<typeof helperStepIn> {
+  return helperStepIn(capsOf($), a1, a2, a3)
 }
-function mancerCommand(cap: unknown, a1: Parameters<typeof mancerCommandIn>[1], a2: Parameters<typeof mancerCommandIn>[2]): ReturnType<typeof mancerCommandIn> {
-  return mancerCommandIn(cap, a1, a2)
+function importers($: any, a1: Parameters<typeof importersIn>[1], a2: Parameters<typeof importersIn>[2]): ReturnType<typeof importersIn> {
+  return importersIn(capsOf($), a1, a2)
 }
-function readRow(cap: unknown, a1: Parameters<typeof readRowIn>[1], a2: Parameters<typeof readRowIn>[2], a3: Parameters<typeof readRowIn>[3]): ReturnType<typeof readRowIn> {
-  return readRowIn(cap, a1, a2, a3)
+function mancerCommand($: any, a1: Parameters<typeof mancerCommandIn>[1], a2: Parameters<typeof mancerCommandIn>[2]): ReturnType<typeof mancerCommandIn> {
+  return mancerCommandIn(capsOf($), a1, a2)
 }
-function readStore(cap: unknown, a1?: Parameters<typeof readStoreIn>[1]): ReturnType<typeof readStoreIn> {
-  return readStoreIn(cap, a1)
+function readRow($: any, a1: Parameters<typeof readRowIn>[1], a2: Parameters<typeof readRowIn>[2], a3: Parameters<typeof readRowIn>[3]): ReturnType<typeof readRowIn> {
+  return readRowIn(capsOf($), a1, a2, a3)
 }
-function safe<T>(cap: unknown, c: Ctx, what: string, fallback: T, work: () => Promise<T> | T): Promise<T> {
-  return safeIn(cap, c, what, fallback, work)
+function readStore($: any, a1?: Parameters<typeof readStoreIn>[1]): ReturnType<typeof readStoreIn> {
+  return readStoreIn(capsOf($), a1)
 }
-function save(cap: unknown, a1: Parameters<typeof saveIn>[1]): ReturnType<typeof saveIn> {
-  return saveIn(cap, a1)
+function safe<T>($: any, c: Ctx, what: string, fallback: T, work: () => Promise<T> | T): Promise<T> {
+  return safeIn(capsOf($), c, what, fallback, work)
 }
-function secondOpinion(cap: unknown, a1: Parameters<typeof secondOpinionIn>[1], a2: Parameters<typeof secondOpinionIn>[2]): ReturnType<typeof secondOpinionIn> {
-  return secondOpinionIn(cap, a1, a2)
+function save($: any, a1: Parameters<typeof saveIn>[1]): ReturnType<typeof saveIn> {
+  return saveIn(capsOf($), a1)
 }
-function settleCommits(cap: unknown, a1: Parameters<typeof settleCommitsIn>[1]): ReturnType<typeof settleCommitsIn> {
-  return settleCommitsIn(cap, a1)
+function secondOpinion($: any, a1: Parameters<typeof secondOpinionIn>[1], a2: Parameters<typeof secondOpinionIn>[2]): ReturnType<typeof secondOpinionIn> {
+  return secondOpinionIn(capsOf($), a1, a2)
 }
-function shareRow(cap: unknown, a1: Parameters<typeof shareRowIn>[1], a2: Parameters<typeof shareRowIn>[2], a3: Parameters<typeof shareRowIn>[3], a4: Parameters<typeof shareRowIn>[4]): ReturnType<typeof shareRowIn> {
-  return shareRowIn(cap, a1, a2, a3, a4)
+function settleCommits($: any, a1: Parameters<typeof settleCommitsIn>[1]): ReturnType<typeof settleCommitsIn> {
+  return settleCommitsIn(capsOf($), a1)
 }
-function shortenRow(cap: unknown, a1: Parameters<typeof shortenRowIn>[1], a2: Parameters<typeof shortenRowIn>[2], a3: Parameters<typeof shortenRowIn>[3]): ReturnType<typeof shortenRowIn> {
-  return shortenRowIn(cap, a1, a2, a3)
+function shareRow($: any, a1: Parameters<typeof shareRowIn>[1], a2: Parameters<typeof shareRowIn>[2], a3: Parameters<typeof shareRowIn>[3], a4: Parameters<typeof shareRowIn>[4]): ReturnType<typeof shareRowIn> {
+  return shareRowIn(capsOf($), a1, a2, a3, a4)
 }
-function show(cap: unknown, a1: Parameters<typeof showIn>[1]): ReturnType<typeof showIn> {
-  return showIn(cap, a1)
+function shortenRow($: any, a1: Parameters<typeof shortenRowIn>[1], a2: Parameters<typeof shortenRowIn>[2], a3: Parameters<typeof shortenRowIn>[3]): ReturnType<typeof shortenRowIn> {
+  return shortenRowIn(capsOf($), a1, a2, a3)
 }
-function syncInstall(cap: unknown, a1: Parameters<typeof syncInstallIn>[1]): ReturnType<typeof syncInstallIn> {
-  return syncInstallIn(cap, a1)
+function show($: any, a1: Parameters<typeof showIn>[1]): ReturnType<typeof showIn> {
+  return showIn(capsOf($), a1)
 }
-function toast(cap: unknown, a1: Parameters<typeof toastIn>[1], a2: Parameters<typeof toastIn>[2], a3?: Parameters<typeof toastIn>[3]): ReturnType<typeof toastIn> {
-  return toastIn(cap, a1, a2, a3)
+function syncInstall($: any, a1: Parameters<typeof syncInstallIn>[1]): ReturnType<typeof syncInstallIn> {
+  return syncInstallIn(capsOf($), a1)
 }
-function trackedFiles(cap: unknown, a1: Parameters<typeof trackedFilesIn>[1]): ReturnType<typeof trackedFilesIn> {
-  return trackedFilesIn(cap, a1)
+function toast($: any, a1: Parameters<typeof toastIn>[1], a2: Parameters<typeof toastIn>[2], a3?: Parameters<typeof toastIn>[3]): ReturnType<typeof toastIn> {
+  return toastIn(capsOf($), a1, a2, a3)
 }
-function turnOnRow(cap: unknown, a1: Parameters<typeof turnOnRowIn>[1], a2: Parameters<typeof turnOnRowIn>[2], a3: Parameters<typeof turnOnRowIn>[3]): ReturnType<typeof turnOnRowIn> {
-  return turnOnRowIn(cap, a1, a2, a3)
+function trackedFiles($: any, a1: Parameters<typeof trackedFilesIn>[1]): ReturnType<typeof trackedFilesIn> {
+  return trackedFilesIn(capsOf($), a1)
 }
-function updatePathNow(cap: unknown): ReturnType<typeof updatePathNowIn> {
-  return updatePathNowIn(cap)
+function turnOnRow($: any, a1: Parameters<typeof turnOnRowIn>[1], a2: Parameters<typeof turnOnRowIn>[2], a3: Parameters<typeof turnOnRowIn>[3]): ReturnType<typeof turnOnRowIn> {
+  return turnOnRowIn(capsOf($), a1, a2, a3)
+}
+function updatePathNow($: any): ReturnType<typeof updatePathNowIn> {
+  return updatePathNowIn(capsOf($))
 }
 
 /**

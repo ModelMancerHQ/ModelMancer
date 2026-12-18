@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.9] - 2026-12-18
+
+### Changed
+- Every call the mod makes on Claude Code is now written in `hooks/register.ts` as a plain call, with fixed names for the environment variables it reads and the setting it changes; the helper files get those calls, never Claude Code's `$` itself. Nothing changes in how ModelMancer works.
+
 ## [0.8.8] - 2026-12-18
 
 ### Changed
