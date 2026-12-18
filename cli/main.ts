@@ -2,6 +2,7 @@
 // All decisions are in cli/route.ts and the shared engine (core/).
 
 import { execFileSync, spawn } from 'node:child_process'
+import process from 'node:process'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -26,7 +27,6 @@ import type { Effort } from '../core/models'
 const MAX_FILES = 50_000
 const MAX_TASK_BYTES = 64 * 1024
 
-declare const process: { argv: string[]; pid: number; execPath: string; env: Record<string, string | undefined>; stdout: { write(s: string): void }; stderr: { write(s: string): void }; exitCode?: number }
 
 /** git with an argument list (no shell), bounded in time and output; null when it fails. */
 function git(cwd: string, args: string[], timeout: number): string | null {

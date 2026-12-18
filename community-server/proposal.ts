@@ -20,8 +20,8 @@ export interface Mailer {
   send(message: { from: { name: string; email: string }; to: string; replyTo?: string; subject: string; text: string }): Promise<unknown>
 }
 
-/** Workers provide console; the plugin's type check does not know it. */
-declare const console: { log(...a: unknown[]): void; error(...a: unknown[]): void }
+/** Workers provide console; read from globalThis so the plugin's type check needs no ambient declaration. */
+const logger = (globalThis as unknown as { console: { log(...a: unknown[]): void; error(...a: unknown[]): void } }).console
 
 export const SENDER = 'hello@modelmancer.dev'
 const WEEK = 7 * 86400_000
@@ -155,7 +155,7 @@ export async function checkProposal(env: CheckEnv, now: number, shipped: Communi
     if (!p.hash) return 'unchanged'
     const to = env.OWNER_EMAIL?.trim()
     if (!env.EMAIL || !to || !to.includes('@')) {
-      console.log('modelmancer: community defaults could change; OWNER_EMAIL or the EMAIL binding is not set, so no email was sent')
+      logger.log('modelmancer: community defaults could change; OWNER_EMAIL or the EMAIL binding is not set, so no email was sent')
       return 'not-configured'
     }
     // Claim before sending, so two overlapping runs send one email.
@@ -167,11 +167,11 @@ export async function checkProposal(env: CheckEnv, now: number, shipped: Communi
       return 'sent'
     } catch (err) {
       await env.DB.prepare('DELETE FROM proposals WHERE hash = ?').bind(p.hash).run()
-      console.error('modelmancer: proposal email failed', err instanceof Error ? err.message : String(err))
+      logger.error('modelmancer: proposal email failed', err instanceof Error ? err.message : String(err))
       return 'failed'
     }
   } catch (err) {
-    console.error('modelmancer: proposal check failed', err instanceof Error ? err.message : String(err))
+    logger.error('modelmancer: proposal check failed', err instanceof Error ? err.message : String(err))
     return 'failed'
   }
 }

@@ -136,11 +136,12 @@ type Kept = 'kept' | 'locked' | 'not kept'
 export async function keepMode($: any, mode: Mode): Promise<Kept> {
   try {
     const rows: any[] = await $.config.list()
-    const row = rows.find((r) => String(r?.key ?? '').split('.').pop() === 'mode' && String(r?.provider?.plugin ?? '').split('@')[0] === 'modelmancer')
+    // The row's key is fixed text (<plugin>.<field>), so the directory can read which setting this writes.
+    const row = rows.find((r) => r?.key === 'modelmancer.mode' && String(r?.provider?.plugin ?? '').split('@')[0] === 'modelmancer')
     if (!row) return 'not kept'
     if (row.isLocked) return 'locked'
     if (row.value === mode) return 'kept'
-    const r = await $.config.set({ key: row.key, value: mode })
+    const r = await $.config.set({ key: 'modelmancer.mode', value: mode })
     return r?.deny ? 'not kept' : 'kept'
   } catch {
     return 'not kept'

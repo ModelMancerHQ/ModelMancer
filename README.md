@@ -438,6 +438,33 @@ counts are its picks: how often it picked each model and effort, per tool and ki
 use one install id per machine and never both send the same week
 ([details](docs/PRIVACY.md#sharing-from-the-command-line)).
 
+### What the plugin does inside Claude Code
+
+ModelMancer is a Claude Code mod. Everything it can do, in one place:
+
+- **Network:** it contacts only `api.modelmancer.dev` (the daily version check above) and
+  `community.modelmancer.dev` (weekly counts, only after you said yes to sharing). Both are fixed
+  addresses in the code and listed in `plugin.json`.
+- **Programs:** it runs only `git`, with fixed arguments and no shell: `git diff --cached --name-only`
+  before a commit (for the commit review), and `git log`, `git ls-files` and `git grep` in the
+  current repository to notice later fixes and the codebase type. Nothing is downloaded or installed.
+- **Model and effort:** in `on` mode it sets the model and effort of each request and helper agent.
+  It does not change what Claude writes.
+- **Tool calls:** before a `git commit` or `git push` it may hold the commit for one independent
+  review (setting `commitReview`) by answering that call with a note instead of running it; other
+  tool calls run as Claude asked.
+- **Text it adds:** short notes beside your prompt or a tool result (risk reminders, the delegation
+  policy, a failing check).
+- **Prompts it sends:** only when you click a button that says so, such as the handoff summary or
+  shortening the conversation (`/compact`); the text is fixed in the code (`core/session-nudges.ts`).
+- **Second opinion:** only with `secondOpinion` on, a small model reads your message (up to 1,500
+  characters) through your own Claude connection.
+- **Settings it changes:** only its own `mode` setting, when you run `/mancer on`, `observe` or `off`.
+- **Files it writes:** its own data in `~/.modelmancer` (or `MODELMANCER_HOME`) and Claude Code's
+  plugin storage. It never writes into your project or into its own plugin folder.
+- **Credentials:** the Claude Code plugin reads none. The separate command-line adapters for other
+  tools (OpenCode, Gemini CLI, the proxy) use the API key you already gave that tool.
+
 The full statement is in [docs/PRIVACY.md](docs/PRIVACY.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Evidence

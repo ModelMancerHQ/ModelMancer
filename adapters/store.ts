@@ -24,6 +24,7 @@
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import process from 'node:process'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { emptyOutcomes, type ProviderOutcomes, recordProviderOutcome, validOutcomes } from '../core/providers'
@@ -36,7 +37,6 @@ import { envWithMode, type AdapterReceipt, type AdapterTool, type Conversation, 
 import { freshNudgeMemory, LATER_REWORK_MS, type NudgeMemory } from '../core/session'
 import { type CostCheck, validCostChecks } from '../core/ledger'
 
-declare const process: { env: Record<string, string | undefined>; pid: number; kill(pid: number, signal: number): boolean; stderr?: { write(s: string): unknown } }
 
 export const home = (): string => process.env.MODELMANCER_HOME || join(homedir(), '.modelmancer')
 

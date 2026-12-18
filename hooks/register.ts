@@ -43,14 +43,14 @@ async function afterTool($: any, c: Ctx, e: any, r0: any, command?: string, said
   const r = said.length && c.s.mode === 'on' ? { ...r0, context: [...(Array.isArray(r0.context) ? r0.context : []), ...said] } : r0
   const extended = await safe($, c, 'tool result', null, () => {
     if (e.tool === 'Agent' || e.tool === 'Task') {
-      const on = c.s.mode === 'on' && c.opt.delegation
+      const delegating = c.s.mode === 'on' && c.opt.delegation
       const text = typeof r.text === 'string' ? r.text : ''
       const said: string[] = []
       if (e.subagent_type === 'fork') {
         const copy = onCopy(c.s, String(e.prompt ?? ''))
         c.s = copy.state
         if (copy.nudge) {
-          log(c, 'nudge', `${on ? 'suggested' : 'would suggest'} a named helper: a copy of the conversation was sent to search or run commands`)
+          log(c, 'nudge', `${delegating ? 'suggested' : 'would suggest'} a named helper: a copy of the conversation was sent to search or run commands`)
           said.push(copy.nudge)
         }
       }
@@ -63,7 +63,7 @@ async function afterTool($: any, c: Ctx, e: any, r0: any, command?: string, said
           said.push(done.note)
         }
       }
-      return on && said.length ? { ...r, context: [...(Array.isArray(r.context) ? r.context : []), ...said] } : null
+      return delegating && said.length ? { ...r, context: [...(Array.isArray(r.context) ? r.context : []), ...said] } : null
     }
     const out = onMainTool(c.s, { readOnly: r.isReadOnly === true, chars: typeof r.text === 'string' ? r.text.length : 0, command }, env(c))
     c.s = out.state

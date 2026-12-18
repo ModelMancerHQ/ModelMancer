@@ -5,6 +5,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-18
+
+### Changed
+- Ready for Anthropic's plugin directory: the code reads plainly for the directory's checks. The mode setting is
+  written under its fixed name, the command-line files import `process` instead of declaring it, and one local name
+  no longer looks like a hook registration. Nothing changes in how ModelMancer works.
+- The README says in one place what the plugin does inside Claude Code: which hosts it contacts, which programs it
+  runs, which settings and files it changes.
+
 ## [0.8.3] - 2026-12-16
 
 ### Added
