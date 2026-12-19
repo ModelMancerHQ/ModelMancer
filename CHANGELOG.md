@@ -5,6 +5,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.15] - 2026-12-19
+
+### Fixed
+- `plugin.json` states again, under `network.hosts`, the two hosts the hooks module contacts
+  (`api.modelmancer.dev` and `community.modelmancer.dev`). 0.8.14 had removed it as unused, but
+  Claude Code and the directory read it as the plugin's own statement of where it connects. The
+  rules check now requires it.
+
 ## [0.8.14] - 2026-12-18
 
 ### Changed
