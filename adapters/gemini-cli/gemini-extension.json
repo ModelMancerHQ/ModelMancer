@@ -1,5 +1,5 @@
 {
   "name": "modelmancer",
-  "version": "0.8.15",
+  "version": "0.8.16",
   "description": "Picks the Gemini model for every task from the task itself, and learns from how tasks went. Observe by default: set MODELMANCER_MODE=on to apply its picks."
 }

@@ -115,24 +115,24 @@ from 30; `installs` also counts installs that sent only picks.
 
 ## Deploy
 
-It needs Cloudflare's Wrangler command line, installed as Cloudflare's own instructions say. From this folder, copy `wrangler.toml.example` to `wrangler.toml` and put in the database id the first command prints:
+From this folder, copy `wrangler.toml.example` to `wrangler.toml` and put in the database id the first command prints:
 
 ```bash
-wrangler d1 create modelmancer-community
-wrangler d1 execute modelmancer-community --remote --file schema.sql
-wrangler secret put ADMIN_SECRET    # at least 32 random characters
-wrangler secret put OWNER_EMAIL     # where the weekly proposal email goes
-wrangler deploy
+npx wrangler d1 create modelmancer-community
+npx wrangler d1 execute modelmancer-community --remote --file schema.sql
+npx wrangler secret put ADMIN_SECRET    # at least 32 random characters
+npx wrangler secret put OWNER_EMAIL     # where the weekly proposal email goes
+npx wrangler deploy
 ```
 
 A database created before the proposal email needs its new tables once; apply the migrations in order
 (a database created before owner approval needs only the second one onwards):
 
 ```bash
-wrangler d1 execute modelmancer-community --remote --file migrations/0001_proposals.sql
-wrangler d1 execute modelmancer-community --remote --file migrations/0002_approved.sql
-wrangler d1 execute modelmancer-community --remote --file migrations/0003_weekly_totals.sql
-wrangler d1 execute modelmancer-community --remote --file migrations/0004_contribution_source.sql
+npx wrangler d1 execute modelmancer-community --remote --file migrations/0001_proposals.sql
+npx wrangler d1 execute modelmancer-community --remote --file migrations/0002_approved.sql
+npx wrangler d1 execute modelmancer-community --remote --file migrations/0003_weekly_totals.sql
+npx wrangler d1 execute modelmancer-community --remote --file migrations/0004_contribution_source.sql
 ```
 
 `0003` adds the weekly totals table. `0004` adds the `source` column and the primary key (install,
@@ -140,7 +140,7 @@ week, source); SQLite needs a table rebuild for that, which keeps every row (as 
 index on `received`. **Apply `0003` and `0004` before you deploy this version of the worker**, which
 writes the new column; the worker before it cannot write to the rebuilt table, so do the two steps
 close together. Each migration was checked on a local database that already had rows
-(`wrangler d1 migrations apply modelmancer-community --local`).
+(`npx wrangler d1 migrations apply modelmancer-community --local`).
 
 Then set `COMMUNITY_URL` in `core/community.ts` to `https://<your worker>/v1/contribute` and release.
 
@@ -185,7 +185,7 @@ An older service drops the `features` field and keeps the rest of a contribution
 
 It needs the `[[send_email]]` binding named `EMAIL` (the sending domain set up under Email > Email
 Sending in the Cloudflare dashboard) and the `OWNER_EMAIL` secret. Without either, the check logs
-and sends nothing; a failed send is retried the next week. See it run with `wrangler tail`.
+and sends nothing; a failed send is retried the next week. See it run with `npx wrangler tail`.
 
 Read the current proposal (admin secret only):
 

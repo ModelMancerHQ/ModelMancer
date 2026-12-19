@@ -5,24 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.8.15] - 2026-12-19
-
-### Fixed
-- `plugin.json` states again, under `network.hosts`, the two hosts the hooks module contacts
-  (`api.modelmancer.dev` and `community.modelmancer.dev`). 0.8.14 had removed it as unused, but
-  Claude Code and the directory read it as the plugin's own statement of where it connects. The
-  rules check now requires it.
-
-## [0.8.14] - 2026-12-18
+## [0.8.16] - 2026-12-19
 
 ### Changed
-- ModelMancer is listed in the Claude directory. The README says how to add it from there, that a
-  copy from the directory updates by itself, and that ModelMancer Pro installs the GitHub copy,
-  which Claude Code then runs in its place.
-- `plugin.json` no longer carries the `network` field, which Claude Code does not read; the rules
-  check keeps the two hosts the plugin may contact in its own list.
-- The self-hosting notes for the community service call `wrangler` directly, and the provider
-  notes point to each tool's own install instructions instead of showing install commands.
+- Same content as 0.8.13. 0.8.14 and 0.8.15 were not published.
 
 ## [0.8.13] - 2026-12-18
 

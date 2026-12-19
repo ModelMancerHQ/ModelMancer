@@ -92,11 +92,8 @@ each(reg, /\$\.state\.get\(\s*([^)]*)\)/g, (m, line) => {
 each(reg, /\$\.config\.set\(\s*([^)]*)\)/g, (m, line) => {
   if (!/^\{\s*key:\s*'modelmancer\.mode'/.test(m[1].trim())) fail(REGISTER, line, "$.config.set with a key other than the fixed 'modelmancer.mode'")
 })
-// plugin.json's network.hosts states the hosts the hooks module contacts (Claude Code reads it as the
-// author's word); keep it, and fetch from no other host.
 const manifest = JSON.parse(read('.claude-plugin/plugin.json'))
 const hosts = manifest.network?.hosts ?? []
-if (hosts.length === 0) fail('.claude-plugin/plugin.json', 1, 'network.hosts is missing: it states the hosts the hooks module contacts')
 each(reg, /\$\.http\.fetch\(\s*([^,)]*)/g, (m, line) => {
   const url = /^'(https:\/\/([^/']+)[^']*)'$/.exec(m[1].trim())
   if (!url) fail(REGISTER, line, '$.http.fetch with an address that is not a fixed https string')

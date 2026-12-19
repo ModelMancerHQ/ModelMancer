@@ -72,11 +72,6 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 /plugin install modelmancer --marketplace ModelMancerHQ/ModelMancer
 ```
 
-Or add it from the [Claude directory](https://claude.ai/directory?q=ModelMancer) on claude.ai:
-Claude Code picks it up at its next start. That needs Claude Code signed in with claude.ai; with an
-API key, Bedrock, Vertex AI, Foundry or a gateway, use the command above. ModelMancer Pro installs
-the command's copy, which Claude Code then runs in place of a copy from the directory.
-
 Watch it in observe mode for a day. After enough tasks where it would have picked differently, a
 row above the prompt asks once whether to let it pick (**Turn on** or **Keep watching**). Or switch
 it on yourself:
@@ -90,11 +85,7 @@ New sessions keep that choice; `/mancer observe` goes back to watching. It is th
 
 ## Keep it up to date
 
-Added from the Claude directory, it updates by itself: Claude Code fetches the new version when it
-starts, once the directory lists it.
-
-Installed with the command, Claude Code does not update it from GitHub by itself until you turn it
-on, once: run
+Claude Code does not update plugins from GitHub by itself until you turn it on, once: run
 `/plugin`, open **Marketplaces**, choose `modelmancer` and enable auto-update. New versions then
 arrive in the background; `/reload-plugins` (or a new session) starts using them. To update by
 hand instead: `/plugin update modelmancer@modelmancer`.
